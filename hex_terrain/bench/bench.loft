@@ -4,8 +4,8 @@
 // bench — the performance pass: the package's hot door, timed on a fixed workload, with a
 // hash of what it produced.
 //
-//     loft --interpret bench/bench.loft [--n N]         the interpreter
-//     loft --native-release bench/bench.loft [--n N]    compiled
+//     loft --interpret bench/bench.loft [--n N]    the interpreter
+//     loft --ship bench/bench.loft [--n N]         compiled
 //     rustc -O --edition=2021 bench/bench.rs -o bench/.build/stats_rs   the Rust twin
 //
 // One tab-separated line per routine: name, iterations, total µs, ns per op, calls one op
@@ -53,22 +53,22 @@ const RELIEFS = 20;
 
 /// FNV-1a-32 over the low 32 bits of each integer, high byte first.
 fn fnv(h0: integer, v: const vector<integer>) -> integer {
-  fv_h = h0;
+  h = h0;
   for x in v {
-    fv_w = x & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 24) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 16) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 8) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ (fv_w & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    w = x & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 24) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 16) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 8) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ (w & 255)) * FNV_PRIME) & 0xFFFFFFFF;
   }
-  fv_h
+  h
 }
 
 fn print_row(r: const Row) {
-  pr_ns = ((r.us * 1000) / r.iters) ?? 0;
-  pr_px = if r.px > 0 { (((r.us * 1000) as float) / ((r.iters * r.px) as float)) ?? 0.0 }
+  ns_op = ((r.us * 1000) / r.iters) ?? 0;
+  ns_px = if r.px > 0 { (((r.us * 1000) as float) / ((r.iters * r.px) as float)) ?? 0.0 }
           else { 0.0 };
-  println("{r.name}\t{r.iters}\t{r.us}\t{pr_ns}\t{r.px}\t{pr_px:.3}\t{r.hash:x}");
+  println("{r.name}\t{r.iters}\t{r.us}\t{ns_op}\t{r.px}\t{ns_px:.3}\t{r.hash:x}");
 }
 
 // ── Fractal value noise ─────────────────────────────────────────────
@@ -76,25 +76,25 @@ fn print_row(r: const Row) {
 /// CALLS samples over a 74,000 x 58,000 world rectangle that crosses y = 0, so the floor of
 /// a negative lattice coordinate is exercised; the sum and the last sample, in millionths.
 fn fbm_op(r: integer) -> vector<integer> {
-  fo_salt = ((r & 1) as float) * 0.5;
-  fo_sum = 0.0;
-  fo_v = 0.0;
+  salt = ((r & 1) as float) * 0.5;
+  sum = 0.0;
+  v = 0.0;
   for i in 0..CALLS {
-    fo_x = ((i * 7919) % 20011) as float * 3.7 + fo_salt;
-    fo_y = ((i * 104729) % 19997) as float * 2.9 - 5000.0;
-    fo_v = terrain_fbm(7, fo_x, fo_y, 700.0, OCTAVES, 3);
-    fo_sum += fo_v;
+    x = ((i * 7919) % 20011) as float * 3.7 + salt;
+    y = ((i * 104729) % 19997) as float * 2.9 - 5000.0;
+    v = terrain_fbm(7, x, y, 700.0, OCTAVES, 3);
+    sum += v;
   }
-  [(fo_sum * 1000000.0) as integer, (fo_v * 1000000.0) as integer]
+  [(sum * 1000000.0) as integer, (v * 1000000.0) as integer]
 }
 
 fn bench_fbm(n: integer) -> Row {
-  bf_t0 = ticks();
-  bf_sink = 0;
-  for r in 0..n { bf_sink += fbm_op(r)[0]?; }
-  bf_us = ticks() - bf_t0;
-  Row { name: "terrain_fbm", iters: n, us: bf_us, px: CALLS,
-        hash: fnv(FNV_OFFSET, fbm_op(0)), sink: bf_sink }
+  t0 = ticks();
+  sink = 0;
+  for r in 0..n { sink += fbm_op(r)[0]?; }
+  us = ticks() - t0;
+  Row { name: "terrain_fbm", iters: n, us: us, px: CALLS,
+        hash: fnv(FNV_OFFSET, fbm_op(0)), sink: sink }
 }
 
 /// A float as the integer its millionths truncate to — how every float enters a hash.
@@ -108,11 +108,11 @@ fn ttype(key: text, rise: float, steep: float, wet: boolean) -> TerrainType {
 
 /// The type table: type 0 is the sea, the rest land of rising steepness; `n` is 6 or 8.
 fn terrain_types(n: integer) -> vector<TerrainType> {
-  ty_v: vector<TerrainType> = [ttype("sea", 0.0, 0.0, true), ttype("plain", 10.0, 4.0, false),
+  v: vector<TerrainType> = [ttype("sea", 0.0, 0.0, true), ttype("plain", 10.0, 4.0, false),
     ttype("hills", 40.0, 25.0, false), ttype("mountain", 120.0, 80.0, false),
     ttype("forest", 15.0, 8.0, false), ttype("marsh", 5.0, 2.0, false)];
-  if n > 6 { ty_v += [ttype("lake", 0.0, 0.0, true), ttype("scree", 70.0, 60.0, false)]; }
-  ty_v
+  if n > 6 { v += [ttype("lake", 0.0, 0.0, true), ttype("scree", 70.0, 60.0, false)]; }
+  v
 }
 
 /// The height of overland cell (c, r): four octaves of the library's own noise, a coast
@@ -125,19 +125,19 @@ fn gen_height(c: integer, r: integer) -> float {
 /// An nx-by-nx overland map: heights from `gen_height` plus `lift`, the material from bands
 /// over the land and the sea below zero, the moisture from the hash.
 fn gen_terrain(nx: integer, ntypes: integer, lift: float) -> Terrain {
-  gt_t = terrain_new(nx, nx);
-  for gt_r in 0..nx {
-    for gt_c in 0..nx {
-      gt_i = gt_r * nx + gt_c;
-      gt_h = gen_height(gt_c, gt_r) + lift;
-      gt_t.tr_h[gt_i] = gt_h;
-      gt_m = 1 + (gt_c / 20 + gt_r / 24) % (ntypes - 1) ?? 0;
-      if gt_h <= 0.0 { gt_m = 0; }
-      gt_t.tr_mat[gt_i] = gt_m;
-      gt_t.tr_moist[gt_i] = terrain_hash01(3, gt_c, gt_r, 9);
+  t = terrain_new(nx, nx);
+  for r in 0..nx {
+    for c in 0..nx {
+      i = r * nx + c;
+      h = gen_height(c, r) + lift;
+      t.tr_h[i] = h;
+      m = 1 + (c / 20 + r / 24) % (ntypes - 1) ?? 0;
+      if h <= 0.0 { m = 0; }
+      t.tr_mat[i] = m;
+      t.tr_moist[i] = terrain_hash01(3, c, r, 9);
     }
   }
-  gt_t
+  t
 }
 
 // ── The fine surface: one kernel blend per sample point ─────────────
@@ -146,41 +146,41 @@ fn gen_terrain(nx: integer, ntypes: integer, lift: float) -> Terrain {
 /// last sample.
 fn surface_op(t: Terrain, types: vector<TerrainType>, p: TerrainParams, r: integer)
     -> vector<integer> {
-  so_salt = ((r & 1) as float) * 0.5;
-  so_h = 0.0; so_b = 0.0; so_mix = 0.0; so_rel = 0.0; so_moi = 0.0; so_wat = 0.0; so_lak = 0.0;
-  so_mat = 0;
-  so_last = 0.0;
+  salt = ((r & 1) as float) * 0.5;
+  h = 0.0; b = 0.0; mix = 0.0; rel = 0.0; moi = 0.0; wat = 0.0; lak = 0.0;
+  mat = 0;
+  last = 0.0;
   for sy in 0..SURF_GRID {
     for sx in 0..SURF_GRID {
-      so_x = 400.0 + (sx as float) * 215.5 + so_salt;
-      so_y = 300.0 + (sy as float) * 186.5;
-      so_sf = terrain_surface_at(t, types, p, so_x, so_y);
-      so_h += so_sf.sf_h;
-      so_b += so_sf.sf_blend;
-      so_mix += so_sf.sf_mix;
-      so_rel += so_sf.sf_relief;
-      so_moi += so_sf.sf_moist;
-      so_wat += so_sf.sf_watery;
-      so_lak += so_sf.sf_lakey;
-      so_mat += so_sf.sf_mat;
-      so_last = so_sf.sf_h;
+      x = 400.0 + (sx as float) * 215.5 + salt;
+      y = 300.0 + (sy as float) * 186.5;
+      sf = terrain_surface_at(t, types, p, x, y);
+      h += sf.sf_h;
+      b += sf.sf_blend;
+      mix += sf.sf_mix;
+      rel += sf.sf_relief;
+      moi += sf.sf_moist;
+      wat += sf.sf_watery;
+      lak += sf.sf_lakey;
+      mat += sf.sf_mat;
+      last = sf.sf_h;
     }
   }
-  [micro(so_h), micro(so_b), micro(so_mix), micro(so_rel), micro(so_moi), micro(so_wat),
-   micro(so_lak), so_mat, micro(so_last)]
+  [micro(h), micro(b), micro(mix), micro(rel), micro(moi), micro(wat),
+   micro(lak), mat, micro(last)]
 }
 
 fn bench_surface(n: integer) -> Row {
-  bs_types = terrain_types(6);
-  bs_p = terrain_params(7, TILE);
-  bs_t = gen_terrain(SURF_NX, 6, 0.0);
-  terrain_relief_pass(bs_t, bs_types, bs_p);
-  bs_t0 = ticks();
-  bs_sink = 0;
-  for r in 0..n { bs_sink += surface_op(bs_t, bs_types, bs_p, r)[7]?; }
-  bs_us = ticks() - bs_t0;
-  Row { name: "terrain_surface_at", iters: n, us: bs_us, px: SURF_GRID * SURF_GRID,
-        hash: fnv(FNV_OFFSET, surface_op(bs_t, bs_types, bs_p, 0)), sink: bs_sink }
+  types = terrain_types(6);
+  p = terrain_params(7, TILE);
+  t = gen_terrain(SURF_NX, 6, 0.0);
+  terrain_relief_pass(t, types, p);
+  t0 = ticks();
+  sink = 0;
+  for r in 0..n { sink += surface_op(t, types, p, r)[7]?; }
+  us = ticks() - t0;
+  Row { name: "terrain_surface_at", iters: n, us: us, px: SURF_GRID * SURF_GRID,
+        hash: fnv(FNV_OFFSET, surface_op(t, types, p, 0)), sink: sink }
 }
 
 // ── Hydrology: the selection flood ──────────────────────────────────
@@ -188,80 +188,80 @@ fn bench_surface(n: integer) -> Row {
 /// A fresh HYD_NX-square map at `lift`, flooded, drained and accumulated; the filled
 /// surface, the lakes, the flow directions and the accumulation, summed.
 fn hydrology_op(types: vector<TerrainType>, p: TerrainParams, lift: float) -> vector<integer> {
-  ho_t = gen_terrain(HYD_NX, len(types), lift);
-  terrain_hydrology(ho_t, p, 6);
-  ho_h = 0.0; ho_a = 0.0; ho_m = 0; ho_f = 0;
-  for ho_i in 0..HYD_NX * HYD_NX {
-    ho_h += ho_t.tr_h[ho_i] ?? 0.0;
-    ho_a += ho_t.tr_acc[ho_i] ?? 0.0;
-    ho_m += ho_t.tr_mat[ho_i] ?? 0;
-    ho_f += (ho_t.tr_flow[ho_i] ?? 0) * (ho_i % 97 + 1);
+  t = gen_terrain(HYD_NX, len(types), lift);
+  terrain_hydrology(t, p, 6);
+  h = 0.0; a = 0.0; m = 0; f = 0;
+  for i in 0..HYD_NX * HYD_NX {
+    h += t.tr_h[i] ?? 0.0;
+    a += t.tr_acc[i] ?? 0.0;
+    m += t.tr_mat[i] ?? 0;
+    f += (t.tr_flow[i] ?? 0) * (i % 97 + 1);
   }
-  [micro(ho_h), micro(ho_a), ho_m, ho_f]
+  [micro(h), micro(a), m, f]
 }
 
 fn bench_hydrology(n: integer) -> Row {
-  bh_types = terrain_types(8);
-  bh_p = terrain_params(7, TILE);
-  bh_t0 = ticks();
-  bh_sink = 0;
-  for r in 0..n { bh_sink += hydrology_op(bh_types, bh_p, ((r & 1) as float) * 0.25)[2]?; }
-  bh_us = ticks() - bh_t0;
-  Row { name: "terrain_hydrology", iters: n, us: bh_us, px: HYD_NX * HYD_NX,
-        hash: fnv(FNV_OFFSET, hydrology_op(bh_types, bh_p, 0.0)), sink: bh_sink }
+  types = terrain_types(8);
+  p = terrain_params(7, TILE);
+  t0 = ticks();
+  sink = 0;
+  for r in 0..n { sink += hydrology_op(types, p, ((r & 1) as float) * 0.25)[2]?; }
+  us = ticks() - t0;
+  Row { name: "terrain_hydrology", iters: n, us: us, px: HYD_NX * HYD_NX,
+        hash: fnv(FNV_OFFSET, hydrology_op(types, p, 0.0)), sink: sink }
 }
 
 // ── Relief: a type read through a nullable record per cell ──────────
 
 /// RELIEFS relief passes over the map; the relief and the wet set, summed.
 fn relief_op(t: Terrain, types: vector<TerrainType>, p: TerrainParams) -> vector<integer> {
-  for _k in 0..RELIEFS { terrain_relief_pass(t, types, p); }
-  ro_rel = 0.0;
-  ro_wet = 0;
-  for ro_i in 0..REL_NX * REL_NX {
-    ro_rel += t.tr_relief[ro_i] ?? 0.0;
-    if t.tr_wet[ro_i] ?? false { ro_wet += 1; }
+  for _ in 0..RELIEFS { terrain_relief_pass(t, types, p); }
+  rel = 0.0;
+  wet = 0;
+  for i in 0..REL_NX * REL_NX {
+    rel += t.tr_relief[i] ?? 0.0;
+    if t.tr_wet[i] ?? false { wet += 1; }
   }
-  [micro(ro_rel), ro_wet]
+  [micro(rel), wet]
 }
 
 fn bench_relief(n: integer) -> Row {
-  br_types = terrain_types(8);
-  br_p0 = terrain_params(7, TILE);
-  br_p1 = terrain_params(7, TILE);
-  br_p1.tp_nb_base = 0.65;
-  br_t = gen_terrain(REL_NX, 8, 0.0);
-  br_t0 = ticks();
-  br_sink = 0;
+  types = terrain_types(8);
+  p0 = terrain_params(7, TILE);
+  p1 = terrain_params(7, TILE);
+  p1.tp_nb_base = 0.65;
+  t = gen_terrain(REL_NX, 8, 0.0);
+  t0 = ticks();
+  sink = 0;
   for r in 0..n {
-    if (r & 1) == 0 { br_sink += relief_op(br_t, br_types, br_p0)[1]?; }
-    else { br_sink += relief_op(br_t, br_types, br_p1)[1]?; }
+    if (r & 1) == 0 { sink += relief_op(t, types, p0)[1]?; }
+    else { sink += relief_op(t, types, p1)[1]?; }
   }
-  br_us = ticks() - br_t0;
-  Row { name: "terrain_relief_pass", iters: n, us: br_us, px: RELIEFS * REL_NX * REL_NX,
-        hash: fnv(FNV_OFFSET, relief_op(br_t, br_types, br_p0)), sink: br_sink }
+  us = ticks() - t0;
+  Row { name: "terrain_relief_pass", iters: n, us: us, px: RELIEFS * REL_NX * REL_NX,
+        hash: fnv(FNV_OFFSET, relief_op(t, types, p0)), sink: sink }
 }
 
 fn main() {
-  mn_n = 20;
-  mn_args = arguments();
-  mn_i = 0;
-  while mn_i < len(mn_args) {
-    if mn_args[mn_i]? == "--n" && mn_i + 1 < len(mn_args) {
-      mn_n = (mn_args[mn_i + 1]? as integer?)?;
-      mn_i += 1;
+  n = 20;
+  args = arguments();
+  i = 0;
+  while i < len(args) {
+    if args[i]? == "--n" && i + 1 < len(args) {
+      n = (args[i + 1]? as integer?)?;
+      i += 1;
     }
-    mn_i += 1;
+    i += 1;
   }
-  if mn_n < 1 { mn_n = 1; }
-  mn_t0 = ticks();
+  if n < 1 { n = 1; }
+  t0 = ticks();
   println("routine\titers\tus\tns_op\tpx\tns_px\thash");
-  mn_rows: vector<Row> = [bench_fbm(mn_n), bench_surface(mn_n), bench_hydrology(mn_n),
-                          bench_relief(mn_n)];
-  mn_sink = 0;
-  for row in mn_rows {
+  rows: vector<Row> = [bench_fbm(n), bench_surface(n), bench_hydrology(n),
+                       bench_relief(n)];
+  sink = 0;
+  for row in rows {
     print_row(row);
-    mn_sink += row.sink;
+    sink += row.sink;
   }
-  println("time: {(ticks() - mn_t0) / 1000}ms sink={mn_sink}");
+  println("time: {(ticks() - t0) / 1000}ms sink={sink}");
 }

@@ -1,24 +1,23 @@
 [package]
-name    = "hex_recover"
-version = "0.1.8"
-loft    = ">=2026.10.0"
+name        = "hex_recover"
+version     = "0.1.8"
+loft        = ">=2026.10.0"
+repository  = "loft-libs-world"
+description = "Rebuild a model from the field — exactly, or with a reported residual."
+categories  = ["geometry"]
 
 api_compatible_with  = "0.1.1"   # DECLARED BREAK: not a drop-in for 0.1.0 — see below.
                                  # This package's own API surface is a pure superset; the
                                  # floor moves because a drop-in must also read what the
                                  # older release stored, and that is what changed.
 data_compatible_with = "0.1.1"   # DECLARED BREAK: hex_field's `EdgeSet` gained a field, so
-width32 = true   # its tests pass in a 32-bit program (loft --width 32); the library CI runs them there
                                  # `EdgeSet` / `HexDoc` / `Stencil` reshape through the
                                  # dependency and a store written by 0.1.0 is read at the
                                  # wrong offsets.
+width32 = true   # its tests pass in a 32-bit program (loft --width 32); the library CI runs them there
 [library]
 entry = "src/hex_recover.loft"
 
-# The registry dependencies.  Each floor is the release this version was tested against: a
-# floor behind a dependency's declared break holds an installed copy on the old line, which
-# lacks what this source calls (loft#2566).  A sibling handed by `--lib` is still the one
-# used: a local library wins over the registry's.
 [dependencies]
 hex_field = ">=0.1.11"
 hex_form  = ">=0.1.8"

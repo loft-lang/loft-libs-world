@@ -66,21 +66,17 @@ pub fn orient_m(k: integer, m: integer, o: integer) -> integer {
 }
 
 // Insertion sort on integers — the cell counts here are tens, and a sort that is obviously
-// correct beats a fast one. (Scalars only: loft's #338 in-place struct swap does not apply.)
-fn sort_keys(v: vector<integer>) -> vector<integer> {
-  out: vector<integer> = [];
-  for si in 0..len(v) {
-    x = v[si] ?? 0;
-    out += [x];
-    pos = len(out) - 1;
-    while pos > 0 && (out[pos - 1] ?? 0) > (out[pos] ?? 0) {
-      tmp = out[pos - 1] ?? 0;
-      out[pos - 1] = out[pos] ?? 0;
-      out[pos] = tmp;
+// correct beats a fast one.
+fn sort_keys(v: &vector<integer>) {
+  for si in 1..len(v) {
+    pos = si;
+    while pos > 0 && (v[pos - 1] ?? 0) > (v[pos] ?? 0) {
+      tmp = v[pos - 1] ?? 0;
+      v[pos - 1] = v[pos] ?? 0;
+      v[pos] = tmp;
       pos = pos - 1;
     }
   }
-  out
 }
 
 // Lexicographic order on two sorted key vectors — shorter is smaller on a common prefix.
@@ -123,7 +119,8 @@ fn oriented_keys(cells: HexSet, o: integer) -> vector<integer> {
   }
   raw: vector<integer> = [];
   for ri in 0..n { raw += [ckey((ks[ri] ?? 0) - mink, (ms[ri] ?? 0) - minm)]; }
-  sort_keys(raw)
+  sort_keys(raw);
+  raw
 }
 
 // THE DIGEST: the lexicographically smallest of the 12 oriented, translated, sorted key vectors.
@@ -231,7 +228,8 @@ pub fn field_exact(cells: HexSet) -> vector<integer> {
       if hexset_get(cells, xq, xr) { raw += [ckey(lattice_k(xq, xr), lattice_m(xq, xr))]; }
     }
   }
-  sort_keys(raw)
+  sort_keys(raw);
+  raw
 }
 
 // The cell set's EXACT digest as text: this shape at this position and orientation.

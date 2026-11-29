@@ -4,8 +4,8 @@
 // bench — the performance pass: the package's hot doors, timed on a fixed workload, with a
 // hash of what they produced.
 //
-//     loft --interpret bench/bench.loft [--n N]         the interpreter
-//     loft --native-release bench/bench.loft [--n N]    compiled
+//     loft --interpret bench/bench.loft [--n N]    the interpreter
+//     loft --ship bench/bench.loft [--n N]         compiled
 //     rustc -O --edition=2021 bench/bench.rs -o bench/.build/stats_rs   the Rust twin
 //
 // One tab-separated line per routine: name, iterations, total µs, ns per op, items one op
@@ -43,31 +43,31 @@ const TRIALS = 89;
 
 /// FNV-1a-32 over the low 32 bits of each integer, high byte first.
 fn fnv(h0: integer, v: const vector<integer>) -> integer {
-  fv_h = h0;
+  h = h0;
   for x in v {
-    fv_w = x & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 24) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 16) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 8) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ (fv_w & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    w = x & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 24) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 16) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 8) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ (w & 255)) * FNV_PRIME) & 0xFFFFFFFF;
   }
-  fv_h
+  h
 }
 
 fn print_row(r: const Row) {
-  pr_ns = ((r.us * 1000) / r.iters) ?? 0;
-  pr_px = if r.px > 0 { (((r.us * 1000) as float) / ((r.iters * r.px) as float)) ?? 0.0 }
+  ns_op = ((r.us * 1000) / r.iters) ?? 0;
+  ns_px = if r.px > 0 { (((r.us * 1000) as float) / ((r.iters * r.px) as float)) ?? 0.0 }
           else { 0.0 };
-  println("{r.name}\t{r.iters}\t{r.us}\t{pr_ns}\t{r.px}\t{pr_px:.3}\t{r.hash:x}");
+  println("{r.name}\t{r.iters}\t{r.us}\t{ns_op}\t{r.px}\t{ns_px:.3}\t{r.hash:x}");
 }
 
 // ── The doorstep's offer: the longest run that fits ─────────────────
 
 /// A disk footprint of radius 16 in a 41 x 41 window, centred `dq` columns right.
 fn footprint(dq: integer) -> HexSet {
-  fp_c = hexset_chunk(0 - HALF, 0 - HALF, WIN, WIN);
-  hexdisk_into(fp_c, dq, 0, RADIUS);
-  fp_c
+  c = hexset_chunk(0 - HALF, 0 - HALF, WIN, WIN);
+  hexdisk_into(c, dq, 0, RADIUS);
+  c
 }
 
 /// Four drafts asking for 24 periods from a vertex ten cells west of the centre, in four
@@ -75,49 +75,49 @@ fn footprint(dq: integer) -> HexSet {
 /// fresh edge set and sweeps the window.  One column right (`dq = 1`) moves the anchor by
 /// (6, -3) on the triangle lattice, the same vertex of the shifted cell.
 fn fit_op(cells: HexSet, dq: integer) -> vector<integer> {
-  fo_f = form_new(0, [], []);
-  fo_out: vector<integer> = [];
+  f = form_new(0, [], []);
+  out: vector<integer> = [];
   for d in [9, 7, 5, 3] {
-    fo_out += [draft_fit_p(draft_new(fo_f, d, -60 + 6 * dq, 33 - 3 * dq, WANT), cells)];
+    out += [draft_fit_p(draft_new(f, d, -60 + 6 * dq, 33 - 3 * dq, WANT), cells)];
   }
-  fo_out
+  out
 }
 
 fn bench_fit(n: integer) -> Row {
-  bf_c0 = footprint(0);
-  bf_c1 = footprint(1);
-  bf_t0 = ticks();
-  bf_sink = 0;
+  c0 = footprint(0);
+  c1 = footprint(1);
+  t0 = ticks();
+  sink = 0;
   for r in 0..n {
-    if (r & 1) == 0 { bf_sink += fit_op(bf_c0, 0)[0]?; }
-    else { bf_sink += fit_op(bf_c1, 1)[0]?; }
+    if (r & 1) == 0 { sink += fit_op(c0, 0)[0]?; }
+    else { sink += fit_op(c1, 1)[0]?; }
   }
-  bf_us = ticks() - bf_t0;
-  bf_out = fit_op(bf_c0, 0);
-  bf_out += [hexset_count(bf_c0), hexset_count(bf_c1)];
-  Row { name: "draft_fit_p", iters: n, us: bf_us, px: TRIALS,
-        hash: fnv(FNV_OFFSET, bf_out), sink: bf_sink }
+  us = ticks() - t0;
+  out = fit_op(c0, 0);
+  out += [hexset_count(c0), hexset_count(c1)];
+  Row { name: "draft_fit_p", iters: n, us: us, px: TRIALS,
+        hash: fnv(FNV_OFFSET, out), sink: sink }
 }
 
 fn main() {
-  mn_n = 20;
-  mn_args = arguments();
-  mn_i = 0;
-  while mn_i < len(mn_args) {
-    if mn_args[mn_i]? == "--n" && mn_i + 1 < len(mn_args) {
-      mn_n = (mn_args[mn_i + 1]? as integer?)?;
-      mn_i += 1;
+  n = 20;
+  args = arguments();
+  i = 0;
+  while i < len(args) {
+    if args[i]? == "--n" && i + 1 < len(args) {
+      n = (args[i + 1]? as integer?)?;
+      i += 1;
     }
-    mn_i += 1;
+    i += 1;
   }
-  if mn_n < 1 { mn_n = 1; }
-  mn_t0 = ticks();
+  if n < 1 { n = 1; }
+  t0 = ticks();
   println("routine\titers\tus\tns_op\tpx\tns_px\thash");
-  mn_rows: vector<Row> = [bench_fit(mn_n)];
-  mn_sink = 0;
-  for row in mn_rows {
+  rows: vector<Row> = [bench_fit(n)];
+  sink = 0;
+  for row in rows {
     print_row(row);
-    mn_sink += row.sink;
+    sink += row.sink;
   }
-  println("time: {(ticks() - mn_t0) / 1000}ms sink={mn_sink}");
+  println("time: {(ticks() - t0) / 1000}ms sink={sink}");
 }
