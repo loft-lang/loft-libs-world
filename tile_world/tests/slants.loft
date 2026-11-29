@@ -20,7 +20,7 @@ fn room() -> tile_world::World {
   w
 }
 
-fn main() {
+fn test_no_slant_to_start_with() {
   w = room();
   assert(tile_world::slant(w, -1, -1, 0) == 0, "no slant to start with");
 }

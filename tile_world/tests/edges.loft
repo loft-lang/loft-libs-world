@@ -28,7 +28,7 @@ fn room() -> tile_world::World {
   w
 }
 
-fn main() {
+fn test_no_edges_to_start_with() {
   w = room();
   assert(tile_world::edge(w, 2, 2, 0, tile_world::NORTH) == 0, "no edges to start with");
 }

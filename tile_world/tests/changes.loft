@@ -19,7 +19,7 @@ fn floor() -> tile_world::World {
   w
 }
 
-fn main() {
+fn test_floor_counts_kinds_and_cells() {
   w = floor();
   assert(tile_world::changes(w) == 4 + 256, "four kinds and 256 cells: {tile_world::changes(w)}");
 }

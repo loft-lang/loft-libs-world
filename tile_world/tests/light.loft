@@ -38,7 +38,7 @@ fn world() -> tile_world::World {
   w
 }
 
-fn main() {
+fn test_shades_box_length() {
   w = world();
   assert(len(tile_world::shades(w, 0, 0, 3, 3, 0)) == 16, "a box of 16");
 }

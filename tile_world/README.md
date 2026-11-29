@@ -47,11 +47,20 @@ declares its kinds here and moves things with `place` and `take`.
 The game declares each terrain kind and each thing; the routines read only what it declared.
 
 ```loft
-w = tile_world::world();
-tile_world::terrain_kind(w, FLOOR, true, false, false, ".");   // walk, opaque, light, glyph
-tile_world::terrain_kind(w, WALL, false, true, false, "#");
-tile_world::thing_kind(w, TABLE, 2, true, false, false, "T");  // height, blocks, opaque, light, glyph
-tile_world::thing_kind(w, TORCH, 0, false, false, true, "i");
+use tile_world;
+
+const FLOOR = 1;
+const WALL  = 2;
+const TABLE = 1;
+const TORCH = 2;
+
+fn main() {
+  w = tile_world::world();
+  tile_world::terrain_kind(w, FLOOR, true, false, false, ".");   // walk, opaque, light, glyph
+  tile_world::terrain_kind(w, WALL, false, true, false, "#");
+  tile_world::thing_kind(w, TABLE, 2, true, false, false, "T");  // height, blocks, opaque, light, glyph
+  tile_world::thing_kind(w, TORCH, 0, false, false, true, "i");
+}
 ```
 
 - **Undeclared terrain:** a terrain kind nobody declared (other than void) is a wall: not
@@ -65,8 +74,8 @@ tile_world::thing_kind(w, TORCH, 0, false, false, true, "i");
 
 | Function | |
 |---|---|
-| `world()`, `terrain_kind`, `thing_kind` | a world, and what its kinds are |
-| `set_terrain`, `fill`, `terrain`, `tile`, `open_sky`, `chunk_count`, `chunk_of`, `inside` | the grid |
+| `world()`, `terrain_kind`, `thing_kind`, `walkable_kind`, `thing_height` | a world, what its kinds are, whether a terrain kind is walkable, and how many height steps a thing adds |
+| `VOID`, `set_terrain`, `fill`, `terrain`, `tile`, `open_sky`, `chunk_count`, `chunk_of`, `inside` | the grid (`VOID` = 0, an empty or pit cell) |
 | `layers(w)`, `chunks(w, z)`, `stacks(w)` | what the world holds, in a fixed order: for saving it, or walking all of it |
 | `set_ground(w, z, kind, tile)`, `ground`, `ground_tile`, `ground_layers`, `clear`, `is_set` | a layer's open land, and unset versus set-to-void |
 | `edge_kind`, `set_edge(w, x, y, z, side, kind)`, `edge`, `crossable`, `see_through` | edges between cells (`NORTH`, `EAST`, `SOUTH`, `WEST`) |
@@ -82,13 +91,19 @@ tile_world::thing_kind(w, TORCH, 0, false, false, true, "i");
 | `view(w, x0, y0, x1, y1, z, marks = [])` | a layer as text, from the declared glyphs |
 | `region(w, x, y, z, limit) -> vector<(integer, integer)>` | the cells connected to (x, y) holding the same kind and tile, four ways and never across an edge, nearest first, at most `limit` (a ground has no end): what a fill paints |
 | `block(w, x0, y0, x1, y1, z) -> vector<integer>` | a box of cells read at once, two numbers a cell — kind, rise, slant, ceiling and things or not; then the north and west edge — each cell's chunk looked up once (two numbers: a 32-bit integer holds 31 bits): what a renderer reading a box wants, where asking each question of each cell looks the chunk up every time |
-| `changes(w) -> integer`, `changed_since(w, x0, y0, x1, y1, z0, z1, since) -> boolean` | every change counts one (a write that leaves a cell as it was, none); has the box changed after the count `since` — told by blocks of 8 x 8 cells on a layer, a layer's ground and a kind reaching everything: what a view that keeps something built from the world asks before building it again |
+| `changes(w) -> integer`, `changed_since(w, x0, y0, x1, y1, z0, z1, since) -> boolean` | every change counts one (a write that leaves a cell as it was, none); has the box changed after the count `since` in the same world (false when `w.changes <= since`; reset `since = 0` or check `changes(w) < since` when swapping worlds) — told by blocks of 8 x 8 cells on a layer, a layer's ground and a kind reaching everything: what a view that keeps something built from the world asks before building it again |
 | `copy(w, x0, y0, x1, y1, z0, z1) -> World`, `paste(w, from, x, y, z)` | a stamp: a box of cells, rises, slants, ceilings, north/west edges and stacks, moved to (0, 0, 0), with the kinds; pasted, each cell the stamp holds anything at replaces the cell there |
 | `turned(stamp, turn, flip) -> World`, `lay(w, from, x, y, z)` | a stamp mirrored east to west and turned clockwise a quarter at a time — the eight ways a part can lie — as a stamp again, its slants and edges turned with it; and a stamp LAID: only what it holds is written, so a cell it left unset keeps what is there and an edge it does not hold is left alone (where `paste` replaces every cell it holds anything at, whole) |
 | `stamp_box(stamp)`, `stamp_size(stamp, turn)`, `stamp_spot(x0, y0, x1, y1, turn, flip, x, y)`, `turned_side(side, turn, flip)`, `turned_slant(way, turn, flip)` | a stamp's box (its set cells and its things) and its size once turned; where one of its cells lands, and what a side and a slant become — for what a game keeps beside its world (a figure, a lock on a door) to go where its cell goes |
 
 ## Tests
 
-`tests/world.loft` and `tests/edges.loft` cover each routine (`tests/changes.loft` the changes, `tests/light.loft` the shades read through their window, each light's reach and `block`), the edges, the ground and the
-rise, the slant, the ceiling over a neutral set of kinds (floor, wall, window;
-box, lamp, curtain), with hand-worked answers.
+Seven suites cover the world model over a neutral set of kinds (floor, wall, window; box, lamp,
+curtain), with hand-worked answers:
+- `tests/world.loft` — addressing, sparse layers, stacks, `shortest_path`, `line_of_sight`, `shades`, `view`, and enumeration;
+- `tests/edges.loft` — shared cell edges, ground layers, and cell rises;
+- `tests/slants.loft` — 45-degree slanted cell faces;
+- `tests/ceilings.loft` — lowered ceilings packed in the cell word;
+- `tests/changes.loft` — `changes` and 8 x 8 block-granular `changed_since`;
+- `tests/light.loft` — windowed `shades`, per-light `reach`, and `block`;
+- `tests/stamps.loft` — `region`, `copy`, `paste`, `turned`, and `lay`.
