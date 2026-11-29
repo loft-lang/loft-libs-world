@@ -111,8 +111,8 @@ pub fn world_empty() -> World {
 pub fn has_chunk(self: World, q: integer, r: integer) -> boolean {
   cx = chunk_idx_32(q);
   cz = chunk_idx_32(r);
-  for hc_c in self.chunks {
-    if hc_c.ck_cx == cx && hc_c.ck_cz == cz { return true; }
+  for c in self.chunks {
+    if c.ck_cx == cx && c.ck_cz == cz { return true; }
   }
   false
 }
@@ -124,8 +124,8 @@ pub fn has_chunk(self: World, q: integer, r: integer) -> boolean {
 pub fn ensure_chunk(self: &World, q: integer, r: integer) {
   cx = chunk_idx_32(q);
   cz = chunk_idx_32(r);
-  for ec_c in self.chunks {
-    if ec_c.ck_cx == cx && ec_c.ck_cz == cz { return; }
+  for c in self.chunks {
+    if c.ck_cx == cx && c.ck_cz == cz { return; }
   }
   self.chunks += [build_chunk(cx, cz)];
 }
@@ -141,9 +141,9 @@ pub fn get_cell(self: World, q: integer, r: integer) -> Cell {
   hx = hex_idx_32(q);
   hz = hex_idx_32(r);
   idx = hx * 32 + hz;
-  for gc_c in self.chunks {
-    if gc_c.ck_cx == cx && gc_c.ck_cz == cz {
-      cells = gc_c.ck_cells;
+  for c in self.chunks {
+    if c.ck_cx == cx && c.ck_cz == cz {
+      cells = c.ck_cells;
       if idx < len(cells) { return cells[idx]; }
       return cell_empty();
     }
@@ -162,9 +162,9 @@ pub fn set_cell(self: &World, q: integer, r: integer, value: Cell) {
   hx = hex_idx_32(q);
   hz = hex_idx_32(r);
   idx = hx * 32 + hz;
-  for sc_c in self.chunks {
-    if sc_c.ck_cx == cx && sc_c.ck_cz == cz {
-      cells = sc_c.ck_cells;
+  for c in self.chunks {
+    if c.ck_cx == cx && c.ck_cz == cz {
+      cells = c.ck_cells;
       if idx < len(cells) { cells[idx] = value; }
       return;
     }
@@ -177,13 +177,13 @@ pub fn set_cell(self: &World, q: integer, r: integer, value: Cell) {
 // `c_color != 0`, so this can answer 0 for a world holding heights and ages.
 // Example: @HXW-005
 pub fn cell_count(self: World) -> integer {
-  cct_total = 0;
-  for cct_c in self.chunks {
-    for cct_cell in cct_c.ck_cells {
-      if cct_cell.c_color != 0 { cct_total += 1; }
+  total = 0;
+  for c in self.chunks {
+    for cell in c.ck_cells {
+      if cell.c_color != 0 { total += 1; }
     }
   }
-  cct_total
+  total
 }
 
 // Count filled axial-hex neighbours of the cell at global (q, r).
@@ -193,14 +193,14 @@ pub fn cell_count(self: World) -> integer {
 // both are `(integer, integer)` spelled q and r.  "Filled" is `c_color != 0`.
 // Example: @HXW-002, @HXW-005
 pub fn neighbour_count(self: World, q: integer, r: integer) -> integer {
-  nc_count = 0;
-  if get_cell(self, q + 1, r    ).c_color != 0 { nc_count += 1; }
-  if get_cell(self, q - 1, r    ).c_color != 0 { nc_count += 1; }
-  if get_cell(self, q,     r + 1).c_color != 0 { nc_count += 1; }
-  if get_cell(self, q,     r - 1).c_color != 0 { nc_count += 1; }
-  if get_cell(self, q + 1, r - 1).c_color != 0 { nc_count += 1; }
-  if get_cell(self, q - 1, r + 1).c_color != 0 { nc_count += 1; }
-  nc_count
+  count = 0;
+  if get_cell(self, q + 1, r    ).c_color != 0 { count += 1; }
+  if get_cell(self, q - 1, r    ).c_color != 0 { count += 1; }
+  if get_cell(self, q,     r + 1).c_color != 0 { count += 1; }
+  if get_cell(self, q,     r - 1).c_color != 0 { count += 1; }
+  if get_cell(self, q + 1, r - 1).c_color != 0 { count += 1; }
+  if get_cell(self, q - 1, r + 1).c_color != 0 { count += 1; }
+  count
 }
 
 // ── Tick + decay ───────────────────────────────────────────────────
@@ -225,21 +225,21 @@ pub fn tick_and_decay(self: &World, base_lifetime: integer,
   // across some loft compiler shapes.
   rm_q: vector<integer> = [];
   rm_r: vector<integer> = [];
-  for tc in self.chunks {
-    for thx in 0..32 {
-      for thz in 0..32 {
-        tidx = thx * 32 + thz;
-        tcell = tc.ck_cells[tidx];
-        if tcell.c_color == 0 { continue; }
-        tq = tc.ck_cx * 32 + thx;
-        tr = tc.ck_cz * 32 + thz;
-        tnbr = neighbour_count(self, tq, tr);
-        teff = base_lifetime + neighbour_lease * tnbr;
-        tnew_age = tcell.c_age + 1;
-        if tnew_age > 65535 { tnew_age = 65535; }
-        if tnew_age >= teff + decay_window {
-          rm_q += [tq];
-          rm_r += [tr];
+  for c in self.chunks {
+    for hx in 0..32 {
+      for hz in 0..32 {
+        idx = hx * 32 + hz;
+        cell = c.ck_cells[idx];
+        if cell.c_color == 0 { continue; }
+        q = c.ck_cx * 32 + hx;
+        r = c.ck_cz * 32 + hz;
+        nbr = neighbour_count(self, q, r);
+        eff = base_lifetime + neighbour_lease * nbr;
+        new_age = cell.c_age + 1;
+        if new_age > 65535 { new_age = 65535; }
+        if new_age >= eff + decay_window {
+          rm_q += [q];
+          rm_r += [r];
         }
       }
     }
@@ -249,20 +249,20 @@ pub fn tick_and_decay(self: &World, base_lifetime: integer,
   // scheduled for removal still get their age bumped here so a
   // post-mortem peek (debugging hooks) sees a coherent number;
   // the immediate `set_cell(... cell_empty())` below clears them.
-  for ic in self.chunks {
-    for ihx in 0..32 {
-      icells = ic.ck_cells;
-      for ihz in 0..32 {
-        iidx = ihx * 32 + ihz;
-        if iidx < len(icells) {
-          icell = icells[iidx];
-          if icell.c_color == 0 { continue; }
-          inew_age = icell.c_age + 1;
-          if inew_age > 65535 { inew_age = 65535; }
-          icells[iidx] = Cell {
-            c_color:  icell.c_color,
-            c_height: icell.c_height,
-            c_age:    (inew_age & 65535) as u16,
+  for c in self.chunks {
+    for hx in 0..32 {
+      cells = c.ck_cells;
+      for hz in 0..32 {
+        idx = hx * 32 + hz;
+        if idx < len(cells) {
+          cell = cells[idx];
+          if cell.c_color == 0 { continue; }
+          new_age = cell.c_age + 1;
+          if new_age > 65535 { new_age = 65535; }
+          cells[idx] = Cell {
+            c_color:  cell.c_color,
+            c_height: cell.c_height,
+            c_age:    (new_age & 65535) as u16,
           };
         }
       }
@@ -270,9 +270,9 @@ pub fn tick_and_decay(self: &World, base_lifetime: integer,
   }
 
   // Pass 3 — apply removals.
-  rm_n = len(rm_q);
-  for rm_i in 0..rm_n {
-    set_cell(self, rm_q[rm_i], rm_r[rm_i], cell_empty());
+  n = len(rm_q);
+  for i in 0..n {
+    set_cell(self, rm_q[i], rm_r[i], cell_empty());
   }
 }
 
@@ -307,20 +307,20 @@ WORLD_FILE_VERSION = 1;
 
 // Count the filled (c_color != 0) cells in a single chunk.
 fn chunk_filled_count(c: Chunk) -> integer {
-  cfc_k = 0;
-  for cfc_cell in c.ck_cells {
-    if cfc_cell.c_color != 0 { cfc_k += 1; }
+  k = 0;
+  for cell in c.ck_cells {
+    if cell.c_color != 0 { k += 1; }
   }
-  cfc_k
+  k
 }
 
 // Save the world to `path`, replacing whatever was there.
 pub fn world_save(self: World, path: text) {
   // Pre-count non-empty chunks so the header is correct without a
   // second pass over `chunks` after the file is open.
-  ws_n_chunks = 0;
-  for ws_pc in self.chunks {
-    if chunk_filled_count(ws_pc) > 0 { ws_n_chunks += 1; }
+  n_chunks = 0;
+  for c in self.chunks {
+    if chunk_filled_count(c) > 0 { n_chunks += 1; }
   }
   {
     f = file(path);
@@ -338,20 +338,20 @@ pub fn world_save(self: World, path: text) {
     f += (WORLD_FILE_MAGIC   as i32);
     f += (WORLD_FILE_VERSION as i32);
     f += (self.tick          as i32);
-    f += (ws_n_chunks        as i32);
-    for ws_c in self.chunks {
-      ws_k = chunk_filled_count(ws_c);
-      if ws_k == 0 { continue; }
-      f += (ws_c.ck_cx as i32);
-      f += (ws_c.ck_cz as i32);
-      f += (ws_k       as i32);
-      for ws_i in 0..1024 {
-        ws_cell = ws_c.ck_cells[ws_i] ?? cell_empty();
-        if ws_cell.c_color == 0 { continue; }
-        f += ((ws_i & 65535) as u16);
-        f += ws_cell.c_color as u8;
-        f += ws_cell.c_height as u8;
-        f += ws_cell.c_age as u16;
+    f += (n_chunks           as i32);
+    for c in self.chunks {
+      k = chunk_filled_count(c);
+      if k == 0 { continue; }
+      f += (c.ck_cx as i32);
+      f += (c.ck_cz as i32);
+      f += (k       as i32);
+      for i in 0..1024 {
+        cell = c.ck_cells[i] ?? cell_empty();
+        if cell.c_color == 0 { continue; }
+        f += ((i & 65535) as u16);
+        f += cell.c_color as u8;
+        f += cell.c_height as u8;
+        f += cell.c_age as u16;
       }
     }
     f.sync();
@@ -371,40 +371,40 @@ pub fn world_load(self: &World, path: text) -> integer {
   if !exists(path) { return 0; }
   f = file(path);
   f#format = LittleEndian;
-  wl_magic = f#read as i32;
-  if wl_magic != (WORLD_FILE_MAGIC as i32) { return 0; }
-  wl_version = f#read as i32;
-  if wl_version != (WORLD_FILE_VERSION as i32) { return 0; }
+  magic = f#read as i32;
+  if magic != (WORLD_FILE_MAGIC as i32) { return 0; }
+  version = f#read as i32;
+  if version != (WORLD_FILE_VERSION as i32) { return 0; }
   self.tick = f#read as i32;
-  wl_n_chunks = f#read as i32;
-  wl_total = 0;
-  wl_i_chunk = 0;
-  while wl_i_chunk < wl_n_chunks {
-    wl_cx = f#read as i32;
-    wl_cz = f#read as i32;
-    wl_k  = f#read as i32;
+  n_chunks = f#read as i32;
+  total = 0;
+  i_chunk = 0;
+  while i_chunk < n_chunks {
+    cx = f#read as i32;
+    cz = f#read as i32;
+    k  = f#read as i32;
     // Ensure the target chunk exists, then locate it for direct
     // index-into-ck_cells writes.  We pass a global (q, r) inside
-    // the chunk's footprint so chunk_idx_32 reproduces (wl_cx, wl_cz).
-    ensure_chunk(self, wl_cx * 32, wl_cz * 32);
-    for wl_target in self.chunks {
-      if wl_target.ck_cx != wl_cx { continue; }
-      if wl_target.ck_cz != wl_cz { continue; }
-      wl_j = 0;
-      wl_cells = wl_target.ck_cells;
-      while wl_j < wl_k {
-        wl_idx = f#read as u16;     // explicit — `wl_idx` is a local with no type hint
-        wl_cell = Cell{c_color: 0, c_height: 0, c_age: 0};
-        wl_cell.c_color  = f#read;   // LHS-driven: c_color is u8 → 1 byte
-        wl_cell.c_height = f#read;   //             c_height is u8 → 1 byte
-        wl_cell.c_age    = f#read;   //             c_age is u16 → 2 bytes
-        if wl_idx < len(wl_cells) { wl_cells[wl_idx] = wl_cell; }
-        wl_total += 1;
-        wl_j += 1;
+    // the chunk's footprint so chunk_idx_32 reproduces (cx, cz).
+    ensure_chunk(self, cx * 32, cz * 32);
+    for target in self.chunks {
+      if target.ck_cx != cx { continue; }
+      if target.ck_cz != cz { continue; }
+      j = 0;
+      cells = target.ck_cells;
+      while j < k {
+        idx = f#read as u16;     // explicit — `idx` is a local with no type hint
+        cell = Cell{c_color: 0, c_height: 0, c_age: 0};
+        cell.c_color  = f#read;   // LHS-driven: c_color is u8 → 1 byte
+        cell.c_height = f#read;   //             c_height is u8 → 1 byte
+        cell.c_age    = f#read;   //             c_age is u16 → 2 bytes
+        if idx < len(cells) { cells[idx] = cell; }
+        total += 1;
+        j += 1;
       }
       break;
     }
-    wl_i_chunk += 1;
+    i_chunk += 1;
   }
-  wl_total
+  total
 }

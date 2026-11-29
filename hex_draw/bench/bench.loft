@@ -4,8 +4,8 @@
 // bench — the performance pass: the package's hot doors, timed on a fixed workload, with a
 // hash of what they produced.
 //
-//     loft --interpret bench/bench.loft [--n N]         the interpreter
-//     loft --native-release bench/bench.loft [--n N]    compiled
+//     loft --interpret bench/bench.loft [--n N]    the interpreter
+//     loft --ship bench/bench.loft [--n N]         compiled
 //     rustc -O --edition=2021 bench/bench.rs -o bench/.build/stats_rs   the Rust twin
 //
 // One tab-separated line per routine: name, iterations, total µs, ns per op, items one op
@@ -40,22 +40,22 @@ const SIDES = 4;
 
 /// FNV-1a-32 over the low 32 bits of each integer, high byte first.
 fn fnv(h0: integer, v: const vector<integer>) -> integer {
-  fv_h = h0;
+  h = h0;
   for x in v {
-    fv_w = x & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 24) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 16) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 8) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ (fv_w & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    w = x & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 24) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 16) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 8) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ (w & 255)) * FNV_PRIME) & 0xFFFFFFFF;
   }
-  fv_h
+  h
 }
 
 fn print_row(r: const Row) {
-  pr_ns = ((r.us * 1000) / r.iters) ?? 0;
-  pr_px = if r.px > 0 { (((r.us * 1000) as float) / ((r.iters * r.px) as float)) ?? 0.0 }
+  ns_op = ((r.us * 1000) / r.iters) ?? 0;
+  ns_px = if r.px > 0 { (((r.us * 1000) as float) / ((r.iters * r.px) as float)) ?? 0.0 }
           else { 0.0 };
-  println("{r.name}\t{r.iters}\t{r.us}\t{pr_ns}\t{r.px}\t{pr_px:.3}\t{r.hash:x}");
+  println("{r.name}\t{r.iters}\t{r.us}\t{ns_op}\t{r.px}\t{ns_px:.3}\t{r.hash:x}");
 }
 
 // ── The fitted wall quad: its perpendicular spread, per side ────────
@@ -65,39 +65,39 @@ fn plan_at(dq: integer) -> Plan { plan_new(dq, 0, 24, 20, 1, false) }
 
 /// The plan drawn as floor into a 61 x 61 window.
 fn footprint(p: Plan) -> HexSet {
-  fp_c = hexset_chunk(0 - HALF, 0 - HALF, WIN, WIN);
-  fp_l = labels_new(0 - HALF, 0 - HALF, WIN, WIN);
-  draw_floor(p, fp_c, fp_l, 1);
-  fp_c
+  c = hexset_chunk(0 - HALF, 0 - HALF, WIN, WIN);
+  l = labels_new(0 - HALF, 0 - HALF, WIN, WIN);
+  draw_floor(p, c, l, 1);
+  c
 }
 
 /// The spread of all four sides.  The spread is an ulp-scale number (0 or ~2e-16), so each
 /// side is hashed at 1e18 as well as at the usual 1e6.
 fn spread_op(p: Plan, cells: HexSet) -> vector<integer> {
-  so_out: vector<integer> = [];
+  out: vector<integer> = [];
   for side in 0..SIDES {
     sp = surface_fitted_spread(p, cells, side);
-    so_out += [(sp * 1000000.0) as integer, (sp * 1000000000000000000.0) as integer];
+    out += [(sp * 1000000.0) as integer, (sp * 1000000000000000000.0) as integer];
   }
-  so_out
+  out
 }
 
 fn bench_spread(n: integer) -> Row {
-  bs_p0 = plan_at(0);
-  bs_p1 = plan_at(1);
-  bs_c0 = footprint(bs_p0);
-  bs_c1 = footprint(bs_p1);
-  bs_t0 = ticks();
-  bs_sink = 0;
+  p0 = plan_at(0);
+  p1 = plan_at(1);
+  c0 = footprint(p0);
+  c1 = footprint(p1);
+  t0 = ticks();
+  sink = 0;
   for r in 0..n {
-    if (r & 1) == 0 { bs_sink += spread_op(bs_p0, bs_c0)[1]?; }
-    else { bs_sink += spread_op(bs_p1, bs_c1)[1]?; }
+    if (r & 1) == 0 { sink += spread_op(p0, c0)[1]?; }
+    else { sink += spread_op(p1, c1)[1]?; }
   }
-  bs_us = ticks() - bs_t0;
-  bs_out = spread_op(bs_p0, bs_c0);
-  bs_out += [hexset_count(bs_c0), hexset_count(bs_c1)];
-  Row { name: "surface_fitted_spread", iters: n, us: bs_us, px: SIDES * WIN * WIN,
-        hash: fnv(FNV_OFFSET, bs_out), sink: bs_sink }
+  us = ticks() - t0;
+  out = spread_op(p0, c0);
+  out += [hexset_count(c0), hexset_count(c1)];
+  Row { name: "surface_fitted_spread", iters: n, us: us, px: SIDES * WIN * WIN,
+        hash: fnv(FNV_OFFSET, out), sink: sink }
 }
 
 // ── cellwalls: the walls of a structure from its cells alone ────────
@@ -108,11 +108,11 @@ const OUTLINES = 10;
 /// An L as cells in the 61 x 61 window: a body 20 hex steps by 12 about cell (dq, 0) and a wing
 /// 8 by 8 on its far side.
 fn ell(dq: integer) -> HexSet {
-  el_c = hexset_chunk(0 - HALF, 0 - HALF, WIN, WIN);
-  el_l = labels_new(0 - HALF, 0 - HALF, WIN, WIN);
-  draw_floor(plan_new(dq, 0, 20, 12, 0, false), el_c, el_l, 1);
-  draw_floor(plan_new(dq - 6, 9, 8, 8, 0, false), el_c, el_l, 1);
-  el_c
+  c = hexset_chunk(0 - HALF, 0 - HALF, WIN, WIN);
+  l = labels_new(0 - HALF, 0 - HALF, WIN, WIN);
+  draw_floor(plan_new(dq, 0, 20, 12, 0, false), c, l, 1);
+  draw_floor(plan_new(dq - 6, 9, 8, 8, 0, false), c, l, 1);
+  c
 }
 
 /// A surface's six integers.
@@ -120,90 +120,90 @@ fn surface_ints(w: WallSurface) -> vector<integer> { [w.ws_dk, w.ws_dm, w.ws_num
 
 /// The L built from its cells BUILDS times; the last one's walls, runs, corners and thin walls.
 fn built_op(cells: HexSet) -> vector<integer> {
-  bo_ints: vector<integer> = [];
-  bo_edges = 0;
-  for bj in 0..BUILDS {
-    bo_b = cells_built(cells, 9);
-    bo_edges += len(bo_b.cw_boundary);
-    if bj == BUILDS - 1 {
-      bo_ints = [len(bo_b.cw_walls), len(bo_b.cw_boundary)];
-      for w in bo_b.cw_walls { bo_ints += surface_ints(w); }
-      for run in bo_b.cw_runs { bo_ints += [len(run), run[0] ?? -1]; }
-      for c in bo_b.cw_corners { bo_ints += [(c.0 * 1000000.0) as integer, (c.1 * 1000000.0) as integer]; }
-      bo_ints += [edgeset_count_all(bo_b.cw_edges), edgeset_digest(bo_b.cw_edges)];
+  ints: vector<integer> = [];
+  edges = 0;
+  for j in 0..BUILDS {
+    b = cells_built(cells, 9);
+    edges += len(b.cw_boundary);
+    if j == BUILDS - 1 {
+      ints = [len(b.cw_walls), len(b.cw_boundary)];
+      for w in b.cw_walls { ints += surface_ints(w); }
+      for run in b.cw_runs { ints += [len(run), run[0] ?? -1]; }
+      for c in b.cw_corners { ints += [(c.0 * 1000000.0) as integer, (c.1 * 1000000.0) as integer]; }
+      ints += [edgeset_count_all(b.cw_edges), edgeset_digest(b.cw_edges)];
     }
   }
-  bo_ints += [bo_edges];
-  bo_ints
+  ints += [edges];
+  ints
 }
 
 fn bench_built(n: integer) -> Row {
-  bb_c0 = ell(0);
-  bb_c1 = ell(1);
-  bb_t0 = ticks();
-  bb_sink = 0;
+  c0 = ell(0);
+  c1 = ell(1);
+  t0 = ticks();
+  sink = 0;
   for r in 0..n {
-    if (r & 1) == 0 { bb_sink += built_op(bb_c0)[1]?; } else { bb_sink += built_op(bb_c1)[1]?; }
+    if (r & 1) == 0 { sink += built_op(c0)[1]?; } else { sink += built_op(c1)[1]?; }
   }
-  bb_us = ticks() - bb_t0;
-  bb_one = built_op(bb_c0);
-  Row { name: "cells_built", iters: n, us: bb_us, px: BUILDS * (bb_one[1] ?? 0),
-        hash: fnv(FNV_OFFSET, bb_one), sink: bb_sink }
+  us = ticks() - t0;
+  one = built_op(c0);
+  Row { name: "cells_built", iters: n, us: us, px: BUILDS * (one[1] ?? 0),
+        hash: fnv(FNV_OFFSET, one), sink: sink }
 }
 
 /// A ragged street round a block, as cells: a ring three cells wide whose north and south
 /// stretches step over by a row every nine cells, about column `dq`.
 fn street(dq: integer) -> HexSet {
-  st_c = hexset_chunk(0 - HALF, 0 - HALF, WIN, WIN);
-  for st_q in -24..25 {
-    st_off = ((st_q + 27) / 9) % 3;
-    for st_r in 0..3 {
-      hexset_set(st_c, st_q + dq, 14 + st_off + st_r, true);
-      hexset_set(st_c, st_q + dq, -18 + st_off + st_r, true);
+  c = hexset_chunk(0 - HALF, 0 - HALF, WIN, WIN);
+  for q in -24..25 {
+    off = ((q + 27) / 9) % 3;
+    for r in 0..3 {
+      hexset_set(c, q + dq, 14 + off + r, true);
+      hexset_set(c, q + dq, -18 + off + r, true);
     }
   }
-  for st_r in -18..19 {
-    for st_w in 0..3 {
-      hexset_set(st_c, -24 + st_w + dq, st_r, true);
-      hexset_set(st_c, 22 + st_w + dq, st_r, true);
+  for r in -18..19 {
+    for w in 0..3 {
+      hexset_set(c, -24 + w + dq, r, true);
+      hexset_set(c, 22 + w + dq, r, true);
     }
   }
-  st_c
+  c
 }
 
 /// Every loop of the street's outline, OUTLINES times; the last one's walls and corners.
 fn outline_op(cells: HexSet) -> vector<integer> {
-  oo_ints: vector<integer> = [];
-  oo_walls = 0;
-  for oj in 0..OUTLINES {
-    oo_os = cells_outlines(cells, 0);
-    for o in oo_os { oo_walls += len(o.co_walls); }
-    if oj == OUTLINES - 1 {
-      oo_ints = [len(oo_os), 0];
-      for o in oo_os {
-        oo_ints += [len(o.co_walls), len(o.co_boundary)];
-        oo_ints[1] += len(o.co_boundary);
-        for w in o.co_walls { oo_ints += surface_ints(w); }
-        for c in o.co_corners { oo_ints += [(c.0 * 1000000.0) as integer, (c.1 * 1000000.0) as integer]; }
+  ints: vector<integer> = [];
+  walls = 0;
+  for j in 0..OUTLINES {
+    os = cells_outlines(cells, 0);
+    for o in os { walls += len(o.co_walls); }
+    if j == OUTLINES - 1 {
+      ints = [len(os), 0];
+      for o in os {
+        ints += [len(o.co_walls), len(o.co_boundary)];
+        ints[1] += len(o.co_boundary);
+        for w in o.co_walls { ints += surface_ints(w); }
+        for c in o.co_corners { ints += [(c.0 * 1000000.0) as integer, (c.1 * 1000000.0) as integer]; }
       }
     }
   }
-  oo_ints += [oo_walls];
-  oo_ints
+  ints += [walls];
+  ints
 }
 
 fn bench_outlines(n: integer) -> Row {
-  bo_c0 = street(0);
-  bo_c1 = street(1);
-  bo_t0 = ticks();
-  bo_sink = 0;
+  c0 = street(0);
+  c1 = street(1);
+  t0 = ticks();
+  sink = 0;
   for r in 0..n {
-    if (r & 1) == 0 { bo_sink += outline_op(bo_c0)[1]?; } else { bo_sink += outline_op(bo_c1)[1]?; }
+    if (r & 1) == 0 { sink += outline_op(c0)[1]?; } else { sink += outline_op(c1)[1]?; }
   }
-  bo_us = ticks() - bo_t0;
-  bo_one = outline_op(bo_c0);
-  Row { name: "cells_outlines", iters: n, us: bo_us, px: OUTLINES * (bo_one[1] ?? 0),
-        hash: fnv(FNV_OFFSET, bo_one), sink: bo_sink }
+  us = ticks() - t0;
+  one = outline_op(c0);
+  Row { name: "cells_outlines", iters: n, us: us, px: OUTLINES * (one[1] ?? 0),
+        hash: fnv(FNV_OFFSET, one), sink: sink }
 }
 
 // ── cellopen: doors and windows on the L's walls ────────────────────
@@ -213,63 +213,63 @@ const OPENS = 20;
 /// Three openings a wall on the built L — a door in its middle, a window a quarter along and one
 /// three quarters along — placed and read back, OPENS times; the last reading and its marks.
 fn open_op(b: CellWalls, shift: integer) -> vector<integer> {
-  op_ints: vector<integer> = [0];
-  op_sz = opening_sizes(1.0 + (shift as float) * 0.25, 1.0, 0.8660254037844386);
-  op_n = len(b.cw_walls);
-  for oj in 0..OPENS {
-    op_marks = cells_no_marks(b.cw_cells);
-    for op_i in 0..op_n {
-      op_a = b.cw_corners[(op_i + op_n - 1) % op_n] ?? (0.0, 0.0);
-      op_b = b.cw_corners[op_i] ?? (0.0, 0.0);
-      for op_k in 1..4 {
-        op_f = (op_k as float) * 0.25;
-        cells_place_opening(b, op_marks, if op_k == 2 { OPEN_DOOR } else { OPEN_WINDOW },
-                            op_a.0 + (op_b.0 - op_a.0) * op_f, op_a.1 + (op_b.1 - op_a.1) * op_f, op_sz);
+  ints: vector<integer> = [0];
+  sz = opening_sizes(1.0 + (shift as float) * 0.25, 1.0, 0.8660254037844386);
+  nwalls = len(b.cw_walls);
+  for j in 0..OPENS {
+    marks = cells_no_marks(b.cw_cells);
+    for i in 0..nwalls {
+      ca = b.cw_corners[(i + nwalls - 1) % nwalls] ?? (0.0, 0.0);
+      cb = b.cw_corners[i] ?? (0.0, 0.0);
+      for k in 1..4 {
+        f = (k as float) * 0.25;
+        cells_place_opening(b, marks, if k == 2 { OPEN_DOOR } else { OPEN_WINDOW },
+                            ca.0 + (cb.0 - ca.0) * f, ca.1 + (cb.1 - ca.1) * f, sz);
       }
     }
-    op_found = cells_openings(b.cw_boundary, b.cw_runs, b.cw_walls, op_marks, op_sz);
-    op_ints[0] += len(op_found);
-    if oj == OPENS - 1 {
-      for o in op_found {
-        op_ints += [o.op_kind, o.op_wall, len(o.op_edges), o.op_edges[0] ?? -1, (o.op_cx * 1000000.0) as integer,
-                    (o.op_cy * 1000000.0) as integer, (o.op_ax * 1000000.0) as integer, (o.op_ay * 1000000.0) as integer,
-                    (o.op_bx * 1000000.0) as integer, (o.op_by * 1000000.0) as integer];
+    found = cells_openings(b.cw_boundary, b.cw_runs, b.cw_walls, marks, sz);
+    ints[0] += len(found);
+    if j == OPENS - 1 {
+      for o in found {
+        ints += [o.op_kind, o.op_wall, len(o.op_edges), o.op_edges[0] ?? -1, (o.op_cx * 1000000.0) as integer,
+                 (o.op_cy * 1000000.0) as integer, (o.op_ax * 1000000.0) as integer, (o.op_ay * 1000000.0) as integer,
+                 (o.op_bx * 1000000.0) as integer, (o.op_by * 1000000.0) as integer];
       }
-      op_ints += [edgeset_count_all(op_marks), edgeset_digest(op_marks)];
+      ints += [edgeset_count_all(marks), edgeset_digest(marks)];
     }
   }
-  op_ints
+  ints
 }
 
 fn bench_openings(n: integer) -> Row {
-  bp_b = cells_built(ell(0), 9);
-  bp_t0 = ticks();
-  bp_sink = 0;
-  for r in 0..n { bp_sink += open_op(bp_b, r & 1)[0]?; }
-  bp_us = ticks() - bp_t0;
-  Row { name: "cells_openings", iters: n, us: bp_us, px: OPENS * 3 * len(bp_b.cw_walls),
-        hash: fnv(FNV_OFFSET, open_op(bp_b, 0)), sink: bp_sink }
+  b = cells_built(ell(0), 9);
+  t0 = ticks();
+  sink = 0;
+  for r in 0..n { sink += open_op(b, r & 1)[0]?; }
+  us = ticks() - t0;
+  Row { name: "cells_openings", iters: n, us: us, px: OPENS * 3 * len(b.cw_walls),
+        hash: fnv(FNV_OFFSET, open_op(b, 0)), sink: sink }
 }
 
 fn main() {
-  mn_n = 20;
-  mn_args = arguments();
-  mn_i = 0;
-  while mn_i < len(mn_args) {
-    if mn_args[mn_i]? == "--n" && mn_i + 1 < len(mn_args) {
-      mn_n = (mn_args[mn_i + 1]? as integer?)?;
-      mn_i += 1;
+  n = 20;
+  args = arguments();
+  i = 0;
+  while i < len(args) {
+    if args[i]? == "--n" && i + 1 < len(args) {
+      n = (args[i + 1]? as integer?)?;
+      i += 1;
     }
-    mn_i += 1;
+    i += 1;
   }
-  if mn_n < 1 { mn_n = 1; }
-  mn_t0 = ticks();
+  if n < 1 { n = 1; }
+  t0 = ticks();
   println("routine\titers\tus\tns_op\tpx\tns_px\thash");
-  mn_rows: vector<Row> = [bench_spread(mn_n), bench_built(mn_n), bench_outlines(mn_n), bench_openings(mn_n)];
-  mn_sink = 0;
-  for row in mn_rows {
+  rows: vector<Row> = [bench_spread(n), bench_built(n), bench_outlines(n), bench_openings(n)];
+  sink = 0;
+  for row in rows {
     print_row(row);
-    mn_sink += row.sink;
+    sink += row.sink;
   }
-  println("time: {(ticks() - mn_t0) / 1000}ms sink={mn_sink}");
+  println("time: {(ticks() - t0) / 1000}ms sink={sink}");
 }

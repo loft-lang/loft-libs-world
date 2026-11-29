@@ -4,8 +4,8 @@
 // bench — the performance pass: the package's hot door, timed on a fixed workload, with a
 // hash of what it produced.
 //
-//     loft --interpret bench/bench.loft [--n N]         the interpreter
-//     loft --native-release bench/bench.loft [--n N]    compiled
+//     loft --interpret bench/bench.loft [--n N]    the interpreter
+//     loft --ship bench/bench.loft [--n N]         compiled
 //     rustc -O --edition=2021 bench/bench.rs -o bench/.build/stats_rs   the Rust twin
 //
 // One tab-separated line per routine: name, iterations, total µs, ns per op, items one op
@@ -43,22 +43,22 @@ const WALKS = 100;
 
 /// FNV-1a-32 over the low 32 bits of each integer, high byte first.
 fn fnv(h0: integer, v: const vector<integer>) -> integer {
-  fv_h = h0;
+  h = h0;
   for x in v {
-    fv_w = x & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 24) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 16) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 8) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ (fv_w & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    w = x & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 24) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 16) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 8) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ (w & 255)) * FNV_PRIME) & 0xFFFFFFFF;
   }
-  fv_h
+  h
 }
 
 fn print_row(r: const Row) {
-  pr_ns = ((r.us * 1000) / r.iters) ?? 0;
-  pr_px = if r.px > 0 { (((r.us * 1000) as float) / ((r.iters * r.px) as float)) ?? 0.0 }
+  ns_op = ((r.us * 1000) / r.iters) ?? 0;
+  ns_px = if r.px > 0 { (((r.us * 1000) as float) / ((r.iters * r.px) as float)) ?? 0.0 }
           else { 0.0 };
-  println("{r.name}\t{r.iters}\t{r.us}\t{pr_ns}\t{r.px}\t{pr_px:.3}\t{r.hash:x}");
+  println("{r.name}\t{r.iters}\t{r.us}\t{ns_op}\t{r.px}\t{ns_px:.3}\t{r.hash:x}");
 }
 
 // ── The wall chain, in walking order ────────────────────────────────
@@ -66,43 +66,43 @@ fn print_row(r: const Row) {
 /// A 48 x 48 edge layer holding one 30-degree wall of PERIODS periods, anchored at corner 0
 /// of cell (cq, 4): 80 marked edges in one chain.
 fn walled(cq: integer) -> EdgeSet {
-  wl_e = edgeset_new(0, 0, FIELD, FIELD);
-  wl_a = hex_corner_tri_a(cq, 4, 0);
-  wl_b = hex_corner_tri_b(cq, 4, 0);
-  wl_w = wall_from_run(WALL_DIR, wl_a, wl_b, PERIODS, 1);
-  wall_write(wl_w, wl_e, 0, 0, FIELD, FIELD);
-  wl_e
+  e = edgeset_new(0, 0, FIELD, FIELD);
+  a = hex_corner_tri_a(cq, 4, 0);
+  b = hex_corner_tri_b(cq, 4, 0);
+  w = wall_from_run(WALL_DIR, a, b, PERIODS, 1);
+  wall_write(w, e, 0, 0, FIELD, FIELD);
+  e
 }
 
 /// WALKS walks of the layer's first chain; the last one's vertices, world points and marks
 /// are what the hash reads.
 fn walk_op(e: EdgeSet) -> vector<integer> {
-  wo_c = wall_chain_walk(e, 0, 0, FIELD, FIELD, 0);
-  for _w in 1..WALKS { wo_c = wall_chain_walk(e, 0, 0, FIELD, FIELD, 0); }
-  wo_v: vector<integer> = [if wo_c.wc_ok { 1 } else { 0 }, wo_c.wc_n, wo_c.wc_branch,
-                           if wo_c.wc_loop { 1 } else { 0 }, len(wo_c.wc_va), len(wo_c.wc_q)];
-  for a in wo_c.wc_va { wo_v += [a]; }
-  for b in wo_c.wc_vb { wo_v += [b]; }
-  for x in wo_c.wc_x { wo_v += [(x * 1000000.0) as integer]; }
-  for y in wo_c.wc_y { wo_v += [(y * 1000000.0) as integer]; }
-  for q in wo_c.wc_q { wo_v += [q]; }
-  for rr in wo_c.wc_r { wo_v += [rr]; }
-  for d in wo_c.wc_d { wo_v += [d]; }
-  wo_v
+  c = wall_chain_walk(e, 0, 0, FIELD, FIELD, 0);
+  for _ in 1..WALKS { c = wall_chain_walk(e, 0, 0, FIELD, FIELD, 0); }
+  v: vector<integer> = [if c.wc_ok { 1 } else { 0 }, c.wc_n, c.wc_branch,
+                        if c.wc_loop { 1 } else { 0 }, len(c.wc_va), len(c.wc_q)];
+  for a in c.wc_va { v += [a]; }
+  for b in c.wc_vb { v += [b]; }
+  for x in c.wc_x { v += [(x * 1000000.0) as integer]; }
+  for y in c.wc_y { v += [(y * 1000000.0) as integer]; }
+  for q in c.wc_q { v += [q]; }
+  for r in c.wc_r { v += [r]; }
+  for d in c.wc_d { v += [d]; }
+  v
 }
 
 fn bench_walk(n: integer) -> Row {
-  bw_e0 = walled(4);
-  bw_e1 = walled(5);
-  bw_t0 = ticks();
-  bw_sink = 0;
+  e0 = walled(4);
+  e1 = walled(5);
+  t0 = ticks();
+  sink = 0;
   for r in 0..n {
-    if (r & 1) == 0 { bw_sink += walk_op(bw_e0)[4]?; } else { bw_sink += walk_op(bw_e1)[4]?; }
+    if (r & 1) == 0 { sink += walk_op(e0)[4]?; } else { sink += walk_op(e1)[4]?; }
   }
-  bw_us = ticks() - bw_t0;
-  bw_one = walk_op(bw_e0);
-  Row { name: "wall_chain_walk", iters: n, us: bw_us, px: WALKS * (bw_one[5] ?? 0),
-        hash: fnv(FNV_OFFSET, bw_one), sink: bw_sink }
+  us = ticks() - t0;
+  one = walk_op(e0);
+  Row { name: "wall_chain_walk", iters: n, us: us, px: WALKS * (one[5] ?? 0),
+        hash: fnv(FNV_OFFSET, one), sink: sink }
 }
 
 // ── parts_fill: a plan of rectangles, filled by exact tests ─────────
@@ -113,54 +113,54 @@ const FILLS = 12;
 /// An L (a body 30 hex steps by 20, a wing 12 by 12) filled at each of the 12 rotations into a
 /// 96 x 96 window about cell (cq, 0); the cells filled per rotation, and per row at the last.
 fn fill_op(cq: integer) -> vector<integer> {
-  fo_ints: vector<integer> = [];
-  fo_parts = [box_part(-30, -20, 30, 20), box_part(-30, 20, -6, 44)];
-  fo_total = 0;
-  for fo_rot in 0..FILLS {
-    fo_s = hexset_chunk(0 - FILL_W / 2, 0 - FILL_W / 2, FILL_W, FILL_W);
-    fo_n = parts_fill(cq, 0, fo_rot, (fo_rot & 1) == 1, fo_parts, fo_s);
-    fo_ints += [fo_n];
-    fo_total += fo_n;
-    if fo_rot == FILLS - 1 {
-      for fo_r in 0 - FILL_W / 2..FILL_W / 2 {
-        fo_c = 0;
-        for fo_q in 0 - FILL_W / 2..FILL_W / 2 { if hexset_get(fo_s, fo_q, fo_r) { fo_c += 1; } }
-        fo_ints += [fo_c];
+  ints: vector<integer> = [];
+  parts = [box_part(-30, -20, 30, 20), box_part(-30, 20, -6, 44)];
+  total = 0;
+  for rot in 0..FILLS {
+    s = hexset_chunk(0 - FILL_W / 2, 0 - FILL_W / 2, FILL_W, FILL_W);
+    n = parts_fill(cq, 0, rot, (rot & 1) == 1, parts, s);
+    ints += [n];
+    total += n;
+    if rot == FILLS - 1 {
+      for r in 0 - FILL_W / 2..FILL_W / 2 {
+        c = 0;
+        for q in 0 - FILL_W / 2..FILL_W / 2 { if hexset_get(s, q, r) { c += 1; } }
+        ints += [c];
       }
     }
   }
-  fo_ints += [fo_total];
-  fo_ints
+  ints += [total];
+  ints
 }
 
 fn bench_fill(n: integer) -> Row {
-  bf_t0 = ticks();
-  bf_sink = 0;
-  for r in 0..n { bf_sink += fill_op(r & 1)[0]?; }
-  bf_us = ticks() - bf_t0;
-  Row { name: "parts_fill", iters: n, us: bf_us, px: FILLS * FILL_W * FILL_W,
-        hash: fnv(FNV_OFFSET, fill_op(0)), sink: bf_sink }
+  t0 = ticks();
+  sink = 0;
+  for r in 0..n { sink += fill_op(r & 1)[0]?; }
+  us = ticks() - t0;
+  Row { name: "parts_fill", iters: n, us: us, px: FILLS * FILL_W * FILL_W,
+        hash: fnv(FNV_OFFSET, fill_op(0)), sink: sink }
 }
 
 fn main() {
-  mn_n = 20;
-  mn_args = arguments();
-  mn_i = 0;
-  while mn_i < len(mn_args) {
-    if mn_args[mn_i]? == "--n" && mn_i + 1 < len(mn_args) {
-      mn_n = (mn_args[mn_i + 1]? as integer?)?;
-      mn_i += 1;
+  n = 20;
+  args = arguments();
+  i = 0;
+  while i < len(args) {
+    if args[i]? == "--n" && i + 1 < len(args) {
+      n = (args[i + 1]? as integer?)?;
+      i += 1;
     }
-    mn_i += 1;
+    i += 1;
   }
-  if mn_n < 1 { mn_n = 1; }
-  mn_t0 = ticks();
+  if n < 1 { n = 1; }
+  t0 = ticks();
   println("routine\titers\tus\tns_op\tpx\tns_px\thash");
-  mn_rows: vector<Row> = [bench_walk(mn_n), bench_fill(mn_n)];
-  mn_sink = 0;
-  for row in mn_rows {
+  rows: vector<Row> = [bench_walk(n), bench_fill(n)];
+  sink = 0;
+  for row in rows {
     print_row(row);
-    mn_sink += row.sink;
+    sink += row.sink;
   }
-  println("time: {(ticks() - mn_t0) / 1000}ms sink={mn_sink}");
+  println("time: {(ticks() - t0) / 1000}ms sink={sink}");
 }

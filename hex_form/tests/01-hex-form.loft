@@ -40,6 +40,9 @@ fn test_the_canonical_text_is_start_corner_invariant() {
   assert(form_write(a, "s") != form_write(b, "s"), "three corners, three texts");
   assert(form_canon_text(a, "s") == form_canon_text(b, "s"), "one shape, one canonical text");
   assert(form_canon_text(a, "s") == form_canon_text(c, "s"), "from every corner");
+  empty = form_new(3, [], []);
+  ce = form_canon(empty);
+  assert(len(ce.fm_len) == 0 && ce.fm_h0 == 3, "empty form comes back unchanged");
 }
 
 fn test_a_non_closing_walk_is_refused() {

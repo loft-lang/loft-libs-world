@@ -4,8 +4,8 @@
 // bench — the performance pass: the package's hot doors, timed on a fixed workload, with a
 // hash of what they produced.
 //
-//     loft --interpret bench/bench.loft [--n N]         the interpreter
-//     loft --native-release bench/bench.loft [--n N]    compiled
+//     loft --interpret bench/bench.loft [--n N]    the interpreter
+//     loft --ship bench/bench.loft [--n N]         compiled
 //     rustc -O --edition=2021 bench/bench.rs -o bench/.build/stats_rs   the Rust twin
 //
 // One tab-separated line per routine: name, iterations, total µs, ns per op, items one op
@@ -44,22 +44,22 @@ const CONES = 100;
 
 /// FNV-1a-32 over the low 32 bits of each integer, high byte first.
 fn fnv(h0: integer, v: const vector<integer>) -> integer {
-  fv_h = h0;
+  h = h0;
   for x in v {
-    fv_w = x & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 24) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 16) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 8) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ (fv_w & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    w = x & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 24) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 16) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 8) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ (w & 255)) * FNV_PRIME) & 0xFFFFFFFF;
   }
-  fv_h
+  h
 }
 
 fn print_row(r: const Row) {
-  pr_ns = ((r.us * 1000) / r.iters) ?? 0;
-  pr_px = if r.px > 0 { (((r.us * 1000) as float) / ((r.iters * r.px) as float)) ?? 0.0 }
+  ns_op = ((r.us * 1000) / r.iters) ?? 0;
+  ns_px = if r.px > 0 { (((r.us * 1000) as float) / ((r.iters * r.px) as float)) ?? 0.0 }
           else { 0.0 };
-  println("{r.name}\t{r.iters}\t{r.us}\t{pr_ns}\t{r.px}\t{pr_px:.3}\t{r.hash:x}");
+  println("{r.name}\t{r.iters}\t{r.us}\t{ns_op}\t{r.px}\t{ns_px:.3}\t{r.hash:x}");
 }
 
 /// A float as the integer its millionths truncate to — how every float enters a hash.
@@ -69,99 +69,99 @@ fn micro(x: float) -> integer { (x * 1000000.0) as integer }
 
 /// A 30 x 30 window holding a radius-12 hex disk (469 cells), roofed by `roof_hip`.
 fn hip_disk() -> HexSet {
-  hd_s = hexset_chunk(0, 0, HIP_W, HIP_W);
-  hexdisk_into(hd_s, 15, 15, HIP_N);
-  hd_s
+  s = hexset_chunk(0, 0, HIP_W, HIP_W);
+  hexdisk_into(s, 15, 15, HIP_N);
+  s
 }
 
 fn hip_heights(s: HexSet, eave: float) -> Heights {
-  hh_f = heights_new(0, 0, HIP_W, HIP_W);
-  roof_hip(s, hh_f, eave, 0.5);
-  hh_f
+  f = heights_new(0, 0, HIP_W, HIP_W);
+  roof_hip(s, f, eave, 0.5);
+  f
 }
 
 /// One recovery, at a tolerance no fit reaches, so all four fits run every time.
 fn match_op(s: HexSet, f: Heights) -> vector<integer> {
-  mo_fit = roof_match(s, f, 0.000001);
-  [mo_fit.rf_kind, micro(mo_fit.rf_x), micro(mo_fit.rf_y), micro(mo_fit.rf_z),
-   micro(mo_fit.rf_slope), micro(mo_fit.rf_res), micro(mo_fit.rf_x2), micro(mo_fit.rf_y2)]
+  fit = roof_match(s, f, 0.000001);
+  [fit.rf_kind, micro(fit.rf_x), micro(fit.rf_y), micro(fit.rf_z),
+   micro(fit.rf_slope), micro(fit.rf_res), micro(fit.rf_x2), micro(fit.rf_y2)]
 }
 
 fn bench_match(n: integer) -> Row {
-  bm_s = hip_disk();
-  bm_f0 = hip_heights(bm_s, 3.0);
-  bm_f1 = hip_heights(bm_s, 3.25);
-  bm_t0 = ticks();
-  bm_sink = 0;
+  s = hip_disk();
+  f0 = hip_heights(s, 3.0);
+  f1 = hip_heights(s, 3.25);
+  t0 = ticks();
+  sink = 0;
   for r in 0..n {
-    if (r & 1) == 0 { bm_sink += match_op(bm_s, bm_f0)[5]?; }
-    else { bm_sink += match_op(bm_s, bm_f1)[5]?; }
+    if (r & 1) == 0 { sink += match_op(s, f0)[5]?; }
+    else { sink += match_op(s, f1)[5]?; }
   }
-  bm_us = ticks() - bm_t0;
-  Row { name: "roof_match", iters: n, us: bm_us, px: hexset_count(bm_s),
-        hash: fnv(FNV_OFFSET, match_op(bm_s, bm_f0)), sink: bm_sink }
+  us = ticks() - t0;
+  Row { name: "roof_match", iters: n, us: us, px: hexset_count(s),
+        hash: fnv(FNV_OFFSET, match_op(s, f0)), sink: sink }
 }
 
 // ── The cone: one sqrt per cell ─────────────────────────────────────
 
 /// A fully occupied 128 x 128 window.
 fn full_window() -> HexSet {
-  fw_s = hexset_chunk(0, 0, CONE_W, CONE_W);
-  for fw_r in 0..CONE_W {
-    for fw_q in 0..CONE_W { hexset_set(fw_s, fw_q, fw_r, true); }
+  s = hexset_chunk(0, 0, CONE_W, CONE_W);
+  for r in 0..CONE_W {
+    for q in 0..CONE_W { hexset_set(s, q, r, true); }
   }
-  fw_s
+  s
 }
 
 /// CONES cones written over the whole window, the centre moved per cone; the last one's
 /// heights are what the hash reads.
 fn cone_op(s: HexSet, f: Heights, r: integer) -> integer {
-  co_salt = ((r & 1) as float) * 0.25;
+  salt = ((r & 1) as float) * 0.25;
   for c in 0..CONES {
-    roof_cone(s, f, 100.0 + co_salt + (c as float) * 0.5, 96.0, 20.0, 0.3, 60.0);
+    roof_cone(s, f, 100.0 + salt + (c as float) * 0.5, 96.0, 20.0, 0.3, 60.0);
   }
   micro(height_get(f, 0, 0)) + micro(height_get(f, CONE_W - 1, CONE_W - 1))
 }
 
 fn cone_hash(f: Heights) -> integer {
-  ch_v: vector<integer> = [];
-  for ch_r in 0..CONE_W {
-    for ch_q in 0..CONE_W { ch_v += [micro(height_get(f, ch_q, ch_r))]; }
+  v: vector<integer> = [];
+  for r in 0..CONE_W {
+    for q in 0..CONE_W { v += [micro(height_get(f, q, r))]; }
   }
-  fnv(FNV_OFFSET, ch_v)
+  fnv(FNV_OFFSET, v)
 }
 
 fn bench_cone(n: integer) -> Row {
-  bc_s = full_window();
-  bc_f = heights_new(0, 0, CONE_W, CONE_W);
-  bc_t0 = ticks();
-  bc_sink = 0;
-  for r in 0..n { bc_sink += cone_op(bc_s, bc_f, r); }
-  bc_us = ticks() - bc_t0;
-  cone_op(bc_s, bc_f, 0);
-  Row { name: "roof_cone", iters: n, us: bc_us, px: CONES * CONE_W * CONE_W,
-        hash: cone_hash(bc_f), sink: bc_sink }
+  s = full_window();
+  f = heights_new(0, 0, CONE_W, CONE_W);
+  t0 = ticks();
+  sink = 0;
+  for r in 0..n { sink += cone_op(s, f, r); }
+  us = ticks() - t0;
+  cone_op(s, f, 0);
+  Row { name: "roof_cone", iters: n, us: us, px: CONES * CONE_W * CONE_W,
+        hash: cone_hash(f), sink: sink }
 }
 
 fn main() {
-  mn_n = 20;
-  mn_args = arguments();
-  mn_i = 0;
-  while mn_i < len(mn_args) {
-    if mn_args[mn_i]? == "--n" && mn_i + 1 < len(mn_args) {
-      mn_n = (mn_args[mn_i + 1]? as integer?)?;
-      mn_i += 1;
+  n = 20;
+  args = arguments();
+  i = 0;
+  while i < len(args) {
+    if args[i]? == "--n" && i + 1 < len(args) {
+      n = (args[i + 1]? as integer?)?;
+      i += 1;
     }
-    mn_i += 1;
+    i += 1;
   }
-  if mn_n < 1 { mn_n = 1; }
-  mn_t0 = ticks();
+  if n < 1 { n = 1; }
+  t0 = ticks();
   println("routine\titers\tus\tns_op\tpx\tns_px\thash");
-  mn_rows: vector<Row> = [bench_match(mn_n), bench_cone(mn_n)];
-  mn_sink = 0;
-  for row in mn_rows {
+  rows: vector<Row> = [bench_match(n), bench_cone(n)];
+  sink = 0;
+  for row in rows {
     print_row(row);
-    mn_sink += row.sink;
+    sink += row.sink;
   }
-  println("time: {(ticks() - mn_t0) / 1000}ms sink={mn_sink}");
+  println("time: {(ticks() - t0) / 1000}ms sink={sink}");
 }

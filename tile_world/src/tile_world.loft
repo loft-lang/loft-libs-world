@@ -114,8 +114,7 @@ struct Stack {
   things: vector<integer>
 }
 
-// What the game declared about a terrain kind, and about a thing.  Two record types, not one:
-// two keyed collections of one record type in a struct share their records (loft#2216).
+// What the game declared about a terrain kind, an edge kind, and a thing.
 struct TerrainKind {
   const kd: integer,
   walk: boolean,

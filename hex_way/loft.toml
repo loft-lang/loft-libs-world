@@ -1,7 +1,10 @@
 [package]
-name    = "hex_way"
-version = "0.1.8"
-loft    = ">=2026.7.2"
+name        = "hex_way"
+version     = "0.1.8"
+loft        = ">=2026.7.2"
+repository  = "loft-libs-world"
+description = "A way is an exact centreline plus offsets, never a rasterised band."
+categories  = ["geometry"]
 
 api_compatible_with  = "0.1.0"   # oldest own release this is a drop-in for
 data_compatible_with = "0.1.0"   # oldest own release whose stored data this reads
@@ -9,10 +12,6 @@ width32 = true   # its tests pass in a 32-bit program (loft --width 32); the lib
 [library]
 entry = "src/hex_way.loft"
 
-# The registry dependencies.  Each floor is the release this version was tested against: a
-# floor behind a dependency's declared break holds an installed copy on the old line, which
-# lacks what this source calls (loft#2566).  A sibling handed by `--lib` is still the one
-# used: a local library wins over the registry's.
 [dependencies]
 hex_field = ">=0.1.11"
 hex_edge  = ">=0.2.6"

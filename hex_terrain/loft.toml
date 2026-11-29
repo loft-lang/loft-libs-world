@@ -1,7 +1,10 @@
 [package]
-name    = "hex_terrain"
-version = "0.1.9"
-loft    = ">=2026.7.1"
+name        = "hex_terrain"
+version     = "0.1.9"
+loft        = ">=2026.7.1"
+repository  = "loft-libs-world"
+description = "The OVERLAND terrain layer of the `hex_*` family: a coarse overland hex lattice"
+categories  = ["world"]
 
 api_compatible_with  = "0.1.0"   # oldest own release this is a drop-in for
 data_compatible_with = "0.1.0"   # oldest own release whose stored data this reads

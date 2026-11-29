@@ -1,7 +1,10 @@
 [package]
-name    = "hex_body"
-version = "0.3.7"
-loft    = ">=2026.8.0"
+name        = "hex_body"
+version     = "0.3.7"
+loft        = ">=2026.8.0"
+repository  = "loft-libs-world"
+description = "The moving body — rigs, revolute joints with computed limits, pure poses, and collision proxies. hexbody's own body model, part of the hex_* family."
+categories  = ["geometry"]
 
 # 0.2.0 adds the third dimension: `rig_bone3` with an explicit revolute axis and
 # an `oz`, plus `rig_world_seg3`.  The two pins differ, and the reason is worth

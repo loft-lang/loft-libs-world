@@ -347,3 +347,15 @@ fn test_twelve_orientations_all_keep_the_whole_stencil() {
     assert(edgeset_count_all(b.sn_edges) == e0, "flipped orientation {n}: walls lost");
   }
 }
+
+fn test_empty_stencil_rotate_and_mirror_keep_extent() {
+  empty = stencil_from(hexset_chunk(2, -3, 4, 5), heights_new(2, -3, 4, 5), labels_new(2, -3, 4, 5), false, false);
+  for n in 0..6 {
+    r = stencil_rotate(empty, n);
+    assert(hexset_count(r.sn_cells) == 0 && hexset_q0(r.sn_cells) == 2 && hexset_r0(r.sn_cells) == -3,
+           "empty rotate {n} altered extent");
+  }
+  m = stencil_mirror(empty);
+  assert(hexset_count(m.sn_cells) == 0 && hexset_w(m.sn_cells) == 4 && hexset_h(m.sn_cells) == 5,
+         "empty mirror altered extent");
+}

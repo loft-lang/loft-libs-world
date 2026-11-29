@@ -4,8 +4,8 @@
 // bench — the performance pass: the package's hot doors, timed on a fixed workload, with a
 // hash of what they produced.
 //
-//     loft --interpret bench/bench.loft [--n N]         the interpreter
-//     loft --native-release bench/bench.loft [--n N]    compiled
+//     loft --interpret bench/bench.loft [--n N]    the interpreter
+//     loft --ship bench/bench.loft [--n N]         compiled
 //     rustc -O --edition=2021 bench/bench.rs -o bench/.build/stats_rs   the Rust twin
 //
 // One tab-separated line per routine: name, iterations, total µs, ns per op, items one op
@@ -42,31 +42,31 @@ const PASSES = 10;
 
 /// FNV-1a-32 over the low 32 bits of each integer, high byte first.
 fn fnv(h0: integer, v: const vector<integer>) -> integer {
-  fv_h = h0;
+  h = h0;
   for x in v {
-    fv_w = x & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 24) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 16) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ ((fv_w >> 8) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
-    fv_h = ((fv_h ^ (fv_w & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    w = x & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 24) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 16) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ ((w >> 8) & 255)) * FNV_PRIME) & 0xFFFFFFFF;
+    h = ((h ^ (w & 255)) * FNV_PRIME) & 0xFFFFFFFF;
   }
-  fv_h
+  h
 }
 
 /// FNV-1a-32 over every byte of a text.
 fn fnv_text(h0: integer, t: text) -> integer {
-  ft_h = h0;
-  for ft_i in 0..size(t) {
-    ft_h = ((ft_h ^ t.byte_at(ft_i)) * FNV_PRIME) & 0xFFFFFFFF;
+  h = h0;
+  for i in 0..size(t) {
+    h = ((h ^ t.byte_at(i)) * FNV_PRIME) & 0xFFFFFFFF;
   }
-  ft_h
+  h
 }
 
 fn print_row(r: const Row) {
-  pr_ns = ((r.us * 1000) / r.iters) ?? 0;
-  pr_px = if r.px > 0 { (((r.us * 1000) as float) / ((r.iters * r.px) as float)) ?? 0.0 }
+  ns_op = ((r.us * 1000) / r.iters) ?? 0;
+  ns_px = if r.px > 0 { (((r.us * 1000) as float) / ((r.iters * r.px) as float)) ?? 0.0 }
           else { 0.0 };
-  println("{r.name}\t{r.iters}\t{r.us}\t{pr_ns}\t{r.px}\t{pr_px:.3}\t{r.hash:x}");
+  println("{r.name}\t{r.iters}\t{r.us}\t{ns_op}\t{r.px}\t{ns_px:.3}\t{r.hash:x}");
 }
 
 // ── The pool: POOL pseudo-random forms of 3 to 6 sides ──────────────
@@ -74,24 +74,24 @@ fn print_row(r: const Row) {
 /// Not admissible forms — the text layer does not ask — just every field in its range:
 /// h0 in 0..11, lengths 1..9, turns 1..11.
 fn form_pool() -> vector<Form> {
-  fp_out: vector<Form> = [];
-  fp_s = 20260924;
-  for _i in 0..POOL {
-    fp_s = (fp_s * 1103515245 + 12345) & 0x7FFFFFFF;
-    fp_sides = 3 + (fp_s >> 16) % 4;
-    fp_s = (fp_s * 1103515245 + 12345) & 0x7FFFFFFF;
-    fp_h0 = (fp_s >> 16) % 12;
-    fp_lens: vector<integer> = [];
-    fp_turns: vector<integer> = [];
-    for _j in 0..fp_sides {
-      fp_s = (fp_s * 1103515245 + 12345) & 0x7FFFFFFF;
-      fp_lens += [1 + (fp_s >> 16) % 9];
-      fp_s = (fp_s * 1103515245 + 12345) & 0x7FFFFFFF;
-      fp_turns += [1 + (fp_s >> 16) % 11];
+  out: vector<Form> = [];
+  s = 20260924;
+  for _ in 0..POOL {
+    s = (s * 1103515245 + 12345) & 0x7FFFFFFF;
+    sides = 3 + (s >> 16) % 4;
+    s = (s * 1103515245 + 12345) & 0x7FFFFFFF;
+    h0 = (s >> 16) % 12;
+    lens: vector<integer> = [];
+    turns: vector<integer> = [];
+    for _ in 0..sides {
+      s = (s * 1103515245 + 12345) & 0x7FFFFFFF;
+      lens += [1 + (s >> 16) % 9];
+      s = (s * 1103515245 + 12345) & 0x7FFFFFFF;
+      turns += [1 + (s >> 16) % 11];
     }
-    fp_out += [form_new(fp_h0, fp_lens, fp_turns)];
+    out += [form_new(h0, lens, turns)];
   }
-  fp_out
+  out
 }
 
 fn pool_name(r: integer) -> text { if (r & 1) == 0 { "towa" } else { "towb" } }
@@ -99,177 +99,177 @@ fn pool_name(r: integer) -> text { if (r & 1) == 0 { "towa" } else { "towb" } }
 // ── form_write: the canonical text of every form in the pool ────────
 
 fn write_op(pool: vector<Form>, r: integer) -> integer {
-  wo_name = pool_name(r);
-  wo_acc = 0;
-  for wo_f in pool {
-    wo_t = form_write(wo_f, wo_name);
-    wo_acc += size(wo_t);
+  name = pool_name(r);
+  acc = 0;
+  for f in pool {
+    t = form_write(f, name);
+    acc += size(t);
   }
-  wo_acc
+  acc
 }
 
 fn write_hash(pool: vector<Form>) -> integer {
-  wh_h = FNV_OFFSET;
-  for wh_f in pool { wh_h = fnv_text(wh_h, form_write(wh_f, pool_name(0))); }
-  wh_h
+  h = FNV_OFFSET;
+  for f in pool { h = fnv_text(h, form_write(f, pool_name(0))); }
+  h
 }
 
 fn bench_write(n: integer, pool: vector<Form>) -> Row {
-  bw_t0 = ticks();
-  bw_sink = 0;
-  for r in 0..n { bw_sink += write_op(pool, r); }
-  bw_us = ticks() - bw_t0;
-  Row { name: "form_write", iters: n, us: bw_us, px: POOL,
-        hash: write_hash(pool), sink: bw_sink }
+  t0 = ticks();
+  sink = 0;
+  for r in 0..n { sink += write_op(pool, r); }
+  us = ticks() - t0;
+  Row { name: "form_write", iters: n, us: us, px: POOL,
+        hash: write_hash(pool), sink: sink }
 }
 
 // ── form_read: every pool text parsed back ──────────────────────────
 
 fn text_pool(pool: vector<Form>, name: text) -> vector<text> {
-  tp_out: vector<text> = [];
-  for tp_f in pool { tp_out += [form_write(tp_f, name)]; }
-  tp_out
+  out: vector<text> = [];
+  for f in pool { out += [form_write(f, name)]; }
+  out
 }
 
 fn read_op(texts: vector<text>) -> integer {
-  ro_acc = 0;
-  for ro_t in texts {
-    ro_f = form_read(ro_t);
-    ro_acc += ro_f.fm_h0 + form_sides(ro_f);
+  acc = 0;
+  for t in texts {
+    f = form_read(t);
+    acc += f.fm_h0 + form_sides(f);
   }
-  ro_acc
+  acc
 }
 
 /// Every parsed form flattened: h0, side count, the lengths, the turns.
 fn read_hash(texts: vector<text>) -> integer {
-  rh_v: vector<integer> = [];
-  for rh_t in texts {
-    rh_f = form_read(rh_t);
-    rh_v += [rh_f.fm_h0, form_sides(rh_f)];
-    for rh_l in rh_f.fm_len { rh_v += [rh_l]; }
-    for rh_u in rh_f.fm_turn { rh_v += [rh_u]; }
+  v: vector<integer> = [];
+  for t in texts {
+    f = form_read(t);
+    v += [f.fm_h0, form_sides(f)];
+    for l in f.fm_len { v += [l]; }
+    for u in f.fm_turn { v += [u]; }
   }
-  fnv(FNV_OFFSET, rh_v)
+  fnv(FNV_OFFSET, v)
 }
 
 fn bench_read(n: integer, pool: vector<Form>) -> Row {
-  br_a = text_pool(pool, "towa");
-  br_b = text_pool(pool, "towb");
-  br_t0 = ticks();
-  br_sink = 0;
+  a = text_pool(pool, "towa");
+  b = text_pool(pool, "towb");
+  t0 = ticks();
+  sink = 0;
   for r in 0..n {
-    if (r & 1) == 0 { br_sink += read_op(br_a); } else { br_sink += read_op(br_b); }
+    if (r & 1) == 0 { sink += read_op(a); } else { sink += read_op(b); }
   }
-  br_us = ticks() - br_t0;
-  Row { name: "form_read", iters: n, us: br_us, px: POOL, hash: read_hash(br_a), sink: br_sink }
+  us = ticks() - t0;
+  Row { name: "form_read", iters: n, us: us, px: POOL, hash: read_hash(a), sink: sink }
 }
 
 // ── side_edges: the four sides of a plan over a disk ────────────────
 
 fn side_cells() -> HexSet {
-  sc_s = hexset_chunk(-30, -30, WIN, WIN);
-  hexdisk_into(sc_s, 0, 0, 24);
-  sc_s
+  s = hexset_chunk(-30, -30, WIN, WIN);
+  hexdisk_into(s, 0, 0, 24);
+  s
 }
 
 /// PASSES times the four sides of the plan, at rotation `(r + pass) % 6`: every boundary
 /// edge lands on exactly one side whatever the rotation, so the appended total is the same
 /// for every `r`.
 fn sides_op(cells: HexSet, r: integer) -> integer {
-  so_n = 0;
-  for so_pass in 0..PASSES {
-    so_p = plan_new(0, 0, 20, 16, (r + so_pass) % 6, false);
-    for so_side in 0..4 { so_n += side_run_len(side_edges(so_p, cells, so_side)); }
+  n = 0;
+  for pass in 0..PASSES {
+    p = plan_new(0, 0, 20, 16, (r + pass) % 6, false);
+    for side in 0..4 { n += side_run_len(side_edges(p, cells, side)); }
   }
-  so_n
+  n
 }
 
 fn sides_hash(cells: HexSet) -> integer {
-  sh_p = plan_new(0, 0, 20, 16, 0, false);
-  sh_v: vector<integer> = [];
-  for sh_side in 0..4 {
-    sh_run = side_edges(sh_p, cells, sh_side);
-    for sh_i in 0..side_run_len(sh_run) {
-      sh_v += [sh_run.sr_qa[sh_i]?, sh_run.sr_ra[sh_i]?, sh_run.sr_qb[sh_i]?,
-               sh_run.sr_rb[sh_i]?, (sh_run.sr_t[sh_i]? * 1000000.0) as integer];
+  p = plan_new(0, 0, 20, 16, 0, false);
+  v: vector<integer> = [];
+  for side in 0..4 {
+    run = side_edges(p, cells, side);
+    for i in 0..side_run_len(run) {
+      v += [run.sr_qa[i]?, run.sr_ra[i]?, run.sr_qb[i]?,
+            run.sr_rb[i]?, (run.sr_t[i]? * 1000000.0) as integer];
     }
   }
-  fnv(FNV_OFFSET, sh_v)
+  fnv(FNV_OFFSET, v)
 }
 
 fn bench_sides(n: integer) -> Row {
-  bs_cells = side_cells();
-  bs_t0 = ticks();
-  bs_sink = 0;
-  for r in 0..n { bs_sink += sides_op(bs_cells, r); }
-  bs_us = ticks() - bs_t0;
-  Row { name: "side_edges", iters: n, us: bs_us, px: PASSES * 4 * WIN * WIN,
-        hash: sides_hash(bs_cells), sink: bs_sink }
+  cells = side_cells();
+  t0 = ticks();
+  sink = 0;
+  for r in 0..n { sink += sides_op(cells, r); }
+  us = ticks() - t0;
+  Row { name: "side_edges", iters: n, us: us, px: PASSES * 4 * WIN * WIN,
+        hash: sides_hash(cells), sink: sink }
 }
 
 // ── boundary_loops: label propagation over a ring's boundary ────────
 
 /// The cells at hex distance exactly RING from (cq, 20): a 102-cell ring, two loops.
 fn ring(cq: integer) -> HexSet {
-  rg_s = hexset_chunk(0, 0, 44, 42);
-  for rg_r in 0..42 {
-    for rg_q in 0..44 {
-      if hex_dist(cq, 20, rg_q, rg_r) == RING { hexset_set(rg_s, rg_q, rg_r, true); }
+  s = hexset_chunk(0, 0, 44, 42);
+  for r in 0..42 {
+    for q in 0..44 {
+      if hex_dist(cq, 20, q, r) == RING { hexset_set(s, q, r, true); }
     }
   }
-  rg_s
+  s
 }
 
 /// Boundary edges of the ring — the `px` of the row (each op compares all ordered pairs).
 fn ring_edges(s: HexSet) -> integer {
-  re_n = 0;
-  for re_r in 0..42 {
-    for re_q in 0..44 {
-      if hexset_get(s, re_q, re_r) {
-        for re_d in 0..6 {
-          (re_nq, re_nr) = hex_neighbor(re_q, re_r, re_d);
-          if !hexset_get(s, re_nq, re_nr) { re_n += 1; }
+  n = 0;
+  for r in 0..42 {
+    for q in 0..44 {
+      if hexset_get(s, q, r) {
+        for d in 0..6 {
+          (nq, nr) = hex_neighbor(q, r, d);
+          if !hexset_get(s, nq, nr) { n += 1; }
         }
       }
     }
   }
-  re_n
+  n
 }
 
 fn bench_loops(n: integer) -> Row {
-  bl_s0 = ring(20);
-  bl_s1 = ring(21);
-  bl_t0 = ticks();
-  bl_sink = 0;
+  s0 = ring(20);
+  s1 = ring(21);
+  t0 = ticks();
+  sink = 0;
   for r in 0..n {
-    if (r & 1) == 0 { bl_sink += boundary_loops(bl_s0); } else { bl_sink += boundary_loops(bl_s1); }
+    if (r & 1) == 0 { sink += boundary_loops(s0); } else { sink += boundary_loops(s1); }
   }
-  bl_us = ticks() - bl_t0;
-  Row { name: "boundary_loops", iters: n, us: bl_us, px: ring_edges(bl_s0),
-        hash: fnv(FNV_OFFSET, [boundary_loops(bl_s0), hexset_count(bl_s0)]), sink: bl_sink }
+  us = ticks() - t0;
+  Row { name: "boundary_loops", iters: n, us: us, px: ring_edges(s0),
+        hash: fnv(FNV_OFFSET, [boundary_loops(s0), hexset_count(s0)]), sink: sink }
 }
 
 fn main() {
-  mn_n = 20;
-  mn_args = arguments();
-  mn_i = 0;
-  while mn_i < len(mn_args) {
-    if mn_args[mn_i]? == "--n" && mn_i + 1 < len(mn_args) {
-      mn_n = (mn_args[mn_i + 1]? as integer?)?;
-      mn_i += 1;
+  n = 20;
+  args = arguments();
+  i = 0;
+  while i < len(args) {
+    if args[i]? == "--n" && i + 1 < len(args) {
+      n = (args[i + 1]? as integer?)?;
+      i += 1;
     }
-    mn_i += 1;
+    i += 1;
   }
-  if mn_n < 1 { mn_n = 1; }
-  mn_t0 = ticks();
-  mn_pool = form_pool();
+  if n < 1 { n = 1; }
+  t0 = ticks();
+  pool = form_pool();
   println("routine\titers\tus\tns_op\tpx\tns_px\thash");
-  mn_rows: vector<Row> = [bench_write(mn_n, mn_pool), bench_read(mn_n, mn_pool),
-                          bench_sides(mn_n), bench_loops(mn_n)];
-  mn_sink = 0;
-  for row in mn_rows {
+  rows: vector<Row> = [bench_write(n, pool), bench_read(n, pool),
+                       bench_sides(n), bench_loops(n)];
+  sink = 0;
+  for row in rows {
     print_row(row);
-    mn_sink += row.sink;
+    sink += row.sink;
   }
-  println("time: {(ticks() - mn_t0) / 1000}ms sink={mn_sink}");
+  println("time: {(ticks() - t0) / 1000}ms sink={sink}");
 }
