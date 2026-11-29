@@ -21,7 +21,7 @@ fn room() -> tile_world::World {
   w
 }
 
-fn main() {
+fn test_ceiling_starts_at_zero() {
   w = room();
   assert(tile_world::ceiling(w, 2, 1, 0) == 0, "no lowered ceiling to start with");
 }

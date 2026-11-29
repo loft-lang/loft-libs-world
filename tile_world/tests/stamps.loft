@@ -40,7 +40,7 @@ fn show(cells: const vector<(integer, integer)>) -> text {
   t
 }
 
-fn main() {
+fn test_region_floor_round_wall() {
   assert(len(tile_world::region(room(), 0, 0, 0, 100)) == 13, "the floor round the wall");
 }
 
@@ -228,6 +228,7 @@ fn test_the_eight_ways_a_stamp_lies() {
 //   - the cell it left unset, (11, 11), keeps its wall, but the part's lamp replaces its box;
 //   - the fences it holds are added; the fence east of (10, 10), which it does not hold, STAYS.
 // Pasted, the same stamp replaces each cell it holds anything at, whole: that fence is gone.
+// @TLW-002 — lay writes only set cells and edges, while paste replaces each touched cell whole.
 fn test_a_stamp_laid_adds_and_never_removes() {
   s = part();
   for way in 0..2 {

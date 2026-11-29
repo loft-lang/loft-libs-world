@@ -34,7 +34,7 @@ fn room() -> tile_world::World {
   w
 }
 
-fn main() {
+fn test_empty_world_is_void() {
   w = tile_world::world();
   assert(tile_world::terrain(w, 5, 5, 0) == tile_world::VOID, "an empty world is void");
 }
@@ -89,6 +89,7 @@ fn test_passable() {
 
 // A wall down x 2 for y 0 .. 1 leaves a gap at y 2.  From (0, 0) to (4, 0) every shortest walk
 // goes through the gap: 4 steps east, 2 down and 2 back up, 8.
+// @TLW-001 — shortest_path routes around a wall through a single passable gap.
 fn test_shortest_path_goes_round() {
   w = room();
   tile_world::fill(w, 2, 0, 2, 1, 0, WALL);

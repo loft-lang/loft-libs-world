@@ -42,8 +42,10 @@
 // count after the last change in it, each layer the count after its ground last changed, and the
 // kinds theirs, so a view that keeps something built from the world (a mesh, a picture, faces)
 // remembers the count it built at and asks `changed_since` of the box it read: nothing needs
-// building again until the answer is yes, and then only where it is.  A new world counts from 0;
-// one that counts less than a view remembers is another world.
+// building again until the answer is yes, and then only where it is.  `changed_since` compares
+// `w.changes <= since` within the same world (answering false when the count has not grown past
+// `since`); a new world starts at 0, so a caller that swaps in another world resets `since = 0`
+// or checks `changes(w) < since` first.
 //
 // ── Kinds ────────────────────────────────────────────────────────────
 //
@@ -174,10 +176,12 @@ pub fn changes(w: const World) -> integer {
   w.changes
 }
 
-/// Has anything in cells x0 ..= x1, y0 ..= y1 on layers z0 ..= z1 changed after the world counted
-/// `since` (a `changes` remembered)?  Told by blocks of 8 x 8 cells: a change in a block the box
-/// overlaps counts, though it was outside the box.  A layer's ground set, or a kind declared,
-/// after `since` changes every cell it reaches: yes.
+/// Has anything in cells x0 ..= x1, y0 ..= y1 on layers z0 ..= z1 changed after this world counted
+/// `since` (a `changes(w)` remembered from the same world)?  Answers false at once when
+/// `w.changes <= since` — callers swapping worlds reset `since = 0` or check `changes(w) < since`
+/// first.  Told by blocks of 8 x 8 cells: a change in a block the box overlaps counts, though it
+/// was outside the box.  A layer's ground set, or a kind declared, after `since` changes every
+/// cell it reaches: yes.
 pub fn changed_since(w: const World, x0: integer, y0: integer, x1: integer, y1: integer, z0: integer, z1: integer,
                      since: integer) -> boolean {
   if w.changes <= since { return false; }
@@ -694,6 +698,7 @@ pub fn lit(w: const World, x: integer, y: integer, z: integer, daylight: boolean
 /// `passable` cells and `crossable` edges: the cells passed through, the goal last, the start left out.  Empty when
 /// the goal cannot be reached within `limit` steps (or is the start).  The goal itself need
 /// not be passable, so a path can lead up to a thing to act on.
+// Example: @TLW-001
 pub fn shortest_path(w: const World, x0: integer, y0: integer, x1: integer, y1: integer,
                      z: integer, limit: integer = 64) -> vector<(integer, integer)> {
   out: vector<(integer, integer)> = [];
@@ -785,7 +790,7 @@ pub fn line_of_sight(w: const World, x0: integer, y0: integer, x1: integer, y1: 
   true
 }
 
-/// How dark each cell of (x0, y0) .. (x1, y1) on layer z is, row by row: 0 at a light, one
+/// How dark each cell of x0..=x1, y0..=y1 on layer z is, row by row: 0 at a light, one
 /// shade darker for each step from the nearest one, up to `DARKEST`, never black.  A light is
 /// a `lit` cell or one of `lights` (cells the game says give light now: what a figure carries,
 /// a torch).  A light of `lights` starts at its shade in `start` (0, the default, is full; a
@@ -1040,7 +1045,7 @@ fn put_raw(w: World, x: integer, y: integer, z: integer, r: integer) {
   mark(w, x, y, z);
 }
 
-/// A stamp: the cells of the box x0..x1, y0..y1 on layers z0..z1, corners included — terrain
+/// A stamp: the cells of the box x0..=x1, y0..=y1 on layers z0..=z1, corners included — terrain
 /// as set (an unset cell stays unset), rise, slant, ceiling, the north and west edges each cell holds, and
 /// the stacks — moved so the corner (x0, y0, z0) is (0, 0, 0).  The kinds come along: the stamp is
 /// a world of its own, to `paste` back or keep.
@@ -1068,6 +1073,7 @@ pub fn copy(w: const World, x0: integer, y0: integer, x1: integer, y1: integer, 
 /// holds anything at replaces the cell there: its terrain when the stamp set it, its rise, slant,
 /// ceiling and north and west edges, and its stack (none when the stamp's cell has none).  A cell the
 /// stamp holds nothing at leaves `w` as it was.
+// Example: @TLW-002
 pub fn paste(w: World, from: const World, x: integer, y: integer, z: integer) {
   for c in from.chunks {
     for j in 0..CHUNK {
@@ -1230,6 +1236,7 @@ pub fn turned(s: const World, turn: integer, flip: boolean = false) -> World {
 ///   - things on a cell it left unset still replace the stack there.
 /// `paste` is the other rule: there every cell the stamp holds anything at is replaced whole, its
 /// edges with it.
+// Example: @TLW-002
 pub fn lay(w: World, from: const World, x: integer, y: integer, z: integer) {
   for c in from.chunks {
     for j in 0..CHUNK {
