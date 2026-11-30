@@ -354,6 +354,88 @@ pub fn wall_write(w: Wall, edges: EdgeSet, q0: integer, r0: integer,
   n
 }
 
+// ── THE WALL IN WHOLE NUMBERS ──────────────────────────────────────────────
+//
+// The same rule — an edge is marked iff the line separates its two cells, within the run — on
+// the sub-lattice (`hex_field::SUB`), where a cell centre `(k, m)` is `(768 k, 768 m)` and a
+// triangle-lattice vertex `(a, b)` is `(256 a, 256 (a + 2 b))`.  sqrt(3) cancels from every
+// question asked: which side of the line a centre is on is the sign of a cross product, and
+// whether the crossing lies within the run is whether the run's two ends lie on opposite sides
+// of the line through the two centres.  No tolerance: a centre exactly on the line counts as
+// the positive side, and a crossing exactly at an end is within the run.  The products are
+// taken in 64 bits, so the answer is the same in a 32-bit program.
+struct WallSub {
+  ws_ox: integer,   // a point of the line, in sub-steps
+  ws_oy: integer,
+  ws_dk: integer,   // the line's direction, in sub-steps (any positive multiple)
+  ws_dm: integer,
+  ws_ax: integer,   // the run's two ends, in sub-steps
+  ws_ay: integer,
+  ws_bx: integer,
+  ws_by: integer,
+}
+
+// The sign of the cross product of (ux, uy) and (vx, vy), sub-step vectors, taken in 64 bits:
+// positive when v turns counter-clockwise from u.  The world cross product is this times a
+// positive constant, so the sign is the world's.
+fn sub_cross(ux: integer, uy: integer, vx: integer, vy: integer) -> integer {
+  c = (ux as i64) * (vy as i64) - (uy as i64) * (vx as i64);
+  if c > 0l { 1 } else if c < 0l { -1 } else { 0 }
+}
+
+// The run of `p` periods of `d24` from vertex (a0, b0), on the sub-lattice.
+fn wall_sub_run(d24: integer, a0: integer, b0: integer, p: integer) -> WallSub {
+  a1 = wall_end_a(d24, a0, p);
+  b1 = wall_end_b(d24, b0, p);
+  WallSub { ws_ox: 256 * a0, ws_oy: 256 * (a0 + 2 * b0),
+            ws_dk: wall_step_k(d24), ws_dm: wall_step_m(d24),
+            ws_ax: 256 * a0, ws_ay: 256 * (a0 + 2 * b0),
+            ws_bx: 256 * a1, ws_by: 256 * (a1 + 2 * b1) }
+}
+
+// Does the line separate C from N, crossing between them within the run?  `wall_separates` on
+// the sub-lattice: the positive side is the one the normal (-dy, dx) points to, a zero counts
+// as positive, and the run's ends are in.
+fn wall_sep_sub(ws: WallSub, cx: integer, cy: integer, nx: integer, ny: integer) -> boolean {
+  pc = sub_cross(ws.ws_dk, ws.ws_dm, cx - ws.ws_ox, cy - ws.ws_oy) >= 0;
+  pn = sub_cross(ws.ws_dk, ws.ws_dm, nx - ws.ws_ox, ny - ws.ws_oy) >= 0;
+  if pc == pn { return false; }
+  sa = sub_cross(nx - cx, ny - cy, ws.ws_ax - cx, ws.ws_ay - cy);
+  sb = sub_cross(nx - cx, ny - cy, ws.ws_bx - cx, ws.ws_by - cy);
+  sa * sb <= 0
+}
+
+// Mark every edge the line separates within the run, in a window; answers how many it marked.
+fn wall_write_sub(ws: WallSub, mat: integer, edges: EdgeSet, q0: integer, r0: integer,
+                  wq: integer, hq: integer) -> integer {
+  n = 0;
+  for wr in r0..r0 + hq {
+    for wqq in q0..q0 + wq {
+      cx = SUB * lattice_k(wqq, wr);
+      cy = SUB * lattice_m(wqq, wr);
+      for wd in 0..6 {
+        (nq, nr) = hex_neighbor(wqq, wr, wd);
+        if wall_sep_sub(ws, cx, cy, SUB * lattice_k(nq, nr), SUB * lattice_m(nq, nr)) {
+          if edge_mat(edges, wqq, wr, nq, nr) == 0 {
+            edge_set_mat(edges, wqq, wr, nq, nr, mat);
+            n = n + 1;
+          }
+        }
+      }
+    }
+  }
+  n
+}
+
+// Draw the run of `p` periods of `d24` from vertex (a0, b0) into the window, in whole numbers:
+// the edges `wall_write(wall_from_run(d24, a0, b0, p, mat), ...)` marks, decided the same way
+// on any float width and at any distance from the origin.  Answers how many it marked.
+pub fn wall_write_run(d24: integer, a0: integer, b0: integer, p: integer, mat: integer,
+                      edges: EdgeSet, q0: integer, r0: integer, wq: integer,
+                      hq: integer) -> integer {
+  wall_write_sub(wall_sub_run(d24, a0, b0, p), mat, edges, q0, r0, wq, hq)
+}
+
 // ── READING THE CHAIN BACK: is it ALONG the wall, and is it ONE chain? ─────
 //
 // These are the two properties that distinguish the fixed marking from the old picket comb,

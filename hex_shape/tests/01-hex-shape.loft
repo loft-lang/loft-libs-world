@@ -490,6 +490,81 @@ fn test_a_vertexs_world_point_is_its_keys() {
   }
 }
 
+// The float wall's rule in 64-bit floats at either width: the run of `p` periods of `d` from
+// vertex (a0, b0), an edge marked when the centre line separates its two cells (a zero within
+// a thousand millionth counting as the positive side) and the crossing lies within the run,
+// its ends counted in.  The oracle the whole-number wall is held to.
+fn wall_marks_d(d: integer, a0: integer, b0: integer, p: integer, e: EdgeSet,
+                q0: integer, r0: integer, wq: integer, hq: integer) -> integer {
+  a1 = wall_end_a(d, a0, p);
+  b1 = wall_end_b(d, b0, p);
+  ax = (a0 as f64) * 0.28867513459481287d;
+  ay = (a0 as f64) / 6.0d + (b0 as f64) / 3.0d;
+  bx = (a1 as f64) * 0.28867513459481287d;
+  by = (a1 as f64) / 6.0d + (b1 as f64) / 3.0d;
+  ox = (ax + bx) * 0.5d;
+  oy = (ay + by) * 0.5d;
+  ln = sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+  dx = (bx - ax) / ln;
+  dy = (by - ay) / ln;
+  half = ln * 0.5d;
+  eps = 0.000000001d;
+  n = 0;
+  for r in r0..r0 + hq {
+    for q in q0..q0 + wq {
+      cx = (lattice_k(q, r) as f64) * 0.8660254037844386d;
+      cy = (lattice_m(q, r) as f64) * 0.5d;
+      for dd in 0..6 {
+        (nq, nr) = hex_neighbor(q, r, dd);
+        nx = (lattice_k(nq, nr) as f64) * 0.8660254037844386d;
+        ny = (lattice_m(nq, nr) as f64) * 0.5d;
+        oc = (cy - oy) * dx - (cx - ox) * dy;
+        on = (ny - oy) * dx - (nx - ox) * dy;
+        if (oc > 0.0d - eps) == (on > 0.0d - eps) { continue; }
+        t = oc / (oc - on);
+        al = (cx + t * (nx - cx) - ox) * dx + (cy + t * (ny - cy) - oy) * dy;
+        if al >= 0.0d - half - eps && al <= half + eps && edge_mat(e, q, r, nq, nr) == 0 {
+          edge_set_mat(e, q, r, nq, nr, 7);
+          n = n + 1;
+        }
+      }
+    }
+  }
+  n
+}
+
+// The whole-number wall marks what the float wall marks: 24 directions, three anchors of
+// both vertex classes, every legal run of 1 to 4 periods — against the float rule done in
+// 64-bit floats, so the same oracle at either width.
+fn test_the_whole_number_wall_marks_what_the_float_wall_marks() {
+  tried = 0;
+  for anchor in [(0, 0, 0), (0, 0, 1), (7, -5, 3)] {
+    a0 = hex_corner_tri_a(anchor.0, anchor.1, anchor.2);
+    b0 = hex_corner_tri_b(anchor.0, anchor.1, anchor.2);
+    for d in 0..24 {
+      for p in 1..5 {
+        if !wall_run_ok(d, a0, b0, p) { continue; }
+        tried = tried + 1;
+        want = edgeset_new(-10, -10, 21, 21);
+        nw = wall_marks_d(d, a0, b0, p, want, -10, -10, 21, 21);
+        got = edgeset_new(-10, -10, 21, 21);
+        ng = wall_write_run(d, a0, b0, p, 7, got, -10, -10, 21, 21);
+        assert(nw == ng, "d={d} p={p} from ({a0},{b0}): {nw} edges in floats, {ng} in whole numbers");
+        for r in -10..11 {
+          for q in -10..11 {
+            for dd in 0..3 {
+              (nq, nr) = hex_neighbor(q, r, dd);
+              assert(edge_mat(want, q, r, nq, nr) == edge_mat(got, q, r, nq, nr),
+                     "d={d} p={p} from ({a0},{b0}): edge {dd} of ({q},{r}) differs");
+            }
+          }
+        }
+      }
+    }
+  }
+  assert(tried > 150, "only {tried} runs");
+}
+
 // A wall far from the origin marks the edges the same wall marks at the origin, moved by the
 // cell it was moved by: in all 24 directions, three periods long.  Cell (300, 300) is an even
 // row, so moving by it is a lattice translation and the two markings must be equal edge for
