@@ -34,27 +34,29 @@ A guide: [docs/01-getting-started.loft](docs/01-getting-started.loft).
 ```
 
 carrying `cq, cr` from one step to the next. `sweep_path` is the same call with the
-starting cell derived by `hex_at`, which is right for a first step and wrong for the step
-after a stop.
+starting cell derived from the start point (`hex_field::cell_at_sub`), which is right for a
+first step and wrong for the step after a stop.
 
 **Why.** Stopping at a wall leaves the position exactly *on the bisector between two
-cells* — the normal state, since it is where every blocked sweep ends. `hex_at` there has
-to break a tie, and it does not toss a coin: measured over all six directions it answers
-the **far** cell, every time. So the next call starts past the wall with the wall behind
-it, sees nothing, and reports the whole segment clear. The symptom is "collision does not
-work"; the truth is that it worked for exactly one step. The `havep` exclusion handles
-this *within* one call, but that memory does not survive the return — and the sweep
-already told you the cell, so hand it back.
+cells* — the normal state, since it is where every blocked sweep ends. Naming its cell
+there has to break a tie, and it does not toss a coin: on the six edges of cell (0, 0) it
+is the **far** cell, every time. So the next call starts past the wall with the wall
+behind it, sees nothing, and reports the whole segment clear. The symptom is "collision
+does not work"; the truth is that it worked for exactly one step. The sweep already told
+you the cell, so hand it back. The cell handed in is authoritative: a start on or beyond
+one of its bisectors, moving toward it, crosses it at `t = 0`.
 
-**Why not a skin.** Coming to rest a small distance short does work, but the smallest
-distance that works is not a constant. Measured: `1e-15` at
-the origin, `1e-11` about `1.7e3` world units out, `1e-9` about `1.7e6` out. It is a
-float-resolution floor rather than a geometric clearance, so a value calibrated where it
-was tested is silently wrong elsewhere in the same world, and the library has no better
-idea of the right number than the caller does. That is why there is no `sweep_path_skin`:
-the constant it would need does not exist. Threading the cell needs none.
+**Whole numbers.** The sweep, `sight_clear` and every other decision here are made on
+`hex_field`'s sub-lattice (`SUB` = 768 steps a lattice unit, about a millimetre): the
+positions are rounded to sub-steps once, at the door, and every comparison after that is
+whole numbers — `sweep_sub` is the walk itself, for a caller that holds its positions in
+sub-steps. So a 32-bit device, where a `float` is a single, answers as a 64-bit desktop
+does, and a skin of **one sub-step** short of the wall keeps a body in its cell anywhere in
+the world (when the sweep decided in floats, the smallest skin that worked grew with the
+distance from the origin). Threading the cell needs no skin at all. Geometry given as free
+floats — a surface's distance, a feature interval, a half-plane, a height — is compared in
+whole 1/1024ths (`q1024`). Pinned in `@HXE-002`/`@HXE-003`.
 
-**The far-field limit**, which no cure removes: past roughly `5e6` cells from the origin a
-double position can no longer hold "on the bisector" to better than this code's `1e-9`
-tolerance. There the position itself is the limit, not the sweep, and the answer is to
-recentre the world rather than the arithmetic. Pinned in `@HXE-002`/`@HXE-003`.
+**What this cannot fix.** A position accumulated in floats frame after frame has no single
+twin: a desktop and a device add up different roundings and drift apart. A mover that must
+agree between machines holds its position in sub-steps and calls `sweep_sub`.

@@ -1,6 +1,6 @@
 [package]
 name        = "hex_edge"
-version     = "0.2.8"
+version     = "0.2.9"
 loft        = ">=2026.7.2"
 repository  = "loft-libs-world"
 description = "Collision as an edge set, and the analytic surfaces behind it."
@@ -14,8 +14,9 @@ data_compatible_with = "0.2.0"   # DECLARED BREAK: hex_field's `EdgeSet` gained 
                                  # `EdgeSet` / `HexDoc` / `Stencil` reshape through the
                                  # dependency and a store written by 0.1.0 is read at the
                                  # wrong offsets.
+width32 = true   # its tests pass in a 32-bit program (loft --width 32); the library CI runs them there
 [library]
 entry = "src/hex_edge.loft"
 
 [dependencies]
-hex_field = ">=0.1.11"
+hex_field = ">=0.1.13"

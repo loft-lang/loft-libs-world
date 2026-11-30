@@ -75,17 +75,17 @@ fn test_surface_id_zero_is_reserved_and_still_answers() {
 //
 // Stopping at a wall leaves the position exactly ON the bisector between two cells.
 // That is the normal state, not an edge case — it is where every blocked sweep ends.
-// A point on a bisector is equidistant from both centres, so `hex_at` has to break the
-// tie, and it is not a coin toss: measured over all six directions it answers the FAR
-// cell, every time.
+// A point on a bisector is equidistant from both centres, so naming its cell has to break
+// the tie, and it is not a coin toss: on the six edges of cell (0, 0) `cell_at_sub` names
+// the FAR cell, every time (each cube coordinate rounds away from zero).
 //
 // SO THE NEXT CALL STARTS PAST THE WALL, with the wall behind it. It sees nothing in
 // the way and reports the whole segment travellable. The symptom a consumer reports is
 // "collision does not work"; the truth is that it worked for exactly one
 // step, and the second step is the one that walks through.
 //
-// Nothing about this is float noise — the numbers below are exact halves.
-fn test_a_sweep_comes_to_rest_on_a_bisector_and_hex_at_picks_the_far_cell() {
+// Nothing about this is float noise — the numbers below are whole sub-steps.
+fn test_a_sweep_comes_to_rest_on_a_bisector_and_the_far_cell_owns_it() {
   far_side = 0;
   walked_through = 0;
   for d in 0..6 {
@@ -102,79 +102,50 @@ fn test_a_sweep_comes_to_rest_on_a_bisector_and_hex_at_picks_the_far_cell() {
     assert(cq == 0 && cr == 0, "and the stop is in the cell we came from, for d {d}");
     assert(bd == d, "blocked in the direction we were going, got {bd} for d {d}");
 
-    sx = x0 + t * (x1 - x0);
-    sy = y0 + t * (y1 - y0);
-    (aq, ar) = hex_at(sx, sy);
+    // where it stopped, in sub-steps: the edge's midpoint, exactly
+    sx = (SUB / 2) * (lattice_k(0, 0) + lattice_k(nq, nr));
+    sy = (SUB / 2) * (lattice_m(0, 0) + lattice_m(nq, nr));
+    (aq, ar) = cell_at_sub(sx, sy);
     if aq != cq || ar != cr { far_side = far_side + 1; }
 
     // the very next step, starting from exactly where we were left
-    (t2, _q2, _r2, b2) = sweep_path(e, sx, sy, x1, y1);
+    (t2, _q2, _r2, b2) = sweep_path(e, sub_x(sx), sub_y(sy), x1, y1);
     if b2 < 0 && t2 == 1.0 { walked_through = walked_through + 1; }
   }
   assert(far_side == 6,
-         "hex_at names the FAR cell in all six directions -- it does not round at random,"
-         + " got {far_side}");
+         "the stop is owned by the FAR cell in all six directions -- it does not round at"
+         + " random, got {far_side}");
   assert(walked_through == 6,
          "so the next sweep reports the whole segment clear, through the wall, in all six,"
          + " got {walked_through}");
 }
 
-// @HXE-003 — THREAD THE CELL THE SWEEP GAVE YOU. DO NOT BACK OFF BY A LITTLE.
+// @HXE-003 — THREAD THE CELL THE SWEEP GAVE YOU.
 //
 // `sweep_path` already returns the cell you are resting in, so the cure for @HXE-002 is
 // to hand it back rather than re-derive it: `sweep_path_from(e, cq, cr, …)`. Pressing on
 // into the wall then answers `t = 0` in the cell you are in, which is the honest answer
 // and needs no tolerance anywhere.
 //
-// THE OBVIOUS ALTERNATIVE IS A SKIN — come to rest a small distance short — and it does
-// work, which is why it is the tempting one. But the smallest distance that works is not
-// a constant. It is a float-resolution floor, so it grows with how far from the origin
-// you are playing:
-//
-//   at the origin           1e-15
-//   ~1.7e3 world units out  1e-11
-//   ~1.7e6 world units out  1e-9
-//
-// A skin calibrated where the author tested is silently wrong somewhere else in the same
-// world, and neither the library nor the caller has any principled way to pick it. That
-// is the argument against `sweep_path_skin(…)`: not that the arithmetic is hard, but that
-// the constant it needs does not exist.
-fn test_threading_the_cell_needs_no_skin_and_a_skin_needs_a_constant_that_does_not_exist() {
-  for d in 0..6 {
-    e = one_wall(0, 0, d);
-    nq = nb_q(0, 0, d);
-    nr = nb_r(0, 0, d);
-    x0 = centre_x(0, 0);
-    y0 = centre_y(0, 0);
-    x1 = centre_x(nq, nr);
-    y1 = centre_y(nq, nr);
-    (t, cq, cr, _bd) = sweep_path(e, x0, y0, x1, y1);
-    sx = x0 + t * (x1 - x0);
-    sy = y0 + t * (y1 - y0);
-
-    (t2, c2q, c2r, b2) = sweep_path_from(e, cq, cr, sx, sy, x1, y1);
-    assert(t2 == 0.0, "pressing on into the wall travels nothing, got {t2} for d {d}");
-    assert(b2 == d, "and still reports the wall, got {b2} for d {d}");
-    assert(c2q == cq && c2r == cr, "in the cell we were resting in, for d {d}");
+// THE OTHER CURE IS A SKIN — come to rest a small distance short.  While the sweep decided
+// in floats, the smallest skin that worked grew with the distance from the origin (1e-15 at
+// the origin, 1e-11 some 1.7e3 units out): a float-resolution floor, not a clearance, and no
+// constant.  The sweep now decides on the sub-lattice, every position rounded to a whole
+// sub-step at the door, so a skin of ONE SUB-STEP holds everywhere: near the origin, 1000
+// cells out, at either float width.  Threading the cell is still the one that needs no
+// number at all.
+fn test_threading_the_cell_needs_no_skin_and_one_sub_step_of_skin_is_enough_anywhere() {
+  for base in [(0, 0), (300, 300)] {
+    threads(base.0, base.1);
   }
-
-  // THE SKIN, MEASURED. A backoff that is enough at the origin is not enough further out.
-  origin_bad = skin_failures(0, 0, 0.000000000000001);
-  far_bad = skin_failures(1000, 1000, 0.000000000000001);
-  assert(origin_bad == 0,
-         "1e-15 of skin is enough at the origin, got {origin_bad} failures");
-  assert(far_bad > 0,
-         "and NOT enough 1.7e3 units out -- the constant does not travel, got {far_bad}"
-         + " failures");
-  assert(skin_failures(1000, 1000, 0.00000000001) == 0,
-         "out there it takes 1e-11, four orders of magnitude more");
+  assert(skin_failures(0, 0) == 0, "one sub-step of skin holds at the origin");
+  assert(skin_failures(1000, 1000) == 0, "and 1000 cells out");
+  assert(skin_failures(-3001, 2999) == 0, "and 3000 cells out the other way");
 }
 
-// How many of the six directions still land on the far side after backing off `skin`
-// world units along the segment.  Nothing here is library code — it is the consumer-side
-// workaround, written out so the test can measure it.
-fn skin_failures(bq: integer, br: integer, skin: float) -> integer {
-  bad = 0;
+// Pressing on from where a sweep stopped, with the cell it answered: nothing travelled, the
+// same wall, the same cell, in all six directions around (bq, br).
+fn threads(bq: integer, br: integer) {
   for d in 0..6 {
     e = one_wall(bq, br, d);
     nq = nb_q(bq, br, d);
@@ -183,18 +154,44 @@ fn skin_failures(bq: integer, br: integer, skin: float) -> integer {
     y0 = centre_y(bq, br);
     x1 = centre_x(nq, nr);
     y1 = centre_y(nq, nr);
-    (t, cq, cr, bd) = sweep_path(e, x0, y0, x1, y1);
+    (t, cq, cr, _bd) = sweep_path(e, x0, y0, x1, y1);
+    sx = x0 + t * (x1 - x0);
+    sy = y0 + t * (y1 - y0);
+    (t2, c2q, c2r, b2) = sweep_path_from(e, cq, cr, sx, sy, x1, y1);
+    assert(t2 == 0.0, "({bq},{br}): pressing on into the wall travels nothing, got {t2} for d {d}");
+    assert(b2 == d, "({bq},{br}): and still reports the wall, got {b2} for d {d}");
+    assert(c2q == cq && c2r == cr, "({bq},{br}): in the cell we were resting in, for d {d}");
+  }
+}
+
+// How many of the six directions around (bq, br) land on the far side after backing off ONE
+// sub-step from where the sweep stopped.  Nothing here is library code — it is the
+// consumer-side workaround, written out so the test can measure it, in sub-steps.
+fn skin_failures(bq: integer, br: integer) -> integer {
+  bad = 0;
+  ck = lattice_k(bq, br);
+  cm = lattice_m(bq, br);
+  for d in 0..6 {
+    e = one_wall(bq, br, d);
+    nq = nb_q(bq, br, d);
+    nr = nb_r(bq, br, d);
+    nk = lattice_k(nq, nr);
+    nm = lattice_m(nq, nr);
+    (num, den, cq, cr, bd) = sweep_sub(e, bq, br, SUB * ck, SUB * cm, SUB * nk, SUB * nm);
     if bd >= 0 {
-      vx = x1 - x0;
-      vy = y1 - y0;
-      vl = sqrt(vx * vx + vy * vy) ?? 1.0;
-      tb = t - ((skin / vl) ?? 0.0);
-      (aq, ar) = hex_at(x0 + tb * vx, y0 + tb * vy);
-      if aq != cq || ar != cr { bad = bad + 1; }
+      // the stop is the midpoint; one sub-step back toward the centre, on the larger axis
+      sx = (SUB / 2) * (ck + nk);
+      sy = (SUB / 2) * (cm + nm);
+      if nk - ck != 0 { sx = sx - ((nk - ck) / iabs(nk - ck) ?? 0); }
+      else { sy = sy - ((nm - cm) / iabs(nm - cm) ?? 0); }
+      (aq, ar) = cell_at_sub(sx, sy);
+      if aq != cq || ar != cr || num * 2 != den { bad = bad + 1; }
     }
   }
   bad
 }
+
+fn iabs(v: integer) -> integer { if v < 0 { 0 - v } else { v } }
 
 // @HXE-004 — THERE IS NO STEP SIZE, SO DROPPING FRAMES CANNOT STEP OVER A WALL.
 //
@@ -218,7 +215,10 @@ fn test_the_sweep_has_no_step_size() {
   // against a full run of 12 * sqrt(3)/2 = 10.392305 -- exactly 7/12 of the way
   assert(cq == 3 && cr == 0, "one sweep stops in (3,0), got ({cq},{cr})");
   assert(bd == 0, "against the wall to its east, got dir {bd}");
-  assert(t > 0.5833333333 && t < 0.5833333334, "at 7/12 of the segment, got {t}");
+  // exactly 7/12, in whole numbers, and as near it as this build's float can say
+  (num, den, _sq, _sr, _sd) = sweep_sub(e, 0, 0, 0, 0, SUB * lattice_k(6, 0), SUB * lattice_m(6, 0));
+  assert(num * 12 == den * 7, "at 7/12 of the segment, got {num}/{den}");
+  assert(t > 0.58333 && t < 0.58334, "at 7/12 of the segment, got {t}");
 
   // the same motion, twelve frames, each starting where the last one ended
   px = x0;

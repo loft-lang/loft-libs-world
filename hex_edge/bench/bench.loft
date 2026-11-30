@@ -19,7 +19,7 @@
 // can hoist an op out of the repetition loop.  Each op's result is folded into `sink`.
 //
 // `sweep_path_from` is the swept-movement query: per lattice step six bisector
-// intersections in doubles and one `passable`.  Its op sweeps SWEEPS pseudo-random
+// comparisons in whole numbers on the sub-lattice and one `passable`.  Its op sweeps SWEEPS pseudo-random
 // segments of up to ten units across the walled field, each starting inside the cell it
 // names; `r & 1` nudges every start point a tenth of a unit, inside the same cell.
 use hex_field::*;

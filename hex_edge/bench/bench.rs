@@ -12,8 +12,8 @@
 // storage they sit on from hex_field (`HexSet`, `EdgeSet`, `nb_q`/`nb_r`, the six-way
 // direction search `eg_dir_from`, `eg_index`, `edge_surf`/`edge_set_surf`,
 // `edgeset_digest`, `hexdisk_into`/`hex_dist`) — the same slot layout, the same search.
-// And `sweep_path_from`: the same bounded walk, six bisector solves per step over the
-// exact integer lattice, asking `passable` of the one edge it crosses.
+// And `sweep_path_from`: the same bounded walk in whole numbers on the sub-lattice, six
+// bisector comparisons per step, asking `passable` of the one edge it crosses.
 // `black_box` guards each op's INPUT (the repetition number) and the sink — never anything
 // inside a kernel.
 use std::hint::black_box;
@@ -261,57 +261,58 @@ fn edges_cut(s: &HexSet, e: &mut EdgeSet) {
     }
 }
 
+// The door: a world position rounded onto hex_field's sub-lattice (SUB = 768).
+fn sub_of_x(x: f64) -> i64 { (x * 886.8100134752652).round() as i64 }
+fn sub_of_y(y: f64) -> i64 { (y * 1536.0).round() as i64 }
+
+// The six sums the walk is made of (see `lin6` in src/hex_edge.loft).
+fn lin6(d: i64, x: i64, y: i64) -> i64 {
+    match d { 0 => 2 * x, 1 => -2 * x, 2 => x - y, 3 => -x - y, 4 => x + y, _ => y - x }
+}
+fn step_a(d: i64) -> i64 { match d { 0 => 4608, 1 => -4608, 2 | 4 => 2304, _ => -2304 } }
+fn step_b(d: i64) -> i64 { match d { 0 | 1 => 0, 2 | 3 => -6912, _ => 6912 } }
+
 fn sweep_path_from(e: &EdgeSet, sq: i64, sr: i64, x0: f64, y0: f64, x1: f64, y1: f64) -> (f64, i64, i64, i64) {
-    let vx = x1 - x0;
-    let vy = y1 - y0;
+    let (sx, sy) = (sub_of_x(x0), sub_of_y(y0));
+    let h = 3 * (sub_of_x(x1) - sx);
+    let w = 3 * (sub_of_y(y1) - sy);
     let (mut cq, mut cr) = (sq, sr);
-    let (mut pq, mut pr) = (cq, cr);
-    let mut havep = false;
-    let mut t = 0.0;
+    let mut a = 3 * (768 * lattice_k(sq, sr) - sx);
+    let mut b = 3 * (768 * lattice_m(sr) - sy);
+    let (mut tn, mut td) = (0i64, 1i64);
     for _ in 0..256 {
-        let ck = (lattice_k(cq, cr) as f64) * 0.8660254037844386;
-        let cm = (lattice_m(cr) as f64) * 0.5;
-        let mut bt = 2.0;
-        let mut bd = -1;
+        let (mut bn, mut bdn, mut bd) = (0i64, 0i64, -1i64);
         for d in 0..6 {
-            let nq = nb_q(cq, cr, d);
-            let nr = nb_r(cr, d);
-            if !(havep && nq == pq && nr == pr) {
-                let nk = (lattice_k(nq, nr) as f64) * 0.8660254037844386;
-                let nm = (lattice_m(nr) as f64) * 0.5;
-                let dx = nk - ck;
-                let dy = nm - cm;
-                let den = vx * dx + vy * dy;
-                if den > 0.000000001 {
-                    let mx = (nk + ck) * 0.5;
-                    let my = (nm + cm) * 0.5;
-                    let tt = ((mx - x0) * dx + (my - y0) * dy) / den;
-                    if tt > t - 0.000000001 && tt < bt {
-                        bt = tt;
-                        bd = d;
-                    }
+            let den = lin6(d, h, w);
+            if den > 0 {
+                let num = lin6(d, a, b) + 4608;
+                if bd < 0 || num * bdn < bn * den {
+                    bn = num;
+                    bdn = den;
+                    bd = d;
                 }
             }
         }
-        if bd < 0 || bt > 1.0 {
+        if bd < 0 || bn > bdn {
             return (1.0, cq, cr, -1);
         }
-        if bt < t {
-            bt = t;
+        if bn * td < tn * bdn {
+            bn = tn;
+            bdn = td;
         }
         let bq = nb_q(cq, cr, bd);
         let br = nb_r(cr, bd);
         if !passable(e, cq, cr, bq, br) {
-            return (bt, cq, cr, bd);
+            return ((bn as f64) / (bdn as f64), cq, cr, bd);
         }
-        t = bt;
-        pq = cq;
-        pr = cr;
-        havep = true;
+        tn = bn;
+        td = bdn;
         cq = bq;
         cr = br;
+        a += step_a(bd);
+        b += step_b(bd);
     }
-    (t, cq, cr, -1)
+    ((tn as f64) / (td as f64), cq, cr, -1)
 }
 
 // ── The rows ────────────────────────────────────────────────────────
