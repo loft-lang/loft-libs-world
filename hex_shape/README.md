@@ -44,6 +44,6 @@ rim are in, and of exact equals the first in the documented order wins.  The pac
 `width32`: its tests pass under `loft --width 32`, and the library CI runs them there.
 
 What stays a float — a wall's angles and lengths, `wall_edge_gap`, `run_end_dist`, the corner and
-centre positions — is for drawing and measuring, not for deciding.  A position far from the origin
-lands on its own sub-step in a 32-bit float only to some hundreds of cells out; a caller that must
-agree between machines further out holds its positions in sub-steps.
+centre positions — is for drawing and measuring, not for deciding.  A 32-bit float lands on its own
+sub-step while x and y stay under 8192 world units (some 4,700 cells across and 5,400 rows from the
+origin); a caller that must agree between machines further out holds its positions in sub-steps.
