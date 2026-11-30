@@ -180,52 +180,55 @@ pub fn wall_offset_signed(w: Wall, px: float, py: float) -> float {
   (px - w.wa_ox) * (0.0 - w.wa_dy) + (py - w.wa_oy) * w.wa_dx
 }
 
-// Signed distance along the run from its centre — in [-wa_half, +wa_half] over the segment.
-fn wall_along(w: Wall, px: float, py: float) -> float {
-  (px - w.wa_ox) * w.wa_dx + (py - w.wa_oy) * w.wa_dy
-}
-
 // Does the wall's centre line SEPARATE the two cell centres — and does it cross between them
 // WITHIN the run?  A hex edge is marked iff its two owning cells answer yes.
 //
 // The tie-break (offset == 0 counts as the positive side) makes the test total and
 // deterministic (`I9`).  A wall centred on a hex CENTRE (the bare `wall_new(d, 0, 0, …)` form) can
 // put a whole row of centres on the line, and then the tie-break places the boundary just to one
-// side of them rather than through them.
+// side of them rather than through them.  The run's two ends are in, so the chain reaches its
+// vertices.
 //
-// ⚠ THE COMPARISON MUST TREAT A MATHEMATICAL ZERO AS ZERO — that is what `WALL_EPS` is doing here.
-// A VERTEX-anchored wall can put a cell centre on the line too: the `N = 1` family (30/90/150…)
-// at `p = 3` does — e.g. `d = 2` from vertex `(3,0)` puts cell `(1,1)` exactly on the line.  Its offset is mathematically 0, but in FLOAT it comes out as `−1.39e-16` in one
-// orientation and as a clean `0` in the rotation of the same wall.  A bare `oc >= 0.0` then sorts
-// that one cell onto opposite sides in the two orientations, and the rasterisation stops being
-// rotation-covariant — 18 cases, exactly the ones with a centre on the line.
-//
-// Comparing against `−WALL_EPS` instead makes a zero read as zero in EVERY orientation, so the
-// documented tie-break behaves as documented.  This is not a tolerance in a fit (`P4`): the
-// quantity is *exactly* zero and the epsilon only removes rounding noise from a SIGN test.  It
-// cannot misclassify a genuinely off-line cell either — a cell centre that is not on the line sits
-// an algebraic distance away, orders of magnitude above `1e-9`.
-const WALL_EPS = 0.000000001;   // a float SIGN-test guard, not a P4 tolerance
+// ⚠ A ZERO MUST BE DECIDED AS A ZERO, and in floats it is not: the `N = 1` family (30/90/150…)
+// at `p = 3` puts a cell centre exactly on the line (`d = 2` from vertex `(3,0)` puts cell
+// `(1,1)` there), and its float offset is `−1.39e-16` in one orientation and a clean `0` in the
+// rotation of the same wall.  A guard of 1e-9 fixed that near the origin; it cannot far out, and
+// a 32-bit float's noise is larger than any guard a separate cell would tolerate.  So the
+// question is asked in whole numbers: the wall is converted once, at the door, onto the
+// sub-lattice (`wall_sub_of`), and `wall_sep_sub` decides.  A wall born on the lattice
+// (`wall_from_run`) converts exactly; a free one (`wall_new`) has its centre and ends rounded to
+// the nearest sub-step, about a millimetre.
 
-// Does this wall lie BETWEEN two points?  The question a mover asks before stepping: if
-// the wall separates where you are from where you are going, the step is blocked.
-pub fn wall_separates(w: Wall, cx: float, cy: float, nx: float, ny: float) -> boolean {
-  oc = wall_offset_signed(w, cx, cy);
-  on = wall_offset_signed(w, nx, ny);
-  pc = oc > 0.0 - WALL_EPS;
-  pn = on > 0.0 - WALL_EPS;
-  if pc == pn { return false; }
-  // where the segment C->N crosses the line, and whether that point is within the run
-  t = (oc / (oc - on)) ?? 0.5;
-  ax = cx + t * (nx - cx);
-  ay = cy + t * (ny - cy);
-  al = wall_along(w, ax, ay);
-  al >= (0.0 - w.wa_half) - WALL_EPS && al <= w.wa_half + WALL_EPS
+// The wall on the sub-lattice: its centre and two ends rounded to sub-steps, its direction the
+// step of the one of the 24 directions it runs along (the 24 are 13.9 degrees apart or more, so
+// a wall made from any of them finds its own).  A direction that is none of them takes the line
+// through the two rounded ends.
+fn wall_sub_of(w: Wall) -> WallSub {
+  bd = 0;
+  best = -2.0;
+  for d in 0..D24 {
+    vx = dir_x(wall_step_k(d), wall_step_m(d));
+    vy = dir_y(wall_step_k(d), wall_step_m(d));
+    dot = ((w.wa_dx * vx + w.wa_dy * vy) / sqrt(vx * vx + vy * vy)) ?? -2.0;
+    if dot > best { best = dot; bd = d; }
+  }
+  ax = sub_of_x(w.wa_ox - w.wa_dx * w.wa_half);
+  ay = sub_of_y(w.wa_oy - w.wa_dy * w.wa_half);
+  bx = sub_of_x(w.wa_ox + w.wa_dx * w.wa_half);
+  by = sub_of_y(w.wa_oy + w.wa_dy * w.wa_half);
+  dk = wall_step_k(bd);
+  dm = wall_step_m(bd);
+  if best < 0.9999 { dk = bx - ax; dm = by - ay; }
+  WallSub { ws_ox: sub_of_x(w.wa_ox), ws_oy: sub_of_y(w.wa_oy), ws_dk: dk, ws_dm: dm,
+            ws_ax: ax, ws_ay: ay, ws_bx: bx, ws_by: by }
 }
 
-// The endpoint edges sit exactly at along = +-wa_half; include them so the chain reaches its
-// vertices.  A rasterisation tie-break, not a geometric fudge — the same role `draw_floor`'s
-// EPS plays, and it never moves a mark off its edge.
+// Does this wall lie BETWEEN two points?  The question a mover asks before stepping: if
+// the wall separates where you are from where you are going, the step is blocked.  The two
+// points are rounded to sub-steps at the door, like the wall.
+pub fn wall_separates(w: Wall, cx: float, cy: float, nx: float, ny: float) -> boolean {
+  wall_sep_sub(wall_sub_of(w), sub_of_x(cx), sub_of_y(cy), sub_of_x(nx), sub_of_y(ny))
+}
 
 // ── THE EDGE TABLE IS hex_grid's, NOT OURS ─────────────────────────────────
 //
@@ -336,22 +339,7 @@ pub fn hex_corner_tri_b(q: integer, r: integer, ci: integer) -> integer {
 // is idempotent — which is what makes the three-slots-per-hex model hold.
 pub fn wall_write(w: Wall, edges: EdgeSet, q0: integer, r0: integer,
                   wq: integer, hq: integer) -> integer {
-  n = 0;
-  for wr in r0..r0 + hq {
-    for wqq in q0..q0 + wq {
-      for wd in 0..6 {
-        (nq, nr) = hex_neighbor(wqq, wr, wd);
-        if wall_separates(w, cell_x_w(wqq, wr), cell_y_w(wqq, wr),
-                             cell_x_w(nq, nr), cell_y_w(nq, nr)) {
-          if edge_mat(edges, wqq, wr, nq, nr) == 0 {
-            edge_set_mat(edges, wqq, wr, nq, nr, w.wa_mat);
-            n = n + 1;
-          }
-        }
-      }
-    }
-  }
-  n
+  wall_write_sub(wall_sub_of(w), w.wa_mat, edges, q0, r0, wq, hq)
 }
 
 // ── THE WALL IN WHOLE NUMBERS ──────────────────────────────────────────────
