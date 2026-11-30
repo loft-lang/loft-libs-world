@@ -283,6 +283,21 @@ pub fn wall_edge_gap(q: integer, r: integer, dir: integer) -> float {
   sqrt((mx - hx) * (mx - hx) + (my - hy) * (my - hy)) ?? 0.0
 }
 
+// The same check in whole numbers, so it says the same on a 32-bit float: the two corners of
+// edge `dir`, on the triangle lattice, sum to the two cell centres it separates.  Both sums
+// are twice the edge's midpoint, so no division and no tolerance.  True for every direction,
+// or the edge table and the neighbour table disagree.
+pub fn wall_edge_agrees(q: integer, r: integer, dir: integer) -> boolean {
+  (e1, e2) = hex_edge_corners(dir);
+  ea = hex_corner_tri_a(q, r, e1) + hex_corner_tri_a(q, r, e2);
+  eb = hex_corner_tri_b(q, r, e1) + hex_corner_tri_b(q, r, e2);
+  (nq, nr) = hex_neighbor(q, r, dir);
+  ca = 3 * (lattice_k(q, r) + lattice_k(nq, nr));
+  cb = ((3 * (lattice_m(q, r) - lattice_k(q, r)) / 2) ?? 0)
+     + ((3 * (lattice_m(nq, nr) - lattice_k(nq, nr)) / 2) ?? 0);
+  ea == ca && eb == cb
+}
+
 // Triangle-lattice coordinates of a hex corner — EXACT integers, because every hex corner is
 // a vertex of the triangle lattice.  The centre of (q,r) is (3k, 3(m-k)/2) with k = lattice_k,
 // m = lattice_m; the six corner deltas are constant.  Used to key the edge chain by its shared
