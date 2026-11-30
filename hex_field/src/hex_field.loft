@@ -286,9 +286,10 @@ pub fn hex_at(px: float, py: float) -> (integer, integer) {
 // keeps `y * 1536` exact in a float.  One sub-step is about a millimetre.
 //
 // An `integer` holds `X` and `Y` to 2^27 either way, some 87,000 cells from the origin.  A
-// float position converts at the door, once (`sub_of_x`, `sub_of_y`); a 32-bit float lands
-// on its own sub-step only to some hundreds of cells out, so a caller that must agree
-// between machines further out holds its positions in sub-steps.
+// float position converts at the door, once (`sub_of_x`, `sub_of_y`).  A 32-bit float lands
+// on its own sub-step while |x| and |y| stay under 8192 world units (2^13, where its step
+// doubles): some 4,700 cells across and 5,400 rows from the origin.  A caller that must
+// agree between machines further out holds its positions in sub-steps.
 pub const SUB = 768;
 
 // A world x in sub-steps, to the nearest one (an exact half away from zero).

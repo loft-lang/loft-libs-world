@@ -1088,9 +1088,9 @@ pub fn snap_run_d24(a0: integer, b0: integer, tx: float, ty: float) -> integer {
 }
 
 // SNAP 2, length part: the legal period count in that direction nearest the target.
-// 0 when nothing legal was found, which the caller must treat as a refusal.
+// 0 when nothing legal was found, which the caller must treat as a refusal.  Decided in whole
+// numbers: of two legal counts exactly as near, the shorter wins.
 // Example: @HXS-008
-// Whole numbers too: of two legal counts exactly as near, the shorter wins.
 pub fn snap_run_p(d24: integer, a0: integer, b0: integer, tx: float, ty: float) -> integer {
   sx = sub_of_x(tx);
   sy = sub_of_y(ty);
