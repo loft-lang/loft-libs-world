@@ -555,26 +555,51 @@ pub fn sweep_path_from(e: EdgeSet, sq: integer, sr: integer,
   (((num as float) / (den as float)) ?? 1.0, cq, cr, d)
 }
 
-// The first bisector of cell (cq, cr) the segment from (x0, y0) along (vx, vy) crosses, all in
-// sub-steps: `(num, den, dir)` with the crossing at `t = num / den`, `dir < 0` when the segment
-// moves toward none.  The lower direction first among equals, so a corner is one answer.
-fn walk_next(cq: integer, cr: integer, x0: integer, y0: integer, vx: i64,
-             vy: i64) -> (i64, i64, integer) {
-  ck = lattice_k(cq, cr);
-  cm = lattice_m(cq, cr);
+// THE WALK'S ARITHMETIC.  Neighbour `d` of any cell is the same lattice step (dk, dm) away —
+// in hex_field's direction order (2, 0), (-2, 0), (1, -3), (-1, -3), (1, 3), (-1, 3) — and
+// 3 dk^2 + dm^2 = 12 for all six.  So with the cell's centre relative to the start point
+// (cx, cy) and the segment (vx, vy), all in sub-steps,
+//
+//     den = 3 vx dk + vy dm          = lin6(d, 3 vx, 3 vy)        the same in every cell
+//     num = 3 cx dk + cy dm + 4608   = lin6(d, 3 cx, 3 cy) + 4608
+//
+// where `lin6` is one of six sums: no lookup of a neighbour's centre, two products per
+// candidate edge.
+fn lin6(d: integer, x: i64, y: i64) -> i64 {
+  if d == 0 { return 2l * x; }
+  if d == 1 { return 0l - 2l * x; }
+  if d == 2 { return x - y; }
+  if d == 3 { return 0l - x - y; }
+  if d == 4 { return x + y; }
+  y - x
+}
+
+// The lattice step to neighbour `d`, times 3 SUB: what (3 cx, 3 cy) moves by when the walk
+// steps into it.
+fn step_a(d: integer) -> i64 {
+  if d == 0 { return 4608l; }
+  if d == 1 { return -4608l; }
+  if d == 2 || d == 4 { return 2304l; }
+  -2304l
+}
+fn step_b(d: integer) -> i64 {
+  if d < 2 { return 0l; }
+  if d < 4 { return -6912l; }
+  6912l
+}
+
+// The first bisector of the current cell the segment crosses: `(num, den, dir)` with the
+// crossing at `t = num / den`, `dir < 0` when the segment moves toward none.  (a, b) is 3 times
+// the cell's centre relative to the start point, (h, w) 3 times the segment, all in sub-steps.
+// The lower direction first among equals, so a corner is one answer.
+fn walk_next(a: i64, b: i64, h: i64, w: i64) -> (i64, i64, integer) {
   bn = 0l;
   bdn = 0l;
   bd = -1;
   for d in 0..6 {
-    nk = lattice_k(nb_q(cq, cr, d), nb_r(cq, cr, d));
-    nm = lattice_m(nb_q(cq, cr, d), nb_r(cq, cr, d));
-    dk = (nk - ck) as i64;
-    dm = (nm - cm) as i64;
-    den = 3l * vx * dk + vy * dm;
+    den = lin6(d, h, w);
     if den > 0l {                           // only bisectors we are moving TOWARD
-      mx = ((SUB / 2) * (ck + nk) - x0) as i64;
-      my = ((SUB / 2) * (cm + nm) - y0) as i64;
-      num = 3l * mx * dk + my * dm;
+      num = lin6(d, a, b) + 4608l;
       if bd < 0 || num * bdn < bn * den { bn = num; bdn = den; bd = d; }
     }
   }
@@ -610,10 +635,12 @@ pub fn q1024(v: float) -> integer {
 // Example: @HXE-003
 pub fn sweep_sub(e: EdgeSet, sq: integer, sr: integer, x0: integer, y0: integer,
                  x1: integer, y1: integer) -> (integer, integer, integer, integer, integer) {
-  vx = (x1 - x0) as i64;
-  vy = (y1 - y0) as i64;
+  h = 3l * ((x1 - x0) as i64);
+  w = 3l * ((y1 - y0) as i64);
   cq = sq;
   cr = sr;
+  a = 3l * ((SUB * lattice_k(sq, sr) - x0) as i64);
+  b = 3l * ((SUB * lattice_m(sq, sr) - y0) as i64);
   tn = 0l;                    // the fraction travelled so far, tn / td
   td = 1l;
   steps = 0;
@@ -621,7 +648,7 @@ pub fn sweep_sub(e: EdgeSet, sq: integer, sr: integer, x0: integer, y0: integer,
   // only as far as was actually verified, never that the rest is clear.
   while steps < 256 {
     steps = steps + 1;
-    (bn, bdn, bd) = walk_next(cq, cr, x0, y0, vx, vy);
+    (bn, bdn, bd) = walk_next(a, b, h, w);
     if bd < 0 || bn > bdn { return (1, 1, cq, cr, -1); }  // no crossing left in range
     // A crossing behind the point travelled so far is a start beyond a bisector of the cell
     // it was handed: it is crossed at once.  Never report travel backwards.
@@ -633,6 +660,8 @@ pub fn sweep_sub(e: EdgeSet, sq: integer, sr: integer, x0: integer, y0: integer,
     td = bdn;
     cq = bq;
     cr = br;
+    a = a + step_a(bd);
+    b = b + step_b(bd);
   }
   (tn as integer ?? 0, td as integer ?? 1, cq, cr, -1)
 }
@@ -723,6 +752,8 @@ pub fn sight_clear(e: EdgeSet, m: Materials, x0: float, y0: float, z0: float,
   vy = (sub_of_y(y1) - sy) as i64;
   if vx == 0l && vy == 0l { return true; }
   (cq, cr) = cell_at_sub(sx, sy);
+  a = 3l * ((SUB * lattice_k(cq, cr) - sx) as i64);
+  b = 3l * ((SUB * lattice_m(cq, cr) - sy) as i64);
   za = q1024(z0) as i64;
   zb = q1024(z1) as i64;
   oq = q1024(opaque_at);
@@ -733,7 +764,7 @@ pub fn sight_clear(e: EdgeSet, m: Materials, x0: float, y0: float, z0: float,
   steps = 0l;
   while steps < bound {
     steps = steps + 1l;
-    (bn, bdn, bd) = walk_next(cq, cr, sx, sy, vx, vy);
+    (bn, bdn, bd) = walk_next(a, b, 3l * vx, 3l * vy);
     if bd < 0 || bn > bdn { return true; }
     nq = nb_q(cq, cr, bd);
     nr = nb_r(cq, cr, bd);
@@ -746,6 +777,8 @@ pub fn sight_clear(e: EdgeSet, m: Materials, x0: float, y0: float, z0: float,
     }
     cq = nq;
     cr = nr;
+    a = a + step_a(bd);
+    b = b + step_b(bd);
   }
   false
 }
