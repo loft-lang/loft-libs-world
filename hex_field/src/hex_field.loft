@@ -274,6 +274,75 @@ pub fn hex_at(px: float, py: float) -> (integer, integer) {
   (aq + ((ar - (ar & 1)) / 2 ?? 0), ar)
 }
 
+// ── THE SUB-LATTICE: a point in whole numbers ────────────────────────────────
+//
+// A float decides a boundary by its last bit, and a 32-bit float (a 32-bit program) has a
+// different last bit than a 64-bit one.  So a decision is made on whole numbers: a point is
+// `(X, Y)` in sub-steps, `x = X * sqrt(3) / (2 * SUB)` and `y = Y / (2 * SUB)`.  A cell
+// centre is `(k * SUB, m * SUB)` (`lattice_k`, `lattice_m`), an edge midpoint the half-sum
+// of the two centres it lies between, a hex corner a centre plus `(0, +-2)` or `(+-1, +-1)` times
+// SUB, and a triangle-lattice wall vertex `(a, b)` is `(256 a, 256 (a + 2 b))`.  768 is
+// 3 * 2^8: the 2 makes midpoints whole, the 3 makes wall vertices whole, and the power of two
+// keeps `y * 1536` exact in a float.  One sub-step is about a millimetre.
+//
+// An `integer` holds `X` and `Y` to 2^27 either way, some 87,000 cells from the origin.  A
+// float position converts at the door, once (`sub_of_x`, `sub_of_y`); a 32-bit float lands
+// on its own sub-step only to some hundreds of cells out, so a caller that must agree
+// between machines further out holds its positions in sub-steps.
+pub const SUB = 768;
+
+// A world x in sub-steps, to the nearest one (an exact half away from zero).
+pub fn sub_of_x(x: float) -> integer { round(x * 886.8100134752652) as integer }
+
+// A world y in sub-steps, to the nearest one.
+pub fn sub_of_y(y: float) -> integer { round(y * 1536.0) as integer }
+
+// A sub-step x back in world units — for drawing, never for deciding.
+pub fn sub_x(sx: integer) -> float { (sx as float) * 0.0011276372445109878 }
+
+// A sub-step y back in world units.
+pub fn sub_y(sy: integer) -> float { ((sy as float) / 1536.0) ?? 0.0 }
+
+// `n / d` to the nearest whole number, an exact half away from zero; `d` is positive.
+fn round_frac(n: integer, d: integer) -> integer {
+  if n >= 0 { return ((2 * n + d) / (2 * d)) ?? 0; }
+  0 - (((0 - 2 * n + d) / (2 * d)) ?? 0)
+}
+
+fn iabs(v: integer) -> integer { if v < 0 { 0 - v } else { v } }
+
+// Cube rounding of the fractional cube point `(nx, -nx - nz, nz) / d`, in whole numbers:
+// each coordinate to its nearest whole number, an exact half away from zero; if the three
+// then no longer sum to zero, x is recomputed when its residual is strictly the largest, else
+// y when its residual is strictly larger than z's, else z.  That is `hex_at`'s rule without
+// the float.  Answers the cube x and z.  `d` is positive and `2 * |n| + d` fits an integer.
+pub fn cube_round_frac(nx: integer, nz: integer, d: integer) -> (integer, integer) {
+  ny = 0 - nx - nz;
+  rx = round_frac(nx, d);
+  ry = round_frac(ny, d);
+  rz = round_frac(nz, d);
+  ex = iabs(rx * d - nx);
+  ey = iabs(ry * d - ny);
+  ez = iabs(rz * d - nz);
+  if ex > ey && ex > ez {
+    rx = 0 - ry - rz;
+  } else if ey > ez {
+    ry = 0 - rx - rz;
+  } else {
+    rz = 0 - rx - ry;
+  }
+  (rx, rz)
+}
+
+// Sub-step point -> the cell that contains it, in whole numbers: `hex_at` without a float.
+// A point on an edge or a corner goes to the cell the tie rule of `cube_round_frac` names —
+// each cube coordinate rounded away from zero — which for the six edges of cell (0, 0) is
+// the neighbour.  It is not translation-invariant: elsewhere an edge may go either way.
+pub fn cell_at_sub(sx: integer, sy: integer) -> (integer, integer) {
+  (cq, cr) = cube_round_frac(3 * sx - sy, 2 * sy, 6 * SUB);
+  (cq + ((cr - (cr & 1)) / 2 ?? 0), cr)
+}
+
 // Corner i of a cell, as an offset from its lattice centre.  Ordered so consecutive
 // corners bound one edge; index matches the Python CORNER table exactly.
 // CANONICAL corner order — this is hex_grid::hex_corner_offset / worldmesh.loft's
