@@ -274,15 +274,11 @@ pub fn edge_block_arb(e: EdgeSet, sf: Surfaces, qa: integer, ra: integer,
     edge_set_both(e, qa, ra, qb, rb, surf, mat);
     return;
   }
+  // The distances are compared in whole 1/1024ths, so a tie is a tie at either float width.
   (px, py) = edge_point(qa, ra, qb, rb);
-  dcur = surf_distance(sf, cur, px, py);
-  dnew = surf_distance(sf, surf, px, py);
-  take = false;
-  if dnew < dcur - 0.000000001 { take = true; }
-  gap = dnew - dcur;
-  if gap < 0.0 { gap = 0.0 - gap; }
-  if gap <= 0.000000001 && surf < cur { take = true; }
-  if take {
+  dcur = q1024(surf_distance(sf, cur, px, py));
+  dnew = q1024(surf_distance(sf, surf, px, py));
+  if dnew < dcur || (dnew == dcur && surf < cur) {
     edge_set_both(e, qa, ra, qb, rb, surf, mat);
   }
 }
@@ -329,10 +325,11 @@ pub fn junction_ok(j: Junctions, i: integer, sf: Surfaces) -> boolean {
   y = j.jn_y[i] ?? 0.0;
   (ax, ay) = surf_normal(sf, sa, x, y);
   (bx, by) = surf_normal(sf, sb, x, y);
-  dot = ax * bx + ay * by;
-  if dot < 0.0 { dot = 0.0 - dot; }
-  if (j.jn_kind[i] ?? 0) == JOIN_SMOOTH { return dot > 0.999; }
-  dot < 0.999
+  // The dot in whole millionths, so the threshold decides alike at either float width.
+  dot = round((ax * bx + ay * by) * 1000000.0) as integer;
+  if dot < 0 { dot = 0 - dot; }
+  if (j.jn_kind[i] ?? 0) == JOIN_SMOOTH { return dot > 999000; }
+  dot < 999000
 }
 
 // G0: both surfaces must actually pass through the seam point.
@@ -427,11 +424,12 @@ pub fn apply_features(e: EdgeSet, sf: Surfaces, f: Features,
         sid = edge_surf(e, q, r, nq, nr);
         if sid > 0 {
           (px, py) = edge_point(q, r, nq, nr);
-          t = surf_param(sf, sid, px, py);
+          // the parameter and the interval in whole 1/1024ths, the ends counted in
+          t = q1024(surf_param(sf, sid, px, py));
           for i in 0..f.fe_n {
             if (f.fe_surf[i] ?? -1) == sid {
-              lo = f.fe_s0[i] ?? 0.0;
-              hi = f.fe_s1[i] ?? 0.0;
+              lo = q1024(f.fe_s0[i] ?? 0.0);
+              hi = q1024(f.fe_s1[i] ?? 0.0);
               if t >= lo && t <= hi {
                 // Through the accessor rather than an index this loop already holds: the
                 // library keeps its layout private, and one extra index computation per
@@ -517,96 +515,126 @@ pub fn passable(e: EdgeSet, qa: integer, ra: integer, qb: integer, rb: integer) 
 // Example: @HXE-005
 pub fn sweep_path(e: EdgeSet, x0: float, y0: float, x1: float, y1: float)
     -> (float, integer, integer, integer) {
-  (sq, sr) = hex_at(x0, y0);
-  sweep_path_from(e, sq, sr, x0, y0, x1, y1)
+  sx = sub_of_x(x0);
+  sy = sub_of_y(y0);
+  (sq, sr) = cell_at_sub(sx, sy);
+  (num, den, cq, cr, d) = sweep_sub(e, sq, sr, sx, sy, sub_of_x(x1), sub_of_y(y1));
+  (((num as float) / (den as float)) ?? 1.0, cq, cr, d)
 }
 
 // THE SAME SWEEP, TOLD WHICH CELL IT STARTS IN — and the one to call in a movement loop.
 //
-// `sweep_path` derives the starting cell with `hex_at`, and that is exactly what a caller
-// cannot afford on the step AFTER a stop. Stopping at a wall leaves the position exactly ON
-// the bisector between two cells (the comment in the loop below says so: it is the normal
-// state, not an edge case), and `hex_at` on a bisector does not toss a coin — measured over
-// all six directions, it answers the FAR cell every time. So the next call starts past the
-// wall with the wall behind it, sees nothing, and reports the whole segment clear. The
-// symptom is "collision does not work"; the truth is that it worked for exactly one step.
+// `sweep_path` derives the starting cell from the start point, and that is exactly what a
+// caller cannot afford on the step AFTER a stop. Stopping at a wall leaves the position exactly
+// ON the bisector between two cells (it is the normal state, not an edge case), and a point on
+// a bisector does not toss a coin: on the six edges of cell (0, 0) it is the FAR cell every
+// time (`hex_field::cell_at_sub`'s tie rule). So the next call starts past the wall with the
+// wall behind it, sees nothing, and reports the whole segment clear. The symptom is "collision
+// does not work"; the truth is that it worked for exactly one step.
 //
 // The cure is not a tolerance. The previous call already RETURNED the cell you are resting
 // in, so hand it back: `(t, cq, cr, d) = sweep_path_from(e, cq, cr, …)`, threading `cq, cr`
 // from one step to the next. Pressing on into the wall then answers `t = 0` in the cell you
 // are in, which is the honest answer, and sliding along the wall works from the same call.
+// The cell handed in is authoritative: a start on or beyond one of its bisectors, moving
+// toward it, crosses that bisector at `t = 0`.
 //
-// WHY NOT A SKIN. The consumer-side workaround is to come to rest a small distance short,
-// and it does work — but the smallest distance that works
-// is not a constant. Measured: 1e-15 at the origin, 1e-11 about 1.7e3 world units out,
-// 1e-9 about 1.7e6 out. It is a float-resolution floor, not a geometric clearance, so a
-// constant chosen at one extent is silently wrong at another and the library has no better
-// idea of the right value than the caller does. Threading the cell needs no such number.
-//
-// THE FAR-FIELD LIMIT, which no cure removes: past roughly 5e6 cells from the origin a
-// double position can no longer hold "on the bisector" to better than this code's 1e-9
-// tolerance (measured: the recoverable offset from an absolute position loses 2.9e-10 at
-// 3e6 cells and 6.4e-10 at 1e7). At that point the position itself is the limit, not the
-// sweep, and the fix is to recentre the world rather than the arithmetic.
+// A SKIN ALSO WORKS NOW, AND IT IS A CONSTANT. The walk is made on hex_field's sub-lattice
+// (`SUB` steps a lattice unit, about a millimetre): the positions are rounded to sub-steps at
+// the door, once, and every decision after that is whole numbers. So coming to rest one
+// sub-step short of the wall keeps you in your cell anywhere in the world — where a float
+// skin had to grow with the distance from the origin.  Threading the cell needs neither.
 //
 // Example: @HXE-002
 // Example: @HXE-003
 pub fn sweep_path_from(e: EdgeSet, sq: integer, sr: integer,
                        x0: float, y0: float, x1: float, y1: float)
     -> (float, integer, integer, integer) {
-  vx = x1 - x0;
-  vy = y1 - y0;
+  (num, den, cq, cr, d) = sweep_sub(e, sq, sr, sub_of_x(x0), sub_of_y(y0),
+                                    sub_of_x(x1), sub_of_y(y1));
+  (((num as float) / (den as float)) ?? 1.0, cq, cr, d)
+}
+
+// The first bisector of cell (cq, cr) the segment from (x0, y0) along (vx, vy) crosses, all in
+// sub-steps: `(num, den, dir)` with the crossing at `t = num / den`, `dir < 0` when the segment
+// moves toward none.  The lower direction first among equals, so a corner is one answer.
+fn walk_next(cq: integer, cr: integer, x0: integer, y0: integer, vx: i64,
+             vy: i64) -> (i64, i64, integer) {
+  ck = lattice_k(cq, cr);
+  cm = lattice_m(cq, cr);
+  bn = 0l;
+  bdn = 0l;
+  bd = -1;
+  for d in 0..6 {
+    nk = lattice_k(nb_q(cq, cr, d), nb_r(cq, cr, d));
+    nm = lattice_m(nb_q(cq, cr, d), nb_r(cq, cr, d));
+    dk = (nk - ck) as i64;
+    dm = (nm - cm) as i64;
+    den = 3l * vx * dk + vy * dm;
+    if den > 0l {                           // only bisectors we are moving TOWARD
+      mx = ((SUB / 2) * (ck + nk) - x0) as i64;
+      my = ((SUB / 2) * (cm + nm) - y0) as i64;
+      num = 3l * mx * dk + my * dm;
+      if bd < 0 || num * bdn < bn * den { bn = num; bdn = den; bd = d; }
+    }
+  }
+  (bn, bdn, bd)
+}
+
+// A float in whole 1/1024ths, for comparing geometry given as free floats (a surface, a feature
+// interval, a half-plane, a height): both sides rounded alike, so a 32-bit and a 64-bit float
+// that agree to a 1/1024th decide alike.  Clamped to 2^20 units either way.
+pub fn q1024(v: float) -> integer {
+  if v >= 1048576.0 { return 1073741824; }
+  if v <= 0.0 - 1048576.0 { return 0 - 1073741824; }
+  round(v * 1024.0) as integer
+}
+
+// THE SWEEP IN WHOLE NUMBERS: from sub-step point (x0, y0) in cell (sq, sr) toward (x1, y1),
+// the walk across the bisectors, every decision exact.  For the neighbour N of the current cell
+// C, a lattice step (dk, dm) away, the bisector is crossed at `t = num / den` with
+//
+//     den = 3 Vx dk + Vy dm                      (V = the segment, in sub-steps)
+//     num = 3 (Mx - x0) dk + (My - y0) dm        (M = the edge's midpoint, (SUB/2) (kC + kN, mC + mN))
+//
+// sqrt(3) cancels from both.  A bisector is ahead when `den > 0`; the first crossed is the
+// smallest `num / den`, compared as `a d < c b` in 64 bits, the lower direction first among
+// equals (a corner); a bisector the moving point exactly reaches has been crossed, so its
+// edge is tested; and the segment ends short of it when `num > den`.  No tolerance anywhere.
+//
+// Answers `(num, den, q, r, dir)`: the fraction travelled is `num / den` (`1 / 1` when nothing
+// blocked), the cell it stopped in, and the blocking edge's direction, `dir < 0` when nothing
+// blocked.  The products are 64-bit; `num` and `den` fit an integer for any segment shorter
+// than some 2^27 sub-steps.
+//
+// Example: @HXE-003
+pub fn sweep_sub(e: EdgeSet, sq: integer, sr: integer, x0: integer, y0: integer,
+                 x1: integer, y1: integer) -> (integer, integer, integer, integer, integer) {
+  vx = (x1 - x0) as i64;
+  vy = (y1 - y0) as i64;
   cq = sq;
   cr = sr;
-  pq = cq;                    // the cell we came from: the ONLY one to exclude
-  pr = cr;
-  havep = false;
-  t = 0.0;
+  tn = 0l;                    // the fraction travelled so far, tn / td
+  td = 1l;
   steps = 0;
   // Bounded, and the bound fails SAFE: on exhaustion the caller is told it may travel
   // only as far as was actually verified, never that the rest is clear.
   while steps < 256 {
     steps = steps + 1;
-    ck = (lattice_k(cq, cr) as float) * 0.8660254037844386;
-    cm = (lattice_m(cq, cr) as float) * 0.5;
-    bt = 2.0;
-    bd = -1;
-    for d in 0..6 {
-      nq = nb_q(cq, cr, d);
-      nr = nb_r(cq, cr, d);
-      // Exclude the cell we CAME FROM, not crossings at the current parameter. Filtering
-      // by parameter (tt > t + eps) drops a crossing that sits exactly at t — and that is
-      // the normal state, not an edge case: stopping at a wall leaves the position exactly
-      // ON a bisector, so the very next sweep starts there and would skip its first edge.
-      // Excluding the previous cell also lets a corner be walked THROUGH: both of its
-      // edges get tested at the same t, so a path cannot slip between two walls that meet.
-      if !(havep && nq == pq && nr == pr) {
-        nk = (lattice_k(nq, nr) as float) * 0.8660254037844386;
-        nm = (lattice_m(nq, nr) as float) * 0.5;
-        dx = nk - ck;
-        dy = nm - cm;
-        den = vx * dx + vy * dy;
-        if den > 0.000000001 {                // only bisectors we are moving TOWARD
-          mx = (nk + ck) * 0.5;
-          my = (nm + cm) * 0.5;
-          tt = ((mx - x0) * dx + (my - y0) * dy) / den ?? 2.0;
-          if tt > t - 0.000000001 && tt < bt { bt = tt; bd = d; }
-        }
-      }
-    }
-    if bd < 0 || bt > 1.0 { return (1.0, cq, cr, -1); }   // no crossing left in range
-    if bt < t { bt = t; }                                 // never report travel backwards
+    (bn, bdn, bd) = walk_next(cq, cr, x0, y0, vx, vy);
+    if bd < 0 || bn > bdn { return (1, 1, cq, cr, -1); }  // no crossing left in range
+    // A crossing behind the point travelled so far is a start beyond a bisector of the cell
+    // it was handed: it is crossed at once.  Never report travel backwards.
+    if bn * td < tn * bdn { bn = tn; bdn = td; }
     bq = nb_q(cq, cr, bd);
     br = nb_r(cq, cr, bd);
-    if !passable(e, cq, cr, bq, br) { return (bt, cq, cr, bd); }
-    t = bt;
-    pq = cq;
-    pr = cr;
-    havep = true;
+    if !passable(e, cq, cr, bq, br) { return (bn as integer ?? 0, bdn as integer ?? 1, cq, cr, bd); }
+    tn = bn;
+    td = bdn;
     cq = bq;
     cr = br;
   }
-  (t, cq, cr, -1)
+  (tn as integer ?? 0, td as integer ?? 1, cq, cr, -1)
 }
 
 // A THIN wall: the cut between the cells of `s` and everything else.  One edge thick,
@@ -646,14 +674,15 @@ pub fn edges_halfplane_surf(e: EdgeSet, q0: integer, r0: integer, w: integer, h:
                             nx: float, ny: float, c: float, surf: integer) {
   for r in r0..r0 + h {
     for q in q0..q0 + w {
-      sa = (lattice_k(q, r) as float) * 0.8660254037844386 * nx
-         + (lattice_m(q, r) as float) * 0.5 * ny - c;
+      // the side in whole 1/1024ths, a centre on the line counted on the positive side
+      sa = q1024((lattice_k(q, r) as float) * 0.8660254037844386 * nx
+               + (lattice_m(q, r) as float) * 0.5 * ny - c);
       for d in 0..6 {
         nq = nb_q(q, r, d);
         nr = nb_r(q, r, d);
-        sb = (lattice_k(nq, nr) as float) * 0.8660254037844386 * nx
-           + (lattice_m(nq, nr) as float) * 0.5 * ny - c;
-        if sa < 0.0 && sb >= 0.0 { edge_block_surf(e, q, r, nq, nr, surf); }
+        sb = q1024((lattice_k(nq, nr) as float) * 0.8660254037844386 * nx
+                 + (lattice_m(nq, nr) as float) * 0.5 * ny - c);
+        if sa < 0 && sb >= 0 { edge_block_surf(e, q, r, nq, nr, surf); }
       }
     }
   }
@@ -680,38 +709,45 @@ pub fn edges_halfplane(e: EdgeSet, q0: integer, r0: integer, w: integer, h: inte
 // the identical wall further along does not — which is exactly the railway sighting
 // problem, and it falls out of the geometry rather than being special-cased.
 //
-// The walk steps at 0.2 world units.  A hex inradius is sqrt(3)/2 = 0.866, so consecutive
-// samples cannot skip a cell: every cell change is a step to a NEIGHBOUR, and the edge
-// between them is exactly the one to test.
+// The walk is the sweep's: the segment crosses the bisectors one at a time on hex_field's
+// sub-lattice, so it cannot step over a cell — a line through a corner tests both edges there —
+// and every edge crossed is tested where it is crossed, its height against the sight line's
+// height at exactly that point (`h den > z0 den + (z1 - z0) num`, heights in 1/1024ths).
+// The points are rounded to sub-steps at the door; the same answer at either float width.
 // Example: @HXE-010
 pub fn sight_clear(e: EdgeSet, m: Materials, x0: float, y0: float, z0: float,
                    x1: float, y1: float, z1: float, opaque_at: float) -> boolean {
-  dx = x1 - x0;
-  dy = y1 - y0;
-  dist = sqrt(dx * dx + dy * dy) ?? 0.0;
-  if dist < 0.000001 { return true; }
-  n = ((dist / 0.2 ?? 0.0) as integer) + 1;
-  (pq, pr) = hex_at(x0, y0);
-  clear = true;
-  for i in 1..n + 1 {
-    t = (i as float) / (n as float) ?? 0.0;
-    (cq, cr) = hex_at(x0 + dx * t, y0 + dy * t);
-    if cq != pq || cr != pr {
-      if clear {
-        sid = edge_surf(e, pq, pr, cq, cr);
-        if sid > 0 {
-          mid = edge_mat(e, pq, pr, cq, cr);
-          if mat_opacity(m, mid) >= opaque_at {
-            zl = z0 + (z1 - z0) * t;          // sight-line height at the crossing
-            if mat_height(m, mid) > zl { clear = false; }
-          }
-        }
+  sx = sub_of_x(x0);
+  sy = sub_of_y(y0);
+  vx = (sub_of_x(x1) - sx) as i64;
+  vy = (sub_of_y(y1) - sy) as i64;
+  if vx == 0l && vy == 0l { return true; }
+  (cq, cr) = cell_at_sub(sx, sy);
+  za = q1024(z0) as i64;
+  zb = q1024(z1) as i64;
+  oq = q1024(opaque_at);
+  // a segment visits fewer cells than this; past it the answer fails SAFE: not clear
+  ax = if vx < 0l { 0l - vx } else { vx };
+  ay = if vy < 0l { 0l - vy } else { vy };
+  bound = ((ax + ay) / 384l ?? 0l) + 8l;
+  steps = 0l;
+  while steps < bound {
+    steps = steps + 1l;
+    (bn, bdn, bd) = walk_next(cq, cr, sx, sy, vx, vy);
+    if bd < 0 || bn > bdn { return true; }
+    nq = nb_q(cq, cr, bd);
+    nr = nb_r(cq, cr, bd);
+    if edge_surf(e, cq, cr, nq, nr) > 0 {
+      mid = edge_mat(e, cq, cr, nq, nr);
+      if q1024(mat_opacity(m, mid)) >= oq {
+        h = q1024(mat_height(m, mid)) as i64;
+        if h * bdn > za * bdn + (zb - za) * bn { return false; }
       }
-      pq = cq;
-      pr = cr;
     }
+    cq = nq;
+    cr = nr;
   }
-  clear
+  false
 }
 
 // The inverse of surf_param: where along a surface does this parameter land?

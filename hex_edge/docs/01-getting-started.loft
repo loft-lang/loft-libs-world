@@ -73,7 +73,7 @@ fn a_wall_knows_its_surface() {
 // body or a dropped frame cannot jump a wall.
 //
 // Centre to centre across the wall, the stop is exactly half way.  That stop lies ON the line
-// between the two cells, and there `hex_at` names the FAR cell.  So a second `sweep_path`
+// between the two cells, and there the start point names the FAR cell.  So a second `sweep_path`
 // from the stop starts past the wall and walks straight through.  The sweep already told you
 // the cell you are in: pass it back with `sweep_path_from`, and pressing on travels nothing.
 
