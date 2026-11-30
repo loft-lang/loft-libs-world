@@ -949,19 +949,34 @@ pub fn wall_from_run(d24: integer, a0: integer, b0: integer, p: integer, mat: in
 // integer).  Keep the globally closest admissible endpoint over all 24.  That is exactly
 // "move towards any point that gives a correct line, in any of the 24 directions".
 //
-// `hex_round` is hex_grid's — the lattice rounding is the library's job, not ours (L11).
-const INV_SQ3 = 0.5773502691896258;
+// The rounding is hex_field's (`cube_round_frac`, `hex_at`'s rule in whole numbers) — the lattice
+// rounding is the library's job, not ours (L11).
 
 // Nearest HEX-SCALE lattice point (vertex OR centre) to a world point, in triangle
 // coordinates.  The hex-scale lattice is spanned by e1 = (sqrt3/2, 1/2) and e2 = (0, 1),
 // which is (a,b) = (3i, 3j) — a triangular lattice of spacing 1 wu.
 //
 // Example: @HXS-008
+//
+// Decided on the sub-lattice: the point is rounded to sub-steps at the door, where e1 is
+// (SUB, SUB) and e2 is (0, 2 SUB), and cube-rounded in whole numbers (`cube_round_frac`, the
+// same tie rule as `hex_round`), so a point on a boundary rounds alike at either float width.
 pub fn hex_scale_round(x: float, y: float) -> (integer, integer) {
-  al = x * 2.0 * INV_SQ3;
-  be = y - x * INV_SQ3;
-  (ri, rj) = hex_round(al, be);
+  hex_scale_round_sub(sub_of_x(x), sub_of_y(y))
+}
+
+fn hex_scale_round_sub(sx: integer, sy: integer) -> (integer, integer) {
+  (ri, rj) = cube_round_frac(2 * sx, sy - sx, 2 * SUB);
   (3 * ri, 3 * rj)
+}
+
+// A triangle-lattice point on the sub-lattice.
+fn tri_sx(a: integer) -> integer { 256 * a }
+fn tri_sy(a: integer, b: integer) -> integer { 256 * (a + 2 * b) }
+
+// 4 SUB^2 times the squared world distance between two sub-step points, in 64 bits.
+fn sub_d2(dx: integer, dy: integer) -> i64 {
+  3l * (dx as i64) * (dx as i64) + (dy as i64) * (dy as i64)
 }
 
 // The six hex-scale neighbours, as triangle-coordinate deltas.
@@ -985,20 +1000,24 @@ fn hs_nb_b(n: integer) -> integer {
 
 // SNAP 1: the nearest HEX VERTEX to an arbitrary world point, in triangle coordinates.
 // Example: @HXS-008
+//
+// In whole numbers on the sub-lattice, so a tie — a point the same distance from two or six
+// vertices, a hex centre for one — goes to the first of the six neighbours in their order, at
+// either float width.
 pub fn nearest_vertex(x: float, y: float) -> (integer, integer) {
-  (ca, cb) = hex_scale_round(x, y);
+  sx = sub_of_x(x);
+  sy = sub_of_y(y);
+  (ca, cb) = hex_scale_round_sub(sx, sy);
   if tri_is_vertex(ca, cb) { return (ca, cb); }
   // it rounded onto a centre — the nearest vertex is one of the six neighbours
   ba = ca;
   bb = cb;
-  best = 1.0e30;
+  best = -1l;
   for nv in 0..6 {
     na = ca + hs_nb_a(nv);
     nb2 = cb + hs_nb_b(nv);
-    dx = tri_x(na, nb2) - x;
-    dy = tri_y(na, nb2) - y;
-    d2 = dx * dx + dy * dy;
-    if d2 < best { best = d2; ba = na; bb = nb2; }
+    d2 = sub_d2(tri_sx(na) - sx, tri_sy(na, nb2) - sy);
+    if best < 0l || d2 < best { best = d2; ba = na; bb = nb2; }
   }
   (ba, bb)
 }
@@ -1016,16 +1035,30 @@ pub fn run_end_dist(d24: integer, a0: integer, b0: integer, p: integer,
 // The period count that projects nearest to the target, for direction `d24` — real-valued,
 // rounded.  This is only a STARTING GUESS: the N=1 directions refuse one p in three, so
 // `snap_run_*` searches outward from here.
-fn project_p(d24: integer, a0: integer, b0: integer, tx: float, ty: float) -> integer {
+//
+// In whole numbers: the target `(sx, sy)` in sub-steps, the projection a ratio of two 64-bit
+// dot products, rounded with an exact half away from zero.
+fn project_p(d24: integer, a0: integer, b0: integer, sx: integer, sy: integer) -> integer {
   pa = 3 * tri_a(d24);
   pb = 3 * tri_b(d24);
-  px = tri_x(pa, pb);
-  py = tri_y(pa, pb);
-  vx = tx - tri_x(a0, b0);
-  vy = ty - tri_y(a0, b0);
-  den = px * px + py * py;
-  if den <= 0.0 { return 1; }
-  (round(((vx * px + vy * py) / den) ?? 0.0)) as integer
+  px = tri_sx(pa) as i64;
+  py = tri_sy(pa, pb) as i64;
+  vx = (sx - tri_sx(a0)) as i64;
+  vy = (sy - tri_sy(a0, b0)) as i64;
+  den = 3l * px * px + py * py;
+  if den <= 0l { return 1; }
+  num = 3l * vx * px + vy * py;
+  if num >= 0l { return ((2l * num + den) / (2l * den) ?? 0l) as integer; }
+  0 - (((0l - 2l * num + den) / (2l * den) ?? 0l) as integer)
+}
+
+// 4 SUB^2 times the squared distance from the end of `p` periods of `d24` from (a0, b0) to the
+// sub-step target (sx, sy): the integer twin of `run_end_dist`, for comparing.
+fn run_end_d2(d24: integer, a0: integer, b0: integer, p: integer,
+              sx: integer, sy: integer) -> i64 {
+  ea = wall_end_a(d24, a0, p);
+  eb = wall_end_b(d24, b0, p);
+  sub_d2(tri_sx(ea) - sx, tri_sy(ea, eb) - sy)
 }
 
 // How far either side of the projection to look for a legal p. Three is enough: the only
@@ -1034,16 +1067,20 @@ const SNAP_SPAN = 3;
 
 // SNAP 2, direction part: the direction whose best legal endpoint lands nearest the target.
 // Example: @HXS-008
+// The target is rounded to sub-steps at the door and every distance compared is a whole number,
+// so of two endpoints exactly as near the first direction wins, at either float width.
 pub fn snap_run_d24(a0: integer, b0: integer, tx: float, ty: float) -> integer {
+  sx = sub_of_x(tx);
+  sy = sub_of_y(ty);
   bestd = -1;
-  best = 1.0e30;
+  best = -1l;
   for sd in 0..D24 {
-    p0 = project_p(sd, a0, b0, tx, ty);
+    p0 = project_p(sd, a0, b0, sx, sy);
     for sp in 0..2 * SNAP_SPAN + 1 {
       pp = p0 - SNAP_SPAN + sp;
       if wall_run_ok(sd, a0, b0, pp) {
-        dd = run_end_dist(sd, a0, b0, pp, tx, ty);
-        if dd < best { best = dd; bestd = sd; }
+        dd = run_end_d2(sd, a0, b0, pp, sx, sy);
+        if best < 0l || dd < best { best = dd; bestd = sd; }
       }
     }
   }
@@ -1053,15 +1090,18 @@ pub fn snap_run_d24(a0: integer, b0: integer, tx: float, ty: float) -> integer {
 // SNAP 2, length part: the legal period count in that direction nearest the target.
 // 0 when nothing legal was found, which the caller must treat as a refusal.
 // Example: @HXS-008
+// Whole numbers too: of two legal counts exactly as near, the shorter wins.
 pub fn snap_run_p(d24: integer, a0: integer, b0: integer, tx: float, ty: float) -> integer {
+  sx = sub_of_x(tx);
+  sy = sub_of_y(ty);
   bestp = 0;
-  best = 1.0e30;
-  p0 = project_p(d24, a0, b0, tx, ty);
+  best = -1l;
+  p0 = project_p(d24, a0, b0, sx, sy);
   for sq in 0..2 * SNAP_SPAN + 1 {
     pq = p0 - SNAP_SPAN + sq;
     if wall_run_ok(d24, a0, b0, pq) {
-      dq = run_end_dist(d24, a0, b0, pq, tx, ty);
-      if dq < best { best = dq; bestp = pq; }
+      dq = run_end_d2(d24, a0, b0, pq, sx, sy);
+      if best < 0l || dq < best { best = dq; bestp = pq; }
     }
   }
   bestp
@@ -1096,17 +1136,33 @@ pub fn snap_run_p(d24: integer, a0: integer, b0: integer, tx: float, ty: float) 
 // in-between.  Monotone and complete over a full turn — 24 boundaries, each +1.
 //
 // Example: @HXS-010
+//
+// Decided in thousandths of a degree: the angle is rounded once at the door, each direction's
+// actual angle is a whole number of thousandths (`wall_angle_milli`), and of two exactly as
+// near the lower `d24` wins — at either float width.
 pub fn wall_nearest_d24(deg: float) -> integer {
+  md = (round(deg * 1000.0) as integer) % 360000;
+  if md < 0 { md = md + 360000; }
   bd = -1;
-  bb = 1.0e30;
+  bb = 360001;
   for nd in 0..D24 {
-    x = deg - wall_angle_actual(nd);
-    while x > 180.0 { x = x - 360.0; }
-    while x < 0.0 - 180.0 { x = x + 360.0; }
-    if x < 0.0 { x = 0.0 - x; }
+    x = md - wall_angle_milli(nd);
+    if x > 180000 { x = x - 360000; }
+    if x < 0 - 180000 { x = x + 360000; }
+    if x < 0 { x = 0 - x; }
     if x < bb { bb = x; bd = nd; }
   }
   bd
+}
+
+// The actual angle of `d24` in thousandths of a degree: `wall_angle_actual` worked out in 64-bit
+// floats and written down, so no build's float decides it.  An even `d24` is its nominal angle
+// exactly; an odd one is 1.102 degrees off it.
+pub fn wall_angle_milli(d24: integer) -> integer {
+  n = ((d24 % D24) + D24) % D24;
+  [0, 13898, 30000, 46102, 60000, 73898, 90000, 106102, 120000, 133898, 150000, 166102,
+   180000, 193898, 210000, 226102, 240000, 253898, 270000, 286102, 300000, 313898, 330000,
+   346102][n] ?? 0
 }
 
 // The run an author reaches by AIMING: from vertex (a0,b0), facing `deg`, wanting `dist`
@@ -1125,9 +1181,18 @@ pub fn snap_run_from_heading(a0: integer, b0: integer, deg: float,
   // One period's world length. Linear in `p`, so the wanted count is a division — and
   // `wall_snap_p` is the library's own K-fit for turning a wanted count into a legal one,
   // ties to the shorter run. Searching for it here would be a second rule.
-  per = wall_run_len(hd, 1);
-  if per <= 0.0 { return (hd, 0); }
-  hw = (round((dist / per) ?? 0.0)) as integer;
+  //
+  // In whole numbers: one period's squared length is the direction's `N` (`tri_n2`), the
+  // distance is rounded to 1/1024 of a unit at the door, and the count is the largest `n` with
+  // `(2n - 1) * per <= 2 * dist` — `dist / per` rounded, an exact half up — squared, in 64 bits.
+  n2 = tri_n2(hd) as i64;
+  if n2 <= 0l { return (hd, 0); }
+  dd = round(dist * 1024.0) as i64;
+  lim = 4l * dd * dd;
+  hw = 0;
+  if dd > 0l {
+    while ((2 * hw + 1) as i64) * ((2 * hw + 1) as i64) * n2 * 1048576l <= lim { hw = hw + 1; }
+  }
   (hd, wall_snap_p(hd, a0, b0, hw))
 }
 
