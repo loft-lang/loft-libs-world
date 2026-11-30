@@ -115,7 +115,8 @@ fn twelve_directions_are_exact() {
   nominal = wall_angle_nominal(1);
   actual = wall_angle_actual(1);          // the step (7, 3): atan(3 / (7 * sqrt 3))
   assert(nominal == 15.0 && abs(actual - 13.8979) < 0.0001, "15 nominal, 13.8979 actual");
-  assert(abs(wall_angle_actual(2) - 30.0) < 0.000000001, "an even direction is exact");
+  // In whole thousandths of a degree, the same on any float width:
+  assert(wall_angle_milli(2) == 30000 && wall_angle_milli(1) == 13898, "30 exactly, 13.898");
   println("walls  : {exact} exact directions; d24 1 points at {actual:.4} for a nominal {nominal}");
 }
 

@@ -623,6 +623,26 @@ fn test_an_aimed_length_on_a_half_period_rounds_up() {
   assert(d2 == 2 && p2 == wall_snap_p(2, a0, b0, 2), "2.499 units is ({d2}, {p2})");
 }
 
+// The cells of a thick line whose samples fall on boundaries: one lying along the edge between
+// (0, 0) and (-1, 1), and one up the line x = 0 through corner 0 of (0, 0) and along the edge
+// above it.  Each sample on an edge or a corner goes to the cell `cell_at_sub` names, so the
+// cells are these at either float width.
+fn line_cells(x0: float, y0: float, x1: float, y1: float) -> text {
+  s = hexset_chunk(-8, -8, 17, 17);
+  n = line_hexes(x0, y0, x1, y1, s);
+  out = "{n}:";
+  for r in -8..9 { for q in -8..9 { if hexset_get(s, q, r) { out = out + "({q},{r})"; } } }
+  out
+}
+
+fn test_a_thick_line_on_the_boundaries() {
+  along = line_cells(hex_corner_x(0, 0, 0), hex_corner_y(0, 0, 0),
+                     hex_corner_x(0, 0, 1), hex_corner_y(0, 0, 1));
+  assert(along == "2:(0,0)(-1,1)", "along an edge: {along}");
+  up = line_cells(0.0, 0.0, 0.0, 2.0);
+  assert(up == "4:(0,0)(-1,1)(0,1)(0,2)", "through a corner: {up}");
+}
+
 // A wall far from the origin marks the edges the same wall marks at the origin, moved by the
 // cell it was moved by: in all 24 directions, three periods long.  Cell (300, 300) is an even
 // row, so moving by it is a lattice translation and the two markings must be equal edge for

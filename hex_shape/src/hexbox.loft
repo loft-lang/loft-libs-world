@@ -344,28 +344,40 @@ pub fn leak_count(inner: HexSet, out: HexSet) -> integer {
 // apart at most while a hex is 1.732 wu across, so every cell the segment crosses is
 // sampled at least twice.
 //
+// The samples are taken in whole numbers on hex_field's sub-lattice: the two ends are rounded to
+// sub-steps at the door, the count is `floor(3 * length) + 1` decided by squares in 64 bits, each
+// sample is the nearest sub-step to its share of the segment, and its cell is `cell_at_sub`.  So
+// a sample on a cell's edge goes to the same cell at either float width.
+//
 // Example: @HXS-007
 pub fn line_hexes(x0: float, y0: float, x1: float, y1: float, cells: HexSet) -> integer {
-  dx = x1 - x0;
-  dy = y1 - y0;
-  ln = sqrt(dx * dx + dy * dy) ?? 0.0;
-  steps = ((ln * 3.0) as integer) + 1;
-  // `/` is FALLIBLE in loft, so `t` below types as `float?`.  `steps` is `(..) + 1` on a
-  // non-negative `sqrt`, so it is at least 1 and the divide cannot fail — but a null `t` taken as
-  // `0.0` would put EVERY sample on the start point, laying a one-cell stub where a wall was asked
-  // for and returning a plausible count for it.  Refuse instead: 0 cells is visible to the caller,
-  // a collapsed wall is not.  The `?? 0.0` below is unreachable past this guard.
-  if steps < 1 { return 0; }
+  sx = sub_of_x(x0);
+  sy = sub_of_y(y0);
+  dx = sub_of_x(x1) - sx;
+  dy = sub_of_y(y1) - sy;
+  // 9 * (4 SUB^2 * length^2): `floor(3 * length)` is the largest s with (2 SUB s)^2 <= this.
+  l9 = 9l * (3l * (dx as i64) * (dx as i64) + (dy as i64) * (dy as i64));
+  s = (sqrt(l9 as float) / 1536.0 ?? 0.0) as integer;
+  if s < 0 { s = 0; }
+  while s > 0 && (1536l * (s as i64)) * (1536l * (s as i64)) > l9 { s = s - 1; }
+  while (1536l * ((s + 1) as i64)) * (1536l * ((s + 1) as i64)) <= l9 { s = s + 1; }
+  steps = s + 1;
   n = 0;
   for si in 0..steps + 1 {
-    t = (si as float) / (steps as float) ?? 0.0;
-    (hq, hr) = px_to_hex(x0 + dx * t, y0 + dy * t);
+    (hq, hr) = cell_at_sub(sx + round_div64((dx as i64) * (si as i64), steps as i64),
+                           sy + round_div64((dy as i64) * (si as i64), steps as i64));
     if !hexset_get(cells, hq, hr) {
       hexset_set(cells, hq, hr, true);
       n = n + 1;
     }
   }
   n
+}
+
+// `n / d` to the nearest whole number, an exact half away from zero, in 64 bits; `d` positive.
+fn round_div64(n: i64, d: i64) -> integer {
+  if n >= 0l { return ((2l * n + d) / (2l * d) ?? 0l) as integer; }
+  0 - (((0l - 2l * n + d) / (2l * d) ?? 0l) as integer)
 }
 
 // Is every cell of the set reachable from every other, stepping only within the set?
