@@ -43,6 +43,23 @@ const WH  = 21;
 
 fn abs_f(v: float) -> float { if v < 0.0 { return 0.0 - v; } v }
 
+// The smallest step a `float` of this build can take at 1: about 2.2e-16 where it has 64 bits,
+// 1.2e-7 where it has 32 (a 32-bit program).
+fn step_at_one() -> float {
+  e = 1.0;
+  while 1.0 + e * 0.5 > 1.0 { e = e * 0.5; }
+  e
+}
+
+// The room a value computed through `atan2` and a scale has at `size`: a thousand millionth,
+// or 64 of this build's float steps at that size where that is wider — which it is in a
+// 32-bit program, where a float holds about seven digits.
+fn room_at(size: float) -> float {
+  s = if size < 1.0 { 1.0 } else { size };
+  r = 64.0 * step_at_one() * s;
+  if r < 0.000000001 { 0.000000001 } else { r }
+}
+
 fn chunk() -> HexSet { hexset_chunk(Q0, R0, W, H) }
 
 // How many marked edges have their cell-to-cell vector pointing ALONG the wall
@@ -179,7 +196,8 @@ fn test_only_twelve_directions_are_exact_and_no_two_widths_commensurate() {
     assert(ex == (((d % 2) ?? 0) == 0), "d={d}: the even headings are the exact ones");
     err = abs_f(wall_angle_actual(d) - wall_angle_nominal(d));
     if ex {
-      assert(err < 0.000000001, "d={d} is exact, so its angle error is 0, got {err}");
+      assert(err < room_at(wall_angle_nominal(d)),
+             "d={d} is exact, so its angle error is 0, got {err}");
     } else {
       assert(err > 1.10 && err < 1.11,
              "d={d} is in-between, so it is 1.1021 degrees off, got {err}");
@@ -334,10 +352,16 @@ fn test_the_along_test_is_not_a_verdict_but_the_chain_count_is() {
   }
 
   // The geometry check that catches a mismatched corner/neighbour table — the
-  // defect that stayed green through every count-based gate.
+  // defect that stayed green through every count-based gate.  `wall_edge_agrees` asks it
+  // in whole numbers, so the verdict is exact on any float width and at any distance;
+  // `wall_edge_gap` measures the same thing in world units, to the float's precision.
   for dir in 0..6 {
-    assert(wall_edge_gap(2, 1, dir) < 0.000000001,
+    assert(wall_edge_gap(2, 1, dir) < room_at(4.0),
            "edge {dir}'s midpoint sits between the cells it separates");
+    for cell in [(2, 1), (-3, -2), (300, 301), (-301, 300)] {
+      assert(wall_edge_agrees(cell.0, cell.1, dir),
+             "edge {dir} of ({cell.0},{cell.1}): its corners sum to the two centres");
+    }
   }
 }
 

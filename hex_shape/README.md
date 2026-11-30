@@ -30,3 +30,20 @@ Two of them are about this package's own **instruments** rather than its shapes:
 reads 0.97 on a correct in-between wall, which is the value it was built to flag as broken (the
 chain count is the verdict), and `set_connected` says true for a ring you can walk straight through
 (`flood_outside` + `leak_count` is the verdict).
+
+## The same answer on a 32-bit device
+
+Every discrete decision here — which cell a box fills, which edges a wall marks, which vertex a
+click snaps to, which of the 24 directions an angle names, which cells a thick line samples — is
+made in whole numbers on `hex_field`'s sub-lattice (`SUB` = 768 steps a lattice unit, about a
+millimetre), so a 32-bit program, where a `float` is a single, answers as a 64-bit one does.  A
+float input is rounded onto the sub-lattice once, at the door; a wall born on the lattice
+(`wall_from_run`, or `wall_write_run` without building a `Wall`) converts exactly.  A boundary is
+settled by one rule: a centre on a wall's line is on its positive side, a run's ends and a box's
+rim are in, and of exact equals the first in the documented order wins.  The package declares
+`width32`: its tests pass under `loft --width 32`, and the library CI runs them there.
+
+What stays a float — a wall's angles and lengths, `wall_edge_gap`, `run_end_dist`, the corner and
+centre positions — is for drawing and measuring, not for deciding.  A position far from the origin
+lands on its own sub-step in a 32-bit float only to some hundreds of cells out; a caller that must
+agree between machines further out holds its positions in sub-steps.

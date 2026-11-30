@@ -180,52 +180,55 @@ pub fn wall_offset_signed(w: Wall, px: float, py: float) -> float {
   (px - w.wa_ox) * (0.0 - w.wa_dy) + (py - w.wa_oy) * w.wa_dx
 }
 
-// Signed distance along the run from its centre — in [-wa_half, +wa_half] over the segment.
-fn wall_along(w: Wall, px: float, py: float) -> float {
-  (px - w.wa_ox) * w.wa_dx + (py - w.wa_oy) * w.wa_dy
-}
-
 // Does the wall's centre line SEPARATE the two cell centres — and does it cross between them
 // WITHIN the run?  A hex edge is marked iff its two owning cells answer yes.
 //
 // The tie-break (offset == 0 counts as the positive side) makes the test total and
 // deterministic (`I9`).  A wall centred on a hex CENTRE (the bare `wall_new(d, 0, 0, …)` form) can
 // put a whole row of centres on the line, and then the tie-break places the boundary just to one
-// side of them rather than through them.
+// side of them rather than through them.  The run's two ends are in, so the chain reaches its
+// vertices.
 //
-// ⚠ THE COMPARISON MUST TREAT A MATHEMATICAL ZERO AS ZERO — that is what `WALL_EPS` is doing here.
-// A VERTEX-anchored wall can put a cell centre on the line too: the `N = 1` family (30/90/150…)
-// at `p = 3` does — e.g. `d = 2` from vertex `(3,0)` puts cell `(1,1)` exactly on the line.  Its offset is mathematically 0, but in FLOAT it comes out as `−1.39e-16` in one
-// orientation and as a clean `0` in the rotation of the same wall.  A bare `oc >= 0.0` then sorts
-// that one cell onto opposite sides in the two orientations, and the rasterisation stops being
-// rotation-covariant — 18 cases, exactly the ones with a centre on the line.
-//
-// Comparing against `−WALL_EPS` instead makes a zero read as zero in EVERY orientation, so the
-// documented tie-break behaves as documented.  This is not a tolerance in a fit (`P4`): the
-// quantity is *exactly* zero and the epsilon only removes rounding noise from a SIGN test.  It
-// cannot misclassify a genuinely off-line cell either — a cell centre that is not on the line sits
-// an algebraic distance away, orders of magnitude above `1e-9`.
-const WALL_EPS = 0.000000001;   // a float SIGN-test guard, not a P4 tolerance
+// ⚠ A ZERO MUST BE DECIDED AS A ZERO, and in floats it is not: the `N = 1` family (30/90/150…)
+// at `p = 3` puts a cell centre exactly on the line (`d = 2` from vertex `(3,0)` puts cell
+// `(1,1)` there), and its float offset is `−1.39e-16` in one orientation and a clean `0` in the
+// rotation of the same wall.  A guard of 1e-9 fixed that near the origin; it cannot far out, and
+// a 32-bit float's noise is larger than any guard a separate cell would tolerate.  So the
+// question is asked in whole numbers: the wall is converted once, at the door, onto the
+// sub-lattice (`wall_sub_of`), and `wall_sep_sub` decides.  A wall born on the lattice
+// (`wall_from_run`) converts exactly; a free one (`wall_new`) has its centre and ends rounded to
+// the nearest sub-step, about a millimetre.
 
-// Does this wall lie BETWEEN two points?  The question a mover asks before stepping: if
-// the wall separates where you are from where you are going, the step is blocked.
-pub fn wall_separates(w: Wall, cx: float, cy: float, nx: float, ny: float) -> boolean {
-  oc = wall_offset_signed(w, cx, cy);
-  on = wall_offset_signed(w, nx, ny);
-  pc = oc > 0.0 - WALL_EPS;
-  pn = on > 0.0 - WALL_EPS;
-  if pc == pn { return false; }
-  // where the segment C->N crosses the line, and whether that point is within the run
-  t = (oc / (oc - on)) ?? 0.5;
-  ax = cx + t * (nx - cx);
-  ay = cy + t * (ny - cy);
-  al = wall_along(w, ax, ay);
-  al >= (0.0 - w.wa_half) - WALL_EPS && al <= w.wa_half + WALL_EPS
+// The wall on the sub-lattice: its centre and two ends rounded to sub-steps, its direction the
+// step of the one of the 24 directions it runs along (the 24 are 13.9 degrees apart or more, so
+// a wall made from any of them finds its own).  A direction that is none of them takes the line
+// through the two rounded ends.
+fn wall_sub_of(w: Wall) -> WallSub {
+  bd = 0;
+  best = -2.0;
+  for d in 0..D24 {
+    vx = dir_x(wall_step_k(d), wall_step_m(d));
+    vy = dir_y(wall_step_k(d), wall_step_m(d));
+    dot = ((w.wa_dx * vx + w.wa_dy * vy) / sqrt(vx * vx + vy * vy)) ?? -2.0;
+    if dot > best { best = dot; bd = d; }
+  }
+  ax = sub_of_x(w.wa_ox - w.wa_dx * w.wa_half);
+  ay = sub_of_y(w.wa_oy - w.wa_dy * w.wa_half);
+  bx = sub_of_x(w.wa_ox + w.wa_dx * w.wa_half);
+  by = sub_of_y(w.wa_oy + w.wa_dy * w.wa_half);
+  dk = wall_step_k(bd);
+  dm = wall_step_m(bd);
+  if best < 0.9999 { dk = bx - ax; dm = by - ay; }
+  WallSub { ws_ox: sub_of_x(w.wa_ox), ws_oy: sub_of_y(w.wa_oy), ws_dk: dk, ws_dm: dm,
+            ws_ax: ax, ws_ay: ay, ws_bx: bx, ws_by: by }
 }
 
-// The endpoint edges sit exactly at along = +-wa_half; include them so the chain reaches its
-// vertices.  A rasterisation tie-break, not a geometric fudge — the same role `draw_floor`'s
-// EPS plays, and it never moves a mark off its edge.
+// Does this wall lie BETWEEN two points?  The question a mover asks before stepping: if
+// the wall separates where you are from where you are going, the step is blocked.  The two
+// points are rounded to sub-steps at the door, like the wall.
+pub fn wall_separates(w: Wall, cx: float, cy: float, nx: float, ny: float) -> boolean {
+  wall_sep_sub(wall_sub_of(w), sub_of_x(cx), sub_of_y(cy), sub_of_x(nx), sub_of_y(ny))
+}
 
 // ── THE EDGE TABLE IS hex_grid's, NOT OURS ─────────────────────────────────
 //
@@ -283,6 +286,21 @@ pub fn wall_edge_gap(q: integer, r: integer, dir: integer) -> float {
   sqrt((mx - hx) * (mx - hx) + (my - hy) * (my - hy)) ?? 0.0
 }
 
+// The same check in whole numbers, so it says the same on a 32-bit float: the two corners of
+// edge `dir`, on the triangle lattice, sum to the two cell centres it separates.  Both sums
+// are twice the edge's midpoint, so no division and no tolerance.  True for every direction,
+// or the edge table and the neighbour table disagree.
+pub fn wall_edge_agrees(q: integer, r: integer, dir: integer) -> boolean {
+  (e1, e2) = hex_edge_corners(dir);
+  ea = hex_corner_tri_a(q, r, e1) + hex_corner_tri_a(q, r, e2);
+  eb = hex_corner_tri_b(q, r, e1) + hex_corner_tri_b(q, r, e2);
+  (nq, nr) = hex_neighbor(q, r, dir);
+  ca = 3 * (lattice_k(q, r) + lattice_k(nq, nr));
+  cb = ((3 * (lattice_m(q, r) - lattice_k(q, r)) / 2) ?? 0)
+     + ((3 * (lattice_m(nq, nr) - lattice_k(nq, nr)) / 2) ?? 0);
+  ea == ca && eb == cb
+}
+
 // Triangle-lattice coordinates of a hex corner — EXACT integers, because every hex corner is
 // a vertex of the triangle lattice.  The centre of (q,r) is (3k, 3(m-k)/2) with k = lattice_k,
 // m = lattice_m; the six corner deltas are constant.  Used to key the edge chain by its shared
@@ -321,15 +339,73 @@ pub fn hex_corner_tri_b(q: integer, r: integer, ci: integer) -> integer {
 // is idempotent — which is what makes the three-slots-per-hex model hold.
 pub fn wall_write(w: Wall, edges: EdgeSet, q0: integer, r0: integer,
                   wq: integer, hq: integer) -> integer {
+  wall_write_sub(wall_sub_of(w), w.wa_mat, edges, q0, r0, wq, hq)
+}
+
+// ── THE WALL IN WHOLE NUMBERS ──────────────────────────────────────────────
+//
+// The same rule — an edge is marked iff the line separates its two cells, within the run — on
+// the sub-lattice (`hex_field::SUB`), where a cell centre `(k, m)` is `(768 k, 768 m)` and a
+// triangle-lattice vertex `(a, b)` is `(256 a, 256 (a + 2 b))`.  sqrt(3) cancels from every
+// question asked: which side of the line a centre is on is the sign of a cross product, and
+// whether the crossing lies within the run is whether the run's two ends lie on opposite sides
+// of the line through the two centres.  No tolerance: a centre exactly on the line counts as
+// the positive side, and a crossing exactly at an end is within the run.  The products are
+// taken in 64 bits, so the answer is the same in a 32-bit program.
+struct WallSub {
+  ws_ox: integer,   // a point of the line, in sub-steps
+  ws_oy: integer,
+  ws_dk: integer,   // the line's direction, in sub-steps (any positive multiple)
+  ws_dm: integer,
+  ws_ax: integer,   // the run's two ends, in sub-steps
+  ws_ay: integer,
+  ws_bx: integer,
+  ws_by: integer,
+}
+
+// The sign of the cross product of (ux, uy) and (vx, vy), sub-step vectors, taken in 64 bits:
+// positive when v turns counter-clockwise from u.  The world cross product is this times a
+// positive constant, so the sign is the world's.
+fn sub_cross(ux: integer, uy: integer, vx: integer, vy: integer) -> integer {
+  c = (ux as i64) * (vy as i64) - (uy as i64) * (vx as i64);
+  if c > 0l { 1 } else if c < 0l { -1 } else { 0 }
+}
+
+// The run of `p` periods of `d24` from vertex (a0, b0), on the sub-lattice.
+fn wall_sub_run(d24: integer, a0: integer, b0: integer, p: integer) -> WallSub {
+  a1 = wall_end_a(d24, a0, p);
+  b1 = wall_end_b(d24, b0, p);
+  WallSub { ws_ox: 256 * a0, ws_oy: 256 * (a0 + 2 * b0),
+            ws_dk: wall_step_k(d24), ws_dm: wall_step_m(d24),
+            ws_ax: 256 * a0, ws_ay: 256 * (a0 + 2 * b0),
+            ws_bx: 256 * a1, ws_by: 256 * (a1 + 2 * b1) }
+}
+
+// Does the line separate C from N, crossing between them within the run?  `wall_separates` on
+// the sub-lattice: the positive side is the one the normal (-dy, dx) points to, a zero counts
+// as positive, and the run's ends are in.
+fn wall_sep_sub(ws: WallSub, cx: integer, cy: integer, nx: integer, ny: integer) -> boolean {
+  pc = sub_cross(ws.ws_dk, ws.ws_dm, cx - ws.ws_ox, cy - ws.ws_oy) >= 0;
+  pn = sub_cross(ws.ws_dk, ws.ws_dm, nx - ws.ws_ox, ny - ws.ws_oy) >= 0;
+  if pc == pn { return false; }
+  sa = sub_cross(nx - cx, ny - cy, ws.ws_ax - cx, ws.ws_ay - cy);
+  sb = sub_cross(nx - cx, ny - cy, ws.ws_bx - cx, ws.ws_by - cy);
+  sa * sb <= 0
+}
+
+// Mark every edge the line separates within the run, in a window; answers how many it marked.
+fn wall_write_sub(ws: WallSub, mat: integer, edges: EdgeSet, q0: integer, r0: integer,
+                  wq: integer, hq: integer) -> integer {
   n = 0;
   for wr in r0..r0 + hq {
     for wqq in q0..q0 + wq {
+      cx = SUB * lattice_k(wqq, wr);
+      cy = SUB * lattice_m(wqq, wr);
       for wd in 0..6 {
         (nq, nr) = hex_neighbor(wqq, wr, wd);
-        if wall_separates(w, cell_x_w(wqq, wr), cell_y_w(wqq, wr),
-                             cell_x_w(nq, nr), cell_y_w(nq, nr)) {
+        if wall_sep_sub(ws, cx, cy, SUB * lattice_k(nq, nr), SUB * lattice_m(nq, nr)) {
           if edge_mat(edges, wqq, wr, nq, nr) == 0 {
-            edge_set_mat(edges, wqq, wr, nq, nr, w.wa_mat);
+            edge_set_mat(edges, wqq, wr, nq, nr, mat);
             n = n + 1;
           }
         }
@@ -337,6 +413,15 @@ pub fn wall_write(w: Wall, edges: EdgeSet, q0: integer, r0: integer,
     }
   }
   n
+}
+
+// Draw the run of `p` periods of `d24` from vertex (a0, b0) into the window, in whole numbers:
+// the edges `wall_write(wall_from_run(d24, a0, b0, p, mat), ...)` marks, decided the same way
+// on any float width and at any distance from the origin.  Answers how many it marked.
+pub fn wall_write_run(d24: integer, a0: integer, b0: integer, p: integer, mat: integer,
+                      edges: EdgeSet, q0: integer, r0: integer, wq: integer,
+                      hq: integer) -> integer {
+  wall_write_sub(wall_sub_run(d24, a0, b0, p), mat, edges, q0, r0, wq, hq)
 }
 
 // ── READING THE CHAIN BACK: is it ALONG the wall, and is it ONE chain? ─────
@@ -864,19 +949,34 @@ pub fn wall_from_run(d24: integer, a0: integer, b0: integer, p: integer, mat: in
 // integer).  Keep the globally closest admissible endpoint over all 24.  That is exactly
 // "move towards any point that gives a correct line, in any of the 24 directions".
 //
-// `hex_round` is hex_grid's — the lattice rounding is the library's job, not ours (L11).
-const INV_SQ3 = 0.5773502691896258;
+// The rounding is hex_field's (`cube_round_frac`, `hex_at`'s rule in whole numbers) — the lattice
+// rounding is the library's job, not ours (L11).
 
 // Nearest HEX-SCALE lattice point (vertex OR centre) to a world point, in triangle
 // coordinates.  The hex-scale lattice is spanned by e1 = (sqrt3/2, 1/2) and e2 = (0, 1),
 // which is (a,b) = (3i, 3j) — a triangular lattice of spacing 1 wu.
 //
 // Example: @HXS-008
+//
+// Decided on the sub-lattice: the point is rounded to sub-steps at the door, where e1 is
+// (SUB, SUB) and e2 is (0, 2 SUB), and cube-rounded in whole numbers (`cube_round_frac`, the
+// same tie rule as `hex_round`), so a point on a boundary rounds alike at either float width.
 pub fn hex_scale_round(x: float, y: float) -> (integer, integer) {
-  al = x * 2.0 * INV_SQ3;
-  be = y - x * INV_SQ3;
-  (ri, rj) = hex_round(al, be);
+  hex_scale_round_sub(sub_of_x(x), sub_of_y(y))
+}
+
+fn hex_scale_round_sub(sx: integer, sy: integer) -> (integer, integer) {
+  (ri, rj) = cube_round_frac(2 * sx, sy - sx, 2 * SUB);
   (3 * ri, 3 * rj)
+}
+
+// A triangle-lattice point on the sub-lattice.
+fn tri_sx(a: integer) -> integer { 256 * a }
+fn tri_sy(a: integer, b: integer) -> integer { 256 * (a + 2 * b) }
+
+// 4 SUB^2 times the squared world distance between two sub-step points, in 64 bits.
+fn sub_d2(dx: integer, dy: integer) -> i64 {
+  3l * (dx as i64) * (dx as i64) + (dy as i64) * (dy as i64)
 }
 
 // The six hex-scale neighbours, as triangle-coordinate deltas.
@@ -900,20 +1000,24 @@ fn hs_nb_b(n: integer) -> integer {
 
 // SNAP 1: the nearest HEX VERTEX to an arbitrary world point, in triangle coordinates.
 // Example: @HXS-008
+//
+// In whole numbers on the sub-lattice, so a tie — a point the same distance from two or six
+// vertices, a hex centre for one — goes to the first of the six neighbours in their order, at
+// either float width.
 pub fn nearest_vertex(x: float, y: float) -> (integer, integer) {
-  (ca, cb) = hex_scale_round(x, y);
+  sx = sub_of_x(x);
+  sy = sub_of_y(y);
+  (ca, cb) = hex_scale_round_sub(sx, sy);
   if tri_is_vertex(ca, cb) { return (ca, cb); }
   // it rounded onto a centre — the nearest vertex is one of the six neighbours
   ba = ca;
   bb = cb;
-  best = 1.0e30;
+  best = -1l;
   for nv in 0..6 {
     na = ca + hs_nb_a(nv);
     nb2 = cb + hs_nb_b(nv);
-    dx = tri_x(na, nb2) - x;
-    dy = tri_y(na, nb2) - y;
-    d2 = dx * dx + dy * dy;
-    if d2 < best { best = d2; ba = na; bb = nb2; }
+    d2 = sub_d2(tri_sx(na) - sx, tri_sy(na, nb2) - sy);
+    if best < 0l || d2 < best { best = d2; ba = na; bb = nb2; }
   }
   (ba, bb)
 }
@@ -931,16 +1035,30 @@ pub fn run_end_dist(d24: integer, a0: integer, b0: integer, p: integer,
 // The period count that projects nearest to the target, for direction `d24` — real-valued,
 // rounded.  This is only a STARTING GUESS: the N=1 directions refuse one p in three, so
 // `snap_run_*` searches outward from here.
-fn project_p(d24: integer, a0: integer, b0: integer, tx: float, ty: float) -> integer {
+//
+// In whole numbers: the target `(sx, sy)` in sub-steps, the projection a ratio of two 64-bit
+// dot products, rounded with an exact half away from zero.
+fn project_p(d24: integer, a0: integer, b0: integer, sx: integer, sy: integer) -> integer {
   pa = 3 * tri_a(d24);
   pb = 3 * tri_b(d24);
-  px = tri_x(pa, pb);
-  py = tri_y(pa, pb);
-  vx = tx - tri_x(a0, b0);
-  vy = ty - tri_y(a0, b0);
-  den = px * px + py * py;
-  if den <= 0.0 { return 1; }
-  (round(((vx * px + vy * py) / den) ?? 0.0)) as integer
+  px = tri_sx(pa) as i64;
+  py = tri_sy(pa, pb) as i64;
+  vx = (sx - tri_sx(a0)) as i64;
+  vy = (sy - tri_sy(a0, b0)) as i64;
+  den = 3l * px * px + py * py;
+  if den <= 0l { return 1; }
+  num = 3l * vx * px + vy * py;
+  if num >= 0l { return ((2l * num + den) / (2l * den) ?? 0l) as integer; }
+  0 - (((0l - 2l * num + den) / (2l * den) ?? 0l) as integer)
+}
+
+// 4 SUB^2 times the squared distance from the end of `p` periods of `d24` from (a0, b0) to the
+// sub-step target (sx, sy): the integer twin of `run_end_dist`, for comparing.
+fn run_end_d2(d24: integer, a0: integer, b0: integer, p: integer,
+              sx: integer, sy: integer) -> i64 {
+  ea = wall_end_a(d24, a0, p);
+  eb = wall_end_b(d24, b0, p);
+  sub_d2(tri_sx(ea) - sx, tri_sy(ea, eb) - sy)
 }
 
 // How far either side of the projection to look for a legal p. Three is enough: the only
@@ -949,16 +1067,20 @@ const SNAP_SPAN = 3;
 
 // SNAP 2, direction part: the direction whose best legal endpoint lands nearest the target.
 // Example: @HXS-008
+// The target is rounded to sub-steps at the door and every distance compared is a whole number,
+// so of two endpoints exactly as near the first direction wins, at either float width.
 pub fn snap_run_d24(a0: integer, b0: integer, tx: float, ty: float) -> integer {
+  sx = sub_of_x(tx);
+  sy = sub_of_y(ty);
   bestd = -1;
-  best = 1.0e30;
+  best = -1l;
   for sd in 0..D24 {
-    p0 = project_p(sd, a0, b0, tx, ty);
+    p0 = project_p(sd, a0, b0, sx, sy);
     for sp in 0..2 * SNAP_SPAN + 1 {
       pp = p0 - SNAP_SPAN + sp;
       if wall_run_ok(sd, a0, b0, pp) {
-        dd = run_end_dist(sd, a0, b0, pp, tx, ty);
-        if dd < best { best = dd; bestd = sd; }
+        dd = run_end_d2(sd, a0, b0, pp, sx, sy);
+        if best < 0l || dd < best { best = dd; bestd = sd; }
       }
     }
   }
@@ -968,15 +1090,18 @@ pub fn snap_run_d24(a0: integer, b0: integer, tx: float, ty: float) -> integer {
 // SNAP 2, length part: the legal period count in that direction nearest the target.
 // 0 when nothing legal was found, which the caller must treat as a refusal.
 // Example: @HXS-008
+// Whole numbers too: of two legal counts exactly as near, the shorter wins.
 pub fn snap_run_p(d24: integer, a0: integer, b0: integer, tx: float, ty: float) -> integer {
+  sx = sub_of_x(tx);
+  sy = sub_of_y(ty);
   bestp = 0;
-  best = 1.0e30;
-  p0 = project_p(d24, a0, b0, tx, ty);
+  best = -1l;
+  p0 = project_p(d24, a0, b0, sx, sy);
   for sq in 0..2 * SNAP_SPAN + 1 {
     pq = p0 - SNAP_SPAN + sq;
     if wall_run_ok(d24, a0, b0, pq) {
-      dq = run_end_dist(d24, a0, b0, pq, tx, ty);
-      if dq < best { best = dq; bestp = pq; }
+      dq = run_end_d2(d24, a0, b0, pq, sx, sy);
+      if best < 0l || dq < best { best = dq; bestp = pq; }
     }
   }
   bestp
@@ -1011,17 +1136,33 @@ pub fn snap_run_p(d24: integer, a0: integer, b0: integer, tx: float, ty: float) 
 // in-between.  Monotone and complete over a full turn — 24 boundaries, each +1.
 //
 // Example: @HXS-010
+//
+// Decided in thousandths of a degree: the angle is rounded once at the door, each direction's
+// actual angle is a whole number of thousandths (`wall_angle_milli`), and of two exactly as
+// near the lower `d24` wins — at either float width.
 pub fn wall_nearest_d24(deg: float) -> integer {
+  md = (round(deg * 1000.0) as integer) % 360000;
+  if md < 0 { md = md + 360000; }
   bd = -1;
-  bb = 1.0e30;
+  bb = 360001;
   for nd in 0..D24 {
-    x = deg - wall_angle_actual(nd);
-    while x > 180.0 { x = x - 360.0; }
-    while x < 0.0 - 180.0 { x = x + 360.0; }
-    if x < 0.0 { x = 0.0 - x; }
+    x = md - wall_angle_milli(nd);
+    if x > 180000 { x = x - 360000; }
+    if x < 0 - 180000 { x = x + 360000; }
+    if x < 0 { x = 0 - x; }
     if x < bb { bb = x; bd = nd; }
   }
   bd
+}
+
+// The actual angle of `d24` in thousandths of a degree: `wall_angle_actual` worked out in 64-bit
+// floats and written down, so no build's float decides it.  An even `d24` is its nominal angle
+// exactly; an odd one is 1.102 degrees off it.
+pub fn wall_angle_milli(d24: integer) -> integer {
+  n = ((d24 % D24) + D24) % D24;
+  [0, 13898, 30000, 46102, 60000, 73898, 90000, 106102, 120000, 133898, 150000, 166102,
+   180000, 193898, 210000, 226102, 240000, 253898, 270000, 286102, 300000, 313898, 330000,
+   346102][n] ?? 0
 }
 
 // The run an author reaches by AIMING: from vertex (a0,b0), facing `deg`, wanting `dist`
@@ -1040,9 +1181,18 @@ pub fn snap_run_from_heading(a0: integer, b0: integer, deg: float,
   // One period's world length. Linear in `p`, so the wanted count is a division — and
   // `wall_snap_p` is the library's own K-fit for turning a wanted count into a legal one,
   // ties to the shorter run. Searching for it here would be a second rule.
-  per = wall_run_len(hd, 1);
-  if per <= 0.0 { return (hd, 0); }
-  hw = (round((dist / per) ?? 0.0)) as integer;
+  //
+  // In whole numbers: one period's squared length is the direction's `N` (`tri_n2`), the
+  // distance is rounded to 1/1024 of a unit at the door, and the count is the largest `n` with
+  // `(2n - 1) * per <= 2 * dist` — `dist / per` rounded, an exact half up — squared, in 64 bits.
+  n2 = tri_n2(hd) as i64;
+  if n2 <= 0l { return (hd, 0); }
+  dd = round(dist * 1024.0) as i64;
+  lim = 4l * dd * dd;
+  hw = 0;
+  if dd > 0l {
+    while ((2 * hw + 1) as i64) * ((2 * hw + 1) as i64) * n2 * 1048576l <= lim { hw = hw + 1; }
+  }
   (hd, wall_snap_p(hd, a0, b0, hw))
 }
 
