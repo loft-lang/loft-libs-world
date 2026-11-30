@@ -302,6 +302,24 @@ fn marked_edges(e: EdgeSet) -> integer {
   n
 }
 
+// The smallest step a `float` of this build can take at 1: about 2.2e-16 where it has 64 bits,
+// 1.2e-7 where it has 32 (a 32-bit program).
+fn step_at_one() -> float {
+  e = 1.0;
+  while 1.0 + e * 0.5 > 1.0 { e = e * 0.5; }
+  e
+}
+
+// Whether two values computed by different sums are the same as far as this build's `float`
+// can tell: within a thousand millionth, or within 64 of its steps at `size` where that is
+// wider — which it is in a 32-bit program, where a float holds about seven digits.
+fn near(a: float, b: float, size: float) -> boolean {
+  s = if size < 1.0 { 1.0 } else { size };
+  room = 64.0 * step_at_one() * s;
+  if room < 0.000000001 { room = 0.000000001; }
+  a - b < room && b - a < room
+}
+
 // The marks the walk actually took, over every chain of this marking.
 fn walked_marks(e: EdgeSet) -> integer {
   n = 0;
@@ -364,11 +382,7 @@ fn test_a_walked_wall_comes_back_in_order() {
            else { hex_corner_x(ch.wc_q[i] ?? 0, ch.wc_r[i] ?? 0, f2) };
       hy = if fwd { hex_corner_y(ch.wc_q[i] ?? 0, ch.wc_r[i] ?? 0, f1) }
            else { hex_corner_y(ch.wc_q[i] ?? 0, ch.wc_r[i] ?? 0, f2) };
-      ex = (ch.wc_x[i] ?? 0.0) - hx;
-      ey = (ch.wc_y[i] ?? 0.0) - hy;
-      if ex < 0.0 { ex = -ex; }
-      if ey < 0.0 { ey = -ey; }
-      assert(ex < 0.000000001 && ey < 0.000000001,
+      assert(near(ch.wc_x[i] ?? 0.0, hx, 32.0) && near(ch.wc_y[i] ?? 0.0, hy, 32.0),
              "d={d}: vertex {i} is at ({ch.wc_x[i]},{ch.wc_y[i]}) and its own corner is "
            + "at ({hx},{hy})");
     }
@@ -468,13 +482,51 @@ fn test_a_vertexs_world_point_is_its_keys() {
         tb = hex_corner_tri_b(q, r, c);
         dx = tri_x(ta, tb) - hex_corner_x(q, r, c);
         dy = tri_y(ta, tb) - hex_corner_y(q, r, c);
-        if dx < 0.0 { dx = -dx; }
-        if dy < 0.0 { dy = -dy; }
-        assert(dx < 0.000000001 && dy < 0.000000001,
+        assert(near(tri_x(ta, tb), hex_corner_x(q, r, c), 8.0)
+            && near(tri_y(ta, tb), hex_corner_y(q, r, c), 8.0),
                "corner {c} of ({q},{r}) is ({dx},{dy}) away from its own key's point");
       }
     }
   }
+}
+
+// A wall far from the origin marks the edges the same wall marks at the origin, moved by the
+// cell it was moved by: in all 24 directions, three periods long.  Cell (300, 300) is an even
+// row, so moving by it is a lattice translation and the two markings must be equal edge for
+// edge.  Where a float decides which side of the line a centre is on, its precision falls
+// with the distance from the origin, and a 32-bit float far out sorts an on-line centre by
+// its rounding noise.
+fn test_a_wall_far_from_the_origin_marks_the_same_edges() {
+  fq = 300;
+  fr = 300;
+  tried = 0;
+  for d in 0..24 {
+    a0 = hex_corner_tri_a(0, 0, 0);
+    b0 = hex_corner_tri_b(0, 0, 0);
+    p = wall_snap_p(d, a0, b0, 3);
+    if p <= 0 { continue; }
+    tried = tried + 1;
+    fa = hex_corner_tri_a(fq, fr, 0);
+    fb = hex_corner_tri_b(fq, fr, 0);
+    assert(wall_run_ok(d, fa, fb, p), "d={d}: the moved run is legal");
+    near_e = edgeset_new(CQ0, CR0, CW, CH);
+    far_e = edgeset_new(CQ0 + fq, CR0 + fr, CW, CH);
+    n0 = wall_write(wall_from_run(d, a0, b0, p, 7), near_e, CQ0, CR0, CW, CH);
+    n1 = wall_write(wall_from_run(d, fa, fb, p, 7), far_e, CQ0 + fq, CR0 + fr, CW, CH);
+    assert(n0 == n1, "d={d}: {n0} edges at the origin, {n1} at ({fq},{fr})");
+    for r in CR0..CR0 + CH {
+      for q in CQ0..CQ0 + CW {
+        for dd in 0..3 {
+          (nq, nr) = hex_neighbor(q, r, dd);
+          (mq, mr) = hex_neighbor(q + fq, r + fr, dd);
+          a = edge_mat(near_e, q, r, nq, nr);
+          b = edge_mat(far_e, q + fq, r + fr, mq, mr);
+          assert(a == b, "d={d}: edge {dd} of ({q},{r}) is {a} at the origin, {b} moved");
+        }
+      }
+    }
+  }
+  assert(tried == 24, "every direction has a legal run near 3 periods: {tried}");
 }
 
 // ⚠ **WHAT THE SABOTAGE SWEEP ASKED FOR, AND WHAT IT FOUND MISSING.** Six sabotages of
@@ -497,8 +549,50 @@ fn test_a_vertexs_world_point_is_its_keys() {
 // passed**. Nothing else here reads `wc_x` or `wc_y`, so a chain whose vertices were in the
 // right order at the wrong places was a green suite.
 
-// A plan of one rectangle, filled exactly, is `box_fill`'s cells: every size from 1 x 1 to 9 x 9
-// hex steps, all 12 rotations, mirrored and not, on an even and on an odd row.
+// The cosine and sine of `n` times 30 degrees as 64-bit floats, from the exact table.
+fn cos30_d(n: integer) -> f64 {
+  b = ((n % 12) + 12) % 12;
+  h = 0.8660254037844386d;
+  if b == 0 { 1.0d } else if b == 1 { h } else if b == 2 { 0.5d } else if b == 3 { 0.0d }
+  else if b == 4 { -0.5d } else if b == 5 { -h } else if b == 6 { -1.0d } else if b == 7 { -h }
+  else if b == 8 { -0.5d } else if b == 9 { 0.0d } else if b == 10 { 0.5d } else { h }
+}
+
+fn sin30_d(n: integer) -> f64 { cos30_d(n - 3) }
+
+fn fabs_d(v: f64) -> f64 { if v < 0.0d { -v } else { v } }
+
+// The rectangle test a box once made in floats, done in 64-bit floats at either width: a cell is
+// in when its centre, in the box's frame, is within the half-width and half-depth plus a
+// thousand millionth.  The oracle the exact fill is held to.
+fn box_fill_d(cq: integer, cr: integer, w: integer, d: integer, rot: integer, mir: boolean,
+              cells: HexSet) -> integer {
+  hw = (w as f64) * 0.8660254037844386d;
+  hd = (d as f64) * 0.8660254037844386d;
+  co = cos30_d(rot);
+  si = sin30_d(rot);
+  s = if mir { -1.0d } else { 1.0d };
+  n = 0;
+  for r in hexset_r0(cells)..hexset_r0(cells) + hexset_h(cells) {
+    for q in hexset_q0(cells)..hexset_q0(cells) + hexset_w(cells) {
+      dx = ((lattice_k(q, r) - lattice_k(cq, cr)) as f64) * 0.8660254037844386d;
+      dy = ((lattice_m(q, r) - lattice_m(cq, cr)) as f64) * 0.5d;
+      lu = dx * s * co + dy * s * si;
+      lv = 0.0d - dx * si + dy * co;
+      if fabs_d(lu) <= hw + 0.000000001d && fabs_d(lv) <= hd + 0.000000001d {
+        hexset_set(cells, q, r, true);
+        n = n + 1;
+      }
+    }
+  }
+  n
+}
+
+// A box fills the cells whose centres the rectangle holds, the rim counted in: every size from
+// 1 x 1 to 9 x 9 hex steps, all 12 rotations, mirrored and not, on an even and on an odd row,
+// at the origin and at cell (40, 40) — against the same rectangle test done in 64-bit floats,
+// so the answer is held to the same oracle at either width.  `parts_fill` of the one part is
+// the same fill.
 fn test_parts_fill_of_one_part_is_box_fill() {
   differ = 0;
   cases = 0;
@@ -507,13 +601,21 @@ fn test_parts_fill_of_one_part_is_box_fill() {
       for rot in 0..12 {
         for mir in 0..2 {
           for row in 0..2 {
-            want = hexset_chunk(-16, -16, 33, 33);
-            box_fill(box_new(0, row, w, d, rot, mir == 1), want);
-            got = hexset_chunk(-16, -16, 33, 33);
-            n = parts_fill(0, row, rot, mir == 1, [box_part(0 - w, 0 - d, w, d)], got);
+            aq = if (rot + w) % 2 == 0 { 0 } else { 40 };
+            ar = aq + row;
+            want = hexset_chunk(aq - 16, ar - 16, 33, 33);
+            box_fill_d(aq, ar, w, d, rot, mir == 1, want);
+            got = hexset_chunk(aq - 16, ar - 16, 33, 33);
+            n = box_fill(box_new(aq, ar, w, d, rot, mir == 1), got);
+            same = parts_fill(aq, ar, rot, mir == 1, [box_part(0 - w, 0 - d, w, d)],
+                              hexset_chunk(aq - 16, ar - 16, 33, 33)) == n;
             cases = cases + 1;
-            same = n == hexset_count(want);
-            for r in -16..17 { for q in -16..17 { if hexset_get(want, q, r) != hexset_get(got, q, r) { same = false; } } }
+            if n != hexset_count(want) { same = false; }
+            for r in ar - 16..ar + 17 {
+              for q in aq - 16..aq + 17 {
+                if hexset_get(want, q, r) != hexset_get(got, q, r) { same = false; }
+              }
+            }
             if !same { differ = differ + 1; }
           }
         }
