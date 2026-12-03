@@ -38,3 +38,13 @@ rectangle (`ROOF_HIP`): it rises at one slope from all four eaves, its height a 
 outline, so its hips run at 45 degrees on the plan and its ends are planes (`ROOF_RIDGE` rounds them as a cone
 does).  `roof_eval` reads it anywhere; `roof_hip_faces(fit, eaves)` answers its two sides and two ends as faces,
 with the eaves as low as the caller lets the roof run on past the walls.  Worked by hand in `tests/03-hip.loft`.
+
+## A roof of ridges, as faces
+
+`roof_ridge_faces(track, peak, slope, xs, ys)` answers the very surface `roof_ridge` draws —
+`peak - slope x` the distance to the nearest segment of a track of ridges — as flat faces over an
+outline, each with the segment and side it lies on.  A ridge running past both ends is a gable roof; a
+second segment from it out past a wall is a gable over that wall, its valleys where the two distances
+are equal and, in front of the wall, its roof the roof, so the main roof's eaves stop either side of it.
+Straight segments whose ends lie outside the outline or on another segment.  Worked by hand in
+`tests/04-ridge-faces.loft`.

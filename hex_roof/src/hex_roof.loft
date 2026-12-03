@@ -876,3 +876,192 @@ fn hip_face(out: vector<float>, a: (float, float, float), b: (float, float, floa
     out += [a.0, a.1, a.2, b.0, b.1, b.2, c.0, c.1, c.2, d.0, d.1, d.2];
   }
 }
+
+// ── roof_ridge's surface as faces ───────────────────────────────────────────
+//
+// `roof_ridge` draws a roof as `peak - slope x` the distance to a track of ridges, the nearest of its
+// segments (`track_distance`).  A ridge running past both ends of a building is a gable roof; a
+// second segment from it out past a wall is a gable over that wall — its two slopes meet the main
+// roof in valleys where the two distances are equal, and in front of the wall its roof is the roof,
+// so the main roof's eaves stop on either side of it with nothing cut (tile-world-game LIBRARY_MOVE.md
+// Move 1 step 1f).  These answer that very surface as flat faces, over an outline: the outline is cut
+// along every line where the nearest segment or its side changes — each segment's own line, the
+// lines square to it at its ends, the lines where two segments' slopes stand as high — and each piece
+// is one face, every corner at `roof_ridge`'s height.
+//
+// Straight segments only.  A segment's ends lie outside the outline or on another segment (a gable
+// runs past the walls; a branch starts on the ridge it leaves): where a point lies nearer a
+// segment's end than its line, the surface is a cone, not a face, and these do not answer it.
+
+/// Faces, one after another: each its corners' count, its corners (x, y, z, counter-clockwise seen
+/// from above), the segment whose slope it lies on and which side of it (1 left looking along the
+/// segment, -1 right).
+pub struct RoofFaces {
+  pub rfc_n:    vector<integer>,
+  pub rfc_xyz:  vector<float>,
+  pub rfc_seg:  vector<integer>,
+  pub rfc_side: vector<integer>,
+}
+
+// A convex polygon on the plan.
+struct RoofPoly {
+  px: vector<float>,
+  py: vector<float>,
+}
+
+// The polygon cut by the line a x + b y = c: the part where a x + b y >= c (`keep` 1) or <= c (-1).
+fn poly_cut(p: const RoofPoly, a: float, b: float, c: float, keep: float) -> RoofPoly {
+  n = len(p.px);
+  ox: vector<float> = [];
+  oy: vector<float> = [];
+  for i in 0..n {
+    j = (i + 1) % n ?? 0;
+    x0 = p.px[i] ?? 0.0; y0 = p.py[i] ?? 0.0;
+    x1 = p.px[j] ?? 0.0; y1 = p.py[j] ?? 0.0;
+    s0 = (a * x0 + b * y0 - c) * keep;
+    s1 = (a * x1 + b * y1 - c) * keep;
+    if s0 >= 0.0 { ox += [x0]; oy += [y0]; }
+    if (s0 > 0.0 && s1 < 0.0) || (s0 < 0.0 && s1 > 0.0) {
+      f = s0 / (s0 - s1) ?? 0.0;
+      ox += [x0 + (x1 - x0) * f];
+      oy += [y0 + (y1 - y0) * f];
+    }
+  }
+  RoofPoly { px: ox, py: oy }
+}
+
+// Twice a polygon's area on the plan, positive when it runs counter-clockwise.
+fn poly_area2(xs: const vector<float>, ys: const vector<float>) -> float {
+  a = 0.0;
+  n = len(xs);
+  for i in 0..n {
+    j = (i + 1) % n ?? 0;
+    a += (xs[i] ?? 0.0) * (ys[j] ?? 0.0) - (xs[j] ?? 0.0) * (ys[i] ?? 0.0);
+  }
+  a
+}
+
+// The outline cut into triangles by its ears (a simple polygon of a few corners).
+fn poly_ears(xs: const vector<float>, ys: const vector<float>) -> vector<RoofPoly> {
+  out: vector<RoofPoly> = [];
+  idx: vector<integer> = [for i in 0..len(xs) { i }];
+  turn = if poly_area2(xs, ys) > 0.0 { 1.0 } else { -1.0 };
+  guard = 0;
+  while len(idx) > 3 && guard < 1000 {
+    guard += 1;
+    n = len(idx);
+    cut = -1;
+    for k in 0..n {
+      if cut >= 0 { break; }
+      a = idx[(k + n - 1) % n ?? 0] ?? 0;
+      b = idx[k] ?? 0;
+      c = idx[(k + 1) % n ?? 0] ?? 0;
+      ax = xs[a] ?? 0.0; ay = ys[a] ?? 0.0;
+      bx = xs[b] ?? 0.0; by = ys[b] ?? 0.0;
+      cx = xs[c] ?? 0.0; cy = ys[c] ?? 0.0;
+      if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) * turn <= 0.0 { continue; }
+      clear = true;
+      for m in idx {
+        if m == a || m == b || m == c { continue; }
+        qx = xs[m] ?? 0.0; qy = ys[m] ?? 0.0;
+        d1 = ((bx - ax) * (qy - ay) - (by - ay) * (qx - ax)) * turn;
+        d2 = ((cx - bx) * (qy - by) - (cy - by) * (qx - bx)) * turn;
+        d3 = ((ax - cx) * (qy - cy) - (ay - cy) * (qx - cx)) * turn;
+        if d1 >= 0.0 && d2 >= 0.0 && d3 >= 0.0 { clear = false; }
+      }
+      if clear { cut = k; }
+    }
+    if cut < 0 { cut = 0; }
+    a = idx[(cut + n - 1) % n ?? 0] ?? 0;
+    b = idx[cut] ?? 0;
+    c = idx[(cut + 1) % n ?? 0] ?? 0;
+    out += [RoofPoly { px: [xs[a] ?? 0.0, xs[b] ?? 0.0, xs[c] ?? 0.0], py: [ys[a] ?? 0.0, ys[b] ?? 0.0, ys[c] ?? 0.0] }];
+    idx = [for k in 0..n if k != cut { idx[k]! }];
+  }
+  if len(idx) == 3 {
+    out += [RoofPoly { px: [for k in idx { xs[k] ?? 0.0 }], py: [for k in idx { ys[k] ?? 0.0 }] }];
+  }
+  out
+}
+
+/// The faces of the roof `roof_ridge` draws with track `t`, `peak` high on its ridges and falling
+/// `slope` a unit away from them, over the outline `xs`, `ys` (a simple polygon, either way round;
+/// grown by however far the roof runs on past the walls).  Every corner is at
+/// `peak - slope * track_distance(t, x, y)`; every face is flat.
+pub fn roof_ridge_faces(t: Track, peak: float, slope: float, xs: const vector<float>, ys: const vector<float>) -> RoofFaces {
+  out = RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] };
+  // the lines where the nearest segment or its side changes, as a x + b y = c
+  la: vector<float> = [];
+  lb: vector<float> = [];
+  lc: vector<float> = [];
+  nsx: vector<float> = [];
+  nsy: vector<float> = [];
+  nsc: vector<float> = [];
+  for i in 0..t.tk_n {
+    if (t.tk_kind[i] ?? 0) != WAY_STRAIGHT { continue; }
+    ax = t.tk_p[i * 6] ?? 0.0; ay = t.tk_p[i * 6 + 1] ?? 0.0;
+    bx = t.tk_p[i * 6 + 2] ?? 0.0; by = t.tk_p[i * 6 + 3] ?? 0.0;
+    l = sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)) ?? 0.0;
+    if l < 0.000001 { continue; }
+    ux = (bx - ax) / l ?? 1.0;
+    uy = (by - ay) / l ?? 0.0;
+    // its own line, and the lines square to it at its two ends
+    la += [0.0 - uy, ux, ux]; lb += [ux, uy, uy]; lc += [(0.0 - uy) * ax + ux * ay, ux * ax + uy * ay, ux * bx + uy * by];
+    // with every segment before it: where their slopes stand as high, both ways round
+    for j in 0..len(nsx) {
+      for sg in [1.0, -1.0] {
+        a = (0.0 - uy) - sg * (nsx[j] ?? 0.0);
+        b = ux - sg * (nsy[j] ?? 0.0);
+        if a * a + b * b < 0.000000001 { continue; }
+        la += [a]; lb += [b]; lc += [((0.0 - uy) * ax + ux * ay) - sg * (nsc[j] ?? 0.0)];
+      }
+    }
+    nsx += [0.0 - uy]; nsy += [ux]; nsc += [(0.0 - uy) * ax + ux * ay];
+  }
+  // the outline in convex pieces, each cut by every line
+  pieces = poly_ears(xs, ys);
+  for k in 0..len(la) {
+    next: vector<RoofPoly> = [];
+    for pc in pieces {
+      for keep in [1.0, -1.0] {
+        part = poly_cut(pc, la[k] ?? 0.0, lb[k] ?? 0.0, lc[k] ?? 0.0, keep);
+        if len(part.px) >= 3 && (poly_area2(part.px, part.py) > 0.000001 || poly_area2(part.px, part.py) < -0.000001) { next += [part]; }
+      }
+    }
+    pieces = next;
+  }
+  // each piece a face: its corners on the surface, counter-clockwise from above; the segment and side
+  // nearest its middle
+  for pc in pieces {
+    n = len(pc.px);
+    ccw = poly_area2(pc.px, pc.py) > 0.0;
+    mx = 0.0;
+    my = 0.0;
+    for k in 0..n {
+      mx += (pc.px[k] ?? 0.0) / (n as float) ?? 0.0;
+      my += (pc.py[k] ?? 0.0) / (n as float) ?? 0.0;
+    }
+    best = -1;
+    bd = 1000000.0;
+    for i in 0..t.tk_n {
+      d = seg_distance(t, i, mx, my);
+      if d < bd { bd = d; best = i; }
+    }
+    side = 1;
+    if best >= 0 {
+      ax = t.tk_p[best * 6] ?? 0.0; ay = t.tk_p[best * 6 + 1] ?? 0.0;
+      bx = t.tk_p[best * 6 + 2] ?? 0.0; by = t.tk_p[best * 6 + 3] ?? 0.0;
+      if (bx - ax) * (my - ay) - (by - ay) * (mx - ax) < 0.0 { side = -1; }
+    }
+    out.rfc_n += [n];
+    for k in 0..n {
+      m = if ccw { k } else { n - 1 - k };
+      x = pc.px[m] ?? 0.0;
+      y = pc.py[m] ?? 0.0;
+      out.rfc_xyz += [x, y, peak - slope * track_distance(t, x, y)];
+    }
+    out.rfc_seg += [best];
+    out.rfc_side += [side];
+  }
+  out
+}
