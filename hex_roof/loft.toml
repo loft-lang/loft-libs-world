@@ -24,4 +24,4 @@ entry = "src/hex_roof.loft"
 
 [dependencies]
 hex_field = ">=0.1.11"
-hex_way   = ">=0.1.6"
+hex_way   = ">=0.1.9"

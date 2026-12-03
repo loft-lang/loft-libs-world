@@ -14,8 +14,10 @@
 //
 // FOR HUGE WORLDS.  A detail writes into the composition's buffers, it allocates no answer of its own;
 // it is built with its chunk, never a frame; what it reads is local (the surface under a point, its
-// wall, its roof).  The surface under a point is the caller's routine (`dc_under`): the ground, the
-// roofs and the floors behind it are the caller's, and `hex_ground` sits above this package.
+// wall, its roof).  The surface under a point is the caller's routine, given to the composition and
+// passed to every detail's routines (`under`): the ground, the roofs and the floors behind it are the
+// caller's, and `hex_ground` sits above this package.  It is an argument, not a field of the context,
+// so a caller's routine may capture what it reads (its ground, its roofs) and the context stays data.
 use hex_field::*;
 use hex_edge;
 use hex_roof;
@@ -84,11 +86,10 @@ pub struct Anchor {
   pub an_z: float,
 }
 
-/// What a detail may read: the surface under any point (the caller's routine), the walls it may stand
-/// on, the roof — `hex_roof::roof_ridge`'s, a track of ridges, its peak and its slope — and, while its
-/// faces are asked for, the anchors every detail offered.
+/// What a detail may read beside the surface under a point: the walls it may stand on, the roof —
+/// `hex_roof::roof_ridge`'s, a track of ridges, its peak and its slope — and, while its faces are
+/// asked for, the anchors every detail offered.
 pub struct DetailCtx {
-  pub dc_under: fn(float, float) -> Surface,
   pub dc_surfaces: hex_edge::Surfaces,
   pub dc_walls: vector<DetailWall>,
   pub dc_track: hex_way::Track,
@@ -99,7 +100,9 @@ pub struct DetailCtx {
 
 /// Where details write: the faces they add, the wall openings they cut (a host's `hex_edge` features),
 /// the roof's gaps they cut (its `hex_roof` details), the anchors they offer; and, a placed detail at a
-/// time, its feature and its roof detail (-1 for none).
+/// time, its feature and its roof detail (-1 for none) and the first of its faces (they run to the next
+/// detail's first, the last to `do_quads.qd_n`) — so a caller lays its pictures, or names what it points
+/// at, a detail at a time.
 pub struct DetailOut {
   pub do_quads: hex_edge::Quads,
   pub do_features: hex_edge::Features,
@@ -107,22 +110,23 @@ pub struct DetailOut {
   pub do_anchors: vector<Anchor>,
   pub do_feature: vector<integer>,
   pub do_roof_detail: vector<integer>,
+  pub do_quad_from: vector<integer>,
 }
 
 /// A kind of detail: its name, how far its routines read round it (so a change builds again only the
 /// chunks within reach), the routine that cuts and the routine that adds.  Each is given the context,
-/// the placed detail, its number and the buffers.
+/// the surface under a point (the caller's routine), the placed detail, its number and the buffers.
 pub struct DetailKind {
   pub dk_name: text,
   pub dk_reach: float,
-  pub dk_cut: fn(const DetailCtx, const Placed, integer, DetailOut),
-  pub dk_add: fn(const DetailCtx, const Placed, integer, DetailOut),
+  pub dk_cut: fn(const DetailCtx, fn(float, float) -> Surface, const Placed, integer, DetailOut),
+  pub dk_add: fn(const DetailCtx, fn(float, float) -> Surface, const Placed, integer, DetailOut),
 }
 
 /// Empty buffers.
 pub fn detail_out_new() -> DetailOut {
   DetailOut { do_quads: hex_edge::quads_new(), do_features: hex_edge::features_new(), do_roof: hex_roof::roof_details_new(),
-              do_anchors: [], do_feature: [], do_roof_detail: [] }
+              do_anchors: [], do_feature: [], do_roof_detail: [], do_quad_from: [] }
 }
 
 /// A placed detail.
@@ -133,29 +137,29 @@ pub fn placed(kind: integer, on: integer, x: float, y: float, z: float, nx: floa
 }
 
 /// A routine that cuts nothing (an item, a detail that only adds).
-pub fn cuts_nothing(c: const DetailCtx, p: const Placed, i: integer, out: DetailOut) {
-  _ = c; _ = p; _ = i; _ = out;
-}
+pub fn cuts_nothing(_c: const DetailCtx, _under: fn(float, float) -> Surface, _p: const Placed, _i: integer, _out: DetailOut) {}
 
 /// The first pass: every placed detail's cuts and anchors, in order; the anchors are then in the
 /// context for the second.  The caller draws the hosts with `out.do_features` and `out.do_roof`.
-pub fn details_cut(kinds: const vector<DetailKind>, ctx: DetailCtx, ds: const vector<Placed>, out: DetailOut) {
+pub fn details_cut(kinds: const vector<DetailKind>, ctx: DetailCtx, under: fn(float, float) -> Surface, ds: const vector<Placed>, out: DetailOut) {
   out.do_feature = [for _ in ds { -1 }];
   out.do_roof_detail = [for _ in ds { -1 }];
   for i in 0..len(ds) {
     p = ds[i]!;
     k = kinds[p.pd_kind] ?? continue;
-    k.dk_cut(ctx, p, i, out);
+    k.dk_cut(ctx, under, p, i, out);
   }
   ctx.dc_anchors = [for a in out.do_anchors { a }];
 }
 
 /// The second pass: every placed detail's faces, in order, into `out.do_quads`.
-pub fn details_add(kinds: const vector<DetailKind>, ctx: const DetailCtx, ds: const vector<Placed>, out: DetailOut) {
+pub fn details_add(kinds: const vector<DetailKind>, ctx: const DetailCtx, under: fn(float, float) -> Surface, ds: const vector<Placed>, out: DetailOut) {
+  out.do_quad_from = [for _ in ds { 0 }];
   for i in 0..len(ds) {
+    out.do_quad_from[i] = out.do_quads.qd_n;
     p = ds[i]!;
     k = kinds[p.pd_kind] ?? continue;
-    k.dk_add(ctx, p, i, out);
+    k.dk_add(ctx, under, p, i, out);
   }
 }
 
@@ -170,12 +174,12 @@ fn opening_cut(c: const DetailCtx, p: const Placed, i: integer, out: DetailOut, 
   out.do_anchors += [Anchor { an_detail: i, an_name: "head", an_x: p.pd_x, an_y: p.pd_y, an_z: p.pd_z + p.pd_h }];
 }
 
-fn door_cut(c: const DetailCtx, p: const Placed, i: integer, out: DetailOut) { opening_cut(c, p, i, out, hex_edge::FEAT_DOOR); }
+fn door_cut(c: const DetailCtx, _under: fn(float, float) -> Surface, p: const Placed, i: integer, out: DetailOut) { opening_cut(c, p, i, out, hex_edge::FEAT_DOOR); }
 
-fn window_cut(c: const DetailCtx, p: const Placed, i: integer, out: DetailOut) { opening_cut(c, p, i, out, hex_edge::FEAT_WINDOW); }
+fn window_cut(c: const DetailCtx, _under: fn(float, float) -> Surface, p: const Placed, i: integer, out: DetailOut) { opening_cut(c, p, i, out, hex_edge::FEAT_WINDOW); }
 
 // What stands in the opening: `hex_edge`'s frame and leaf, or frame, bars, glass and sills.
-fn opening_add(c: const DetailCtx, p: const Placed, i: integer, out: DetailOut) {
+fn opening_add(c: const DetailCtx, _under: fn(float, float) -> Surface, p: const Placed, i: integer, out: DetailOut) {
   w = c.dc_walls[p.pd_wall] ?? return;
   f = out.do_feature[i] ?? -1;
   if f < 0 { return; }
@@ -190,8 +194,7 @@ pub fn door_kind() -> DetailKind { DetailKind { dk_name: "door", dk_reach: 1.0, 
 /// glazing bars and sills (`pd_mat2`), its glass (`pd_mat`); its head offered as "head".
 pub fn window_kind() -> DetailKind { DetailKind { dk_name: "window", dk_reach: 1.0, dk_cut: window_cut, dk_add: opening_add } }
 
-fn gable_cut(c: const DetailCtx, p: const Placed, i: integer, out: DetailOut) {
-  _ = c;
+fn gable_cut(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const Placed, i: integer, out: DetailOut) {
   r = hex_roof::roof_detail_add(out.do_roof, hex_roof::DETAIL_GABLE, p.pd_x, p.pd_y, p.pd_nx, p.pd_ny, p.pd_w, p.pd_h, p.pd_d);
   out.do_roof_detail[i] = r;
 }
@@ -208,7 +211,7 @@ fn roof_face_quads(q: hex_edge::Quads, pts: const vector<float>, mat: integer, p
   }
 }
 
-fn gable_add(c: const DetailCtx, p: const Placed, i: integer, out: DetailOut) {
+fn gable_add(c: const DetailCtx, _under: fn(float, float) -> Surface, p: const Placed, i: integer, out: DetailOut) {
   r = out.do_roof_detail[i] ?? -1;
   if r < 0 { return; }
   rf = hex_roof::roof_detail_faces(c.dc_track, c.dc_peak, c.dc_slope, out.do_roof, r);
@@ -225,8 +228,7 @@ fn gable_add(c: const DetailCtx, p: const Placed, i: integer, out: DetailOut) {
 /// cuts its gap in the roof's eaves and adds its slopes and valleys (`pd_mat`).
 pub fn gable_kind() -> DetailKind { DetailKind { dk_name: "gable", dk_reach: 3.0, dk_cut: gable_cut, dk_add: gable_add } }
 
-fn chimney_add(c: const DetailCtx, p: const Placed, i: integer, out: DetailOut) {
-  _ = i;
+fn chimney_add(_c: const DetailCtx, under: fn(float, float) -> Surface, p: const Placed, _i: integer, out: DetailOut) {
   half = p.pd_w * 0.5;
   dnx = p.pd_nx;
   dny = p.pd_ny;
@@ -238,7 +240,7 @@ fn chimney_add(c: const DetailCtx, p: const Placed, i: integer, out: DetailOut) 
   for k in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
     x = p.pd_x + ax * k.0 * half + dnx * k.1 * half;
     y = p.pd_y + ay * k.0 * half + dny * k.1 * half;
-    z = c.dc_under(x, y).su_z;
+    z = under(x, y).su_z;
     if z > hi { hi = z; }
     cs += [(x, y, z)];
   }

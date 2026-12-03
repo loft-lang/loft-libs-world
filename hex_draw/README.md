@@ -35,6 +35,7 @@ feature, a roof's gap as a `hex_roof` detail) and the anchors it offers; `dk_add
 `details_cut` asks every placed detail for its cuts, the caller draws its walls and roofs with them
 (`out.do_features`, `out.do_roof`), then `details_add` asks for the faces (`out.do_quads`).  No detail
 edits another's mesh; it reads another only through the anchors in the context — a lamp hangs from a
-door's `"head"`.  The surface under a point is the caller's routine (`dc_under`), so an item adheres to
+door's `"head"`.  The surface under a point is the caller's routine, an argument of the composition passed
+to every kind's routines, so it may capture the caller's ground and roofs, and an item adheres to
 the ground, a roof or a floor alike.  The library's own kinds are `door_kind`, `window_kind`,
 `gable_kind` and `chimney_kind`; worked by hand, with a kind a game writes, in `tests/04-details.loft`.

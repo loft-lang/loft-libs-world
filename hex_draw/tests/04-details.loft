@@ -17,8 +17,7 @@ const EPS = 0.00001;
 
 fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
 
-fn roof_under(x: float, y: float) -> Surface {
-  _ = x;
+fn roof_under(_x: float, y: float) -> Surface {
   Surface { su_z: 5.0 - 0.5 * (if y < 0.0 { 0.0 - y } else { y }), su_nx: 0.0, su_ny: 0.0, su_nz: 1.0, su_host: HOST_ROOF }
 }
 
@@ -27,7 +26,7 @@ fn ctx() -> DetailCtx {
   _ = hex_edge::surf_straight(sf, 0.0, -1.0, 0.0);
   t = hex_way::track_new();
   hex_way::track_straight(t, -10.0, 0.0, 10.0, 0.0);
-  DetailCtx { dc_under: roof_under, dc_surfaces: sf, dc_walls: [DetailWall { dw_surf: 1, dw_thick: 0.25 }],
+  DetailCtx { dc_surfaces: sf, dc_walls: [DetailWall { dw_surf: 1, dw_thick: 0.25 }],
               dc_track: t, dc_peak: 5.0, dc_slope: 0.5, dc_anchors: [] }
 }
 
@@ -56,8 +55,7 @@ fn has_corner(q: const hex_edge::Quads, x: float, y: float, z: float) -> boolean
 
 // A kind a game writes: a lamp over a door, hung from the anchor the door offers as its "head" — 0.3 high,
 // 0.2 across, standing 0.2 out of the wall's face.
-fn lamp_add(c: const DetailCtx, p: const Placed, i: integer, out: DetailOut) {
-  _ = i;
+fn lamp_add(c: const DetailCtx, _under: fn(float, float) -> Surface, p: const Placed, _i: integer, out: DetailOut) {
   for a in c.dc_anchors {
     if a.an_detail != (p.pd_d as integer) || a.an_name != "head" { continue; }
     hex_edge::box_add(out.do_quads, a.an_x, a.an_y, 1.0, 0.0, -0.1, 0.1, 0.125, 0.325, a.an_z, a.an_z + 0.3, p.pd_mat, PART_ITEM_SIDE);
@@ -70,13 +68,13 @@ fn test_a_door_cuts_its_opening_and_adds_its_frame_and_leaf() {
   c = ctx();
   out = detail_out_new();
   ds = [placed(0, ON_WALL, 2.0, 0.0, 0.0, 0.0, -1.0, 0.9, 2.1, 0.0, 0, 3, 9)];
-  details_cut(kinds(), c, ds, out);
+  details_cut(kinds(), c, roof_under, ds, out);
   // its opening 0.9 wide about x = 2 (1.55 .. 2.45), from the floor up 2.1; its head offered
   assert(out.do_features.fe_n == 1 && (out.do_feature[0] ?? -1) == 0, "one opening cut");
   assert(near(out.do_features.fe_s0[0] ?? 0.0, 1.55) && near(out.do_features.fe_s1[0] ?? 0.0, 2.45), "1.55 .. 2.45 along the wall");
   assert(near(out.do_features.fe_z1[0] ?? 0.0, 2.1) && (out.do_features.fe_kind[0] ?? 0) == hex_edge::FEAT_DOOR, "a door up to 2.1");
   assert(len(c.dc_anchors) == 1 && near((c.dc_anchors[0]!).an_z, 2.1), "its head offered at 2.1");
-  details_add(kinds(), c, ds, out);
+  details_add(kinds(), c, roof_under, ds, out);
   // its frame (three boxes, 18 sides) and its leaf (a box, 6)
   assert(out.do_quads.qd_n == 24, "a door adds 24 faces, got {out.do_quads.qd_n}");
 }
@@ -85,9 +83,9 @@ fn test_a_window_cuts_its_opening_and_adds_frame_bars_glass_and_sills() {
   c = ctx();
   out = detail_out_new();
   ds = [placed(1, ON_WALL, 3.0, 0.0, 0.9, 0.0, -1.0, 0.9, 1.1, 0.0, 0, 6, 9)];
-  details_cut(kinds(), c, ds, out);
+  details_cut(kinds(), c, roof_under, ds, out);
   assert((out.do_features.fe_kind[0] ?? 0) == hex_edge::FEAT_WINDOW && near(out.do_features.fe_z0[0] ?? 0.0, 0.9), "a window from its sill at 0.9");
-  details_add(kinds(), c, ds, out);
+  details_add(kinds(), c, roof_under, ds, out);
   assert(out.do_quads.qd_n == 55, "a window adds 55 faces, got {out.do_quads.qd_n}");
 }
 
@@ -96,9 +94,9 @@ fn test_a_gable_cuts_the_roof_and_adds_its_slopes_and_valleys() {
   c = ctx();
   out = detail_out_new();
   ds = [placed(2, ON_ROOF, 1.0, -2.0, 0.0, 0.0, -1.0, 1.5, 0.75, 0.375, -1, 4, 0)];
-  details_cut(kinds(), c, ds, out);
+  details_cut(kinds(), c, roof_under, ds, out);
   assert(out.do_roof.rd_n == 1 && (out.do_roof_detail[0] ?? -1) == 0, "one gap cut in the roof");
-  details_add(kinds(), c, ds, out);
+  details_add(kinds(), c, roof_under, ds, out);
   // its four faces as quads: each slope in front of the wall two triangles, each valley one — 6
   assert(out.do_quads.qd_n == 6, "a gable adds 6 faces, got {out.do_quads.qd_n}");
   assert(has_corner(out.do_quads, 1.0, -0.5, 4.75) && has_corner(out.do_quads, 1.0, -2.375, 4.75), "its ridge at 4.75 from in front of the wall back to (1, -0.5)");
@@ -107,11 +105,18 @@ fn test_a_gable_cuts_the_roof_and_adds_its_slopes_and_valleys() {
 fn test_a_chimney_stands_on_the_surface_under_it() {
   // 0.6 a side at (-2, -0.5), square to the ridge: its corners at y = -0.2 and -0.8 where the surface
   // is 4.9 and 4.6; its top 0.45 over the highest, 5.35
+  // the surface routine a caller writes CAPTURES what it reads (here the roof's peak and slope), as a
+  // game's reads its ground and roofs
   c = ctx();
   out = detail_out_new();
+  peak = 5.0;
+  fall = 0.5;
+  under = fn(x: float, y: float) -> Surface {
+    Surface { su_z: peak + x * 0.0 - fall * (if y < 0.0 { 0.0 - y } else { y }), su_nx: 0.0, su_ny: 0.0, su_nz: 1.0, su_host: HOST_ROOF }
+  };
   ds = [placed(3, ON_ITEM, -2.0, -0.5, 0.0, 0.0, 1.0, 0.6, 0.45, 0.0, -1, 5, 0)];
-  details_cut(kinds(), c, ds, out);
-  details_add(kinds(), c, ds, out);
+  details_cut(kinds(), c, under, ds, out);
+  details_add(kinds(), c, under, ds, out);
   assert(out.do_quads.qd_n == 5, "four sides and a top, got {out.do_quads.qd_n}");
   assert(has_corner(out.do_quads, -2.3, -0.2, 4.9) && has_corner(out.do_quads, -1.7, -0.8, 4.6), "its foot on the surface: 4.9, 4.6");
   t = bounds(out.do_quads, PART_ITEM_TOP);
@@ -124,9 +129,10 @@ fn test_a_kind_a_game_writes_is_composed_beside_the_library_s() {
   out = detail_out_new();
   ds = [placed(0, ON_WALL, 2.0, 0.0, 0.0, 0.0, -1.0, 0.9, 2.1, 0.0, 0, 3, 9),
         placed(4, ON_ITEM, 2.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1, 7, 0)];
-  details_cut(kinds(), c, ds, out);
-  details_add(kinds(), c, ds, out);
+  details_cut(kinds(), c, roof_under, ds, out);
+  details_add(kinds(), c, roof_under, ds, out);
   assert(out.do_quads.qd_n == 24 + 6, "the door's 24 and the lamp's 6, got {out.do_quads.qd_n}");
+  assert((out.do_quad_from[0] ?? -1) == 0 && (out.do_quad_from[1] ?? -1) == 24, "each detail's faces from its first: 0, 24");
   l = bounds(out.do_quads, PART_ITEM_SIDE);
   assert(near(l.2, 2.1) && near(l.5, 2.4), "the lamp hangs from the door's head, 2.1 .. 2.4");
 }
