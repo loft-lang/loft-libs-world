@@ -247,6 +247,29 @@ fn test_three_openings_on_one_wall_are_taken_in_order_whatever_order_they_were_a
   assert(near(area_facing(q, PART_FACE, (0.0, -1.0, 0.0)), 7.5 + 1.0 + 1.0 + 0.45), "the + face round three openings is 9.95");
 }
 
+fn test_a_wall_under_a_gable_rises_to_the_roof_and_its_top_follows_it() {
+  // a gable end 4 long (x -2 .. 2 on the line y = 0) from 0 up to its eaves at 3, and on up under
+  // the roof to its peak 5 at x = 0: its + face a rectangle 4 x 3 and a triangle 4 x 2 / 2 = 4 —
+  // 16; its top two slopes from (-2, 3) to (0, 5) to (2, 3); its ends 3 high
+  sf = south_wall();
+  q = quads_new();
+  _ = wall_quads(q, sf, features_new(), 1, -2.0, 2.0, -2.0, 2.0, 0.0, 3.0, 0.5, 7, [-2.0, 3.0, 0.0, 5.0, 2.0, 3.0]);
+  assert(near(area_facing(q, PART_FACE, (0.0, -1.0, 0.0)), 16.0), "the + face is the rectangle and the gable: 16, got {area_facing(q, PART_FACE, (0.0, -1.0, 0.0))}");
+  b = bounds(q, PART_FACE);
+  assert(near(b.5, 5.0), "the face reaches the peak at 5");
+  t = bounds(q, PART_TOP);
+  assert(near(t.2, 3.0) && near(t.5, 5.0), "the top runs from the eaves at 3 to the peak at 5");
+  e = bounds(q, PART_END);
+  assert(near(e.5, 3.0), "the ends stand at the eaves");
+  // a door 1 .. 2 under the slope: the wall over it reaches the roof, at x = 1 the roof is 4
+  f = features_new();
+  _ = feature_add(f, 1, 0.5, 1.5, 0.0, 2.1, FEAT_DOOR, 3);
+  d = quads_new();
+  _ = wall_quads(d, sf, f, 1, -2.0, 2.0, -2.0, 2.0, 0.0, 3.0, 0.5, 7, [-2.0, 3.0, 0.0, 5.0, 2.0, 3.0]);
+  // the + face: 16 less the door's 1 x 2.1
+  assert(near(area_facing(d, PART_FACE, (0.0, -1.0, 0.0)), 16.0 - 2.1), "round a door under the slope: 13.9");
+}
+
 fn main() {
   test_a_plain_wall_is_two_faces_a_top_and_two_ends_each_facing_out();
   test_a_door_leaves_its_opening_out_of_both_faces_and_lines_it_with_reveals();
@@ -255,4 +278,5 @@ fn main() {
   test_a_door_is_a_frame_and_a_leaf_that_turns_towards_the_inside();
   test_a_window_is_a_frame_glass_bars_and_two_sills();
   test_three_openings_on_one_wall_are_taken_in_order_whatever_order_they_were_added();
+  test_a_wall_under_a_gable_rises_to_the_roof_and_its_top_follows_it();
 }

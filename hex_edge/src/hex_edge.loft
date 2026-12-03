@@ -944,6 +944,50 @@ fn openings_on(f: Features, surf: integer, t0: float, t1: float, z0: float, z1: 
   out
 }
 
+// The wall's top at `t` along it: `tops` — (t, z) pairs in order along the wall — between its
+// points, its first or last height beyond them; `z1` when there are none.
+fn top_at(tops: const vector<float>, t: float, z1: float) -> float {
+  n = len(tops) / 2;
+  if n == 0 { return z1; }
+  if t <= (tops[0] ?? t) { return tops[1] ?? z1; }
+  for k in 0..n - 1 {
+    ta = tops[k * 2] ?? 0.0;
+    tb = tops[k * 2 + 2] ?? ta;
+    if t <= tb {
+      za = tops[k * 2 + 1] ?? z1;
+      zb = tops[k * 2 + 3] ?? za;
+      f = (t - ta) / (tb - ta) ?? 0.0;
+      return za + (zb - za) * f;
+    }
+  }
+  tops[(n - 1) * 2 + 1] ?? z1
+}
+
+// From a to b along the wall, the places its top bends between them, with a and b.
+fn top_cuts(tops: const vector<float>, a: float, b: float) -> vector<float> {
+  out: vector<float> = [a];
+  for k in 0..len(tops) / 2 {
+    t = tops[k * 2] ?? a;
+    if t > a + 0.000001 && t < b - 0.000001 { out += [t]; }
+  }
+  out += [b];
+  out
+}
+
+// A face's strip from height `zb` up to the wall's top, from a to b along it, on its side `n` across:
+// cut where the top bends, so each piece is flat.
+fn strip_up(q: Quads, ox: float, oy: float, ux: float, uy: float, a: float, b: float, n: float, zb: float,
+            tops: const vector<float>, z1: float, out: (float, float, float), mat: integer) {
+  cuts = top_cuts(tops, a, b);
+  for k in 0..len(cuts) - 1 {
+    p = cuts[k] ?? a;
+    r = cuts[k + 1] ?? b;
+    quad_add(q, frame_point(ox, oy, ux, uy, p, n, zb), frame_point(ox, oy, ux, uy, r, n, zb),
+             frame_point(ox, oy, ux, uy, r, n, top_at(tops, r, z1)), frame_point(ox, oy, ux, uy, p, n, top_at(tops, p, z1)),
+             out, mat, PART_FACE);
+  }
+}
+
 /// The wall standing on straight surface `surf` from height z0 to z1, `thick` across, as
 /// quads of material `mat`: its two faces, with its openings (the `Features` on the
 /// surface) left out of them, its top, its two ends, and each opening's sides, sill and head
@@ -952,9 +996,13 @@ fn openings_on(f: Features, surf: integer, t0: float, t1: float, z0: float, z1: 
 /// the next at a corner, each side runs on to where that side of the next wall meets it, so
 /// the two ends are one mitre and the corner closes with no gap and no overlap.  The
 /// openings are taken where they lie within both sides; they are not to overlap each other.
+/// With `tops` — (t, z) pairs in order along the surface — its top follows them instead of z1,
+/// straight between them: a wall rising under a roof's gable end, or over a door to a gable's peak
+/// (tile-world-game LIBRARY_MOVE.md, Move 1 step 1g); the caller gives the roof's heights.
 /// Answers how many quads were added; none for a surface that is not straight.
 pub fn wall_quads(q: Quads, sf: Surfaces, f: Features, surf: integer, out0: float, out1: float,
-                  in0: float, in1: float, z0: float, z1: float, thick: float, mat: integer) -> integer {
+                  in0: float, in1: float, z0: float, z1: float, thick: float, mat: integer,
+                  tops: const vector<float> = []) -> integer {
   if surf <= 0 || surf >= sf.sf_n || (sf.sf_kind[surf] ?? 0) != 1 { return 0; }
   if z1 - z0 <= 0.0 || thick <= 0.0 { return 0; }
   before = q.qd_n;
@@ -969,7 +1017,10 @@ pub fn wall_quads(q: Quads, sf: Surfaces, f: Features, surf: integer, out0: floa
   h = thick * 0.5;
   lo = if out0 > in0 { out0 } else { in0 };
   hi = if out1 < in1 { out1 } else { in1 };
-  ops = openings_on(f, surf, lo, hi, z0, z1);
+  // the highest the wall stands: openings are taken up to it
+  zt = z1;
+  for k in 0..len(tops) / 2 { if (tops[k * 2 + 1] ?? z1) > zt { zt = tops[k * 2 + 1] ?? zt; } }
+  ops = openings_on(f, surf, lo, hi, z0, zt);
   // the two faces, in strips round the openings
   for side in [1.0, -1.0] {
     n = h * side;
@@ -978,34 +1029,39 @@ pub fn wall_quads(q: Quads, sf: Surfaces, f: Features, surf: integer, out0: floa
     out = (nx * side, ny * side, 0.0);
     at = l;
     for op in ops {
-      if op.0 > at {
-        quad_add(q, frame_point(ox, oy, ux, uy, at, n, z0), frame_point(ox, oy, ux, uy, op.0, n, z0),
-                 frame_point(ox, oy, ux, uy, op.0, n, z1), frame_point(ox, oy, ux, uy, at, n, z1), out, mat, PART_FACE);
-      }
+      if op.0 > at { strip_up(q, ox, oy, ux, uy, at, op.0, n, z0, tops, z1, out, mat); }
       if op.2 > z0 {
         quad_add(q, frame_point(ox, oy, ux, uy, op.0, n, z0), frame_point(ox, oy, ux, uy, op.1, n, z0),
                  frame_point(ox, oy, ux, uy, op.1, n, op.2), frame_point(ox, oy, ux, uy, op.0, n, op.2), out, mat, PART_FACE);
       }
-      if op.3 < z1 {
-        quad_add(q, frame_point(ox, oy, ux, uy, op.0, n, op.3), frame_point(ox, oy, ux, uy, op.1, n, op.3),
-                 frame_point(ox, oy, ux, uy, op.1, n, z1), frame_point(ox, oy, ux, uy, op.0, n, z1), out, mat, PART_FACE);
+      if op.3 < top_at(tops, op.0, z1) || op.3 < top_at(tops, op.1, z1) {
+        strip_up(q, ox, oy, ux, uy, op.0, op.1, n, op.3, tops, z1, out, mat);
       }
       at = op.1;
     }
-    if r > at {
-      quad_add(q, frame_point(ox, oy, ux, uy, at, n, z0), frame_point(ox, oy, ux, uy, r, n, z0),
-               frame_point(ox, oy, ux, uy, r, n, z1), frame_point(ox, oy, ux, uy, at, n, z1), out, mat, PART_FACE);
-    }
+    if r > at { strip_up(q, ox, oy, ux, uy, at, r, n, z0, tops, z1, out, mat); }
   }
-  // its top and its two ends
-  quad_add(q, frame_point(ox, oy, ux, uy, out0, h, z1), frame_point(ox, oy, ux, uy, out1, h, z1),
-           frame_point(ox, oy, ux, uy, in1, 0.0 - h, z1), frame_point(ox, oy, ux, uy, in0, 0.0 - h, z1),
-           (0.0, 0.0, 1.0), mat, PART_TOP);
+  // its top, cut where it bends (each side running on to its own end), and its two ends
+  tl = if out0 < in0 { out0 } else { in0 };
+  tr = if out1 > in1 { out1 } else { in1 };
+  cuts = top_cuts(tops, tl, tr);
+  for k in 0..len(cuts) - 1 {
+    pa = cuts[k] ?? tl;
+    pb = cuts[k + 1] ?? tr;
+    oa = if pa < out0 { out0 } else if pa > out1 { out1 } else { pa };
+    ob = if pb < out0 { out0 } else if pb > out1 { out1 } else { pb };
+    ia = if pa < in0 { in0 } else if pa > in1 { in1 } else { pa };
+    ib = if pb < in0 { in0 } else if pb > in1 { in1 } else { pb };
+    if ob - oa < 0.000001 && ib - ia < 0.000001 { continue; }
+    quad_add(q, frame_point(ox, oy, ux, uy, oa, h, top_at(tops, oa, z1)), frame_point(ox, oy, ux, uy, ob, h, top_at(tops, ob, z1)),
+             frame_point(ox, oy, ux, uy, ib, 0.0 - h, top_at(tops, ib, z1)), frame_point(ox, oy, ux, uy, ia, 0.0 - h, top_at(tops, ia, z1)),
+             (0.0, 0.0, 1.0), mat, PART_TOP);
+  }
   quad_add(q, frame_point(ox, oy, ux, uy, out0, h, z0), frame_point(ox, oy, ux, uy, in0, 0.0 - h, z0),
-           frame_point(ox, oy, ux, uy, in0, 0.0 - h, z1), frame_point(ox, oy, ux, uy, out0, h, z1),
+           frame_point(ox, oy, ux, uy, in0, 0.0 - h, top_at(tops, in0, z1)), frame_point(ox, oy, ux, uy, out0, h, top_at(tops, out0, z1)),
            (0.0 - ux, 0.0 - uy, 0.0), mat, PART_END);
   quad_add(q, frame_point(ox, oy, ux, uy, out1, h, z0), frame_point(ox, oy, ux, uy, in1, 0.0 - h, z0),
-           frame_point(ox, oy, ux, uy, in1, 0.0 - h, z1), frame_point(ox, oy, ux, uy, out1, h, z1),
+           frame_point(ox, oy, ux, uy, in1, 0.0 - h, top_at(tops, in1, z1)), frame_point(ox, oy, ux, uy, out1, h, top_at(tops, out1, z1)),
            (ux, uy, 0.0), mat, PART_END);
   // each opening's sides, sill and head, through the wall
   for op in ops {
@@ -1020,7 +1076,7 @@ pub fn wall_quads(q: Quads, sf: Surfaces, f: Features, surf: integer, out0: floa
                frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.2), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.2),
                (0.0, 0.0, 1.0), mat, PART_REVEAL);
     }
-    if op.3 < z1 {
+    if op.3 < top_at(tops, op.0, z1) || op.3 < top_at(tops, op.1, z1) {
       quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.3), frame_point(ox, oy, ux, uy, op.1, h, op.3),
                frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.3), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.3),
                (0.0, 0.0, -1.0), mat, PART_REVEAL);
