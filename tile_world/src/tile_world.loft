@@ -209,7 +209,7 @@ fn mark(w: World, x: integer, y: integer, z: integer) {
   w.changes += 1;
   bx = block_of(x);
   by = block_of(y);
-  m = w.marks[bx, by, z];
+  m = &w.marks[bx, by, z];
   if m {
     m.at = w.changes;
     return;
@@ -220,7 +220,7 @@ fn mark(w: World, x: integer, y: integer, z: integer) {
 // A change to layer z's ground, counted.
 fn mark_layer(w: World, z: integer) {
   w.changes += 1;
-  l = w.layer_marks[z];
+  l = &w.layer_marks[z];
   if l {
     l.at = w.changes;
     return;
@@ -353,7 +353,7 @@ fn ensure_chunk(w: World, x: integer, y: integer, z: integer) {
 /// makes the cell void even on a layer with a ground — a pit, a hole; `clear` unsets it.
 pub fn set_terrain(w: World, x: integer, y: integer, z: integer, kind: integer, tile: integer = 0) {
   ensure_chunk(w, x, y, z);
-  c = w.chunks[chunk_of(x), chunk_of(y), z];
+  c = &w.chunks[chunk_of(x), chunk_of(y), z];
   v = if kind == VOID { SET_VOID } else { (kind & 15) * 4096 + (tile & 4095) };
   i = inside(y) * CHUNK + inside(x);
   if ((c.cells[i] ?? 0) as integer) == (v & 65535) { return; }
@@ -363,7 +363,7 @@ pub fn set_terrain(w: World, x: integer, y: integer, z: integer, kind: integer, 
 
 /// Make a cell unset again: it reads as its layer's ground, or as void.
 pub fn clear(w: World, x: integer, y: integer, z: integer) {
-  c = w.chunks[chunk_of(x), chunk_of(y), z];
+  c = &w.chunks[chunk_of(x), chunk_of(y), z];
   if !c { return; }
   i = inside(y) * CHUNK + inside(x);
   if ((c.cells[i] ?? 0) as integer) == UNSET { return; }
@@ -451,7 +451,7 @@ fn word(w: const World, x: integer, y: integer, z: integer) -> integer {
 
 fn set_word(w: World, x: integer, y: integer, z: integer, v: integer) {
   ensure_chunk(w, x, y, z);
-  c = w.chunks[chunk_of(x), chunk_of(y), z];
+  c = &w.chunks[chunk_of(x), chunk_of(y), z];
   if !c { return; }
   if len(c.extra) == 0 { c.extra = [0 as u32; CHUNK * CHUNK]; }
   i = inside(y) * CHUNK + inside(x);
@@ -598,7 +598,7 @@ pub fn place(w: World, x: integer, y: integer, z: integer, thing: integer) {
   if !w.stacks[x, y, z] {
     w.stacks += [Stack { x: x, y: y, z: z, things: [] }];
   }
-  s = w.stacks[x, y, z];
+  s = &w.stacks[x, y, z];
   s.things += [thing];
   mark(w, x, y, z);
 }
@@ -606,7 +606,7 @@ pub fn place(w: World, x: integer, y: integer, z: integer, thing: integer) {
 /// Take the top thing off a cell's stack and answer it; 0 when the cell has none.  The stack
 /// goes when it empties.
 pub fn take(w: World, x: integer, y: integer, z: integer) -> integer {
-  s = w.stacks[x, y, z];
+  s = &w.stacks[x, y, z];
   if !s { return 0; }
   n = len(s.things);
   if n == 0 { return 0; }
@@ -1037,7 +1037,7 @@ pub fn region(w: const World, x: integer, y: integer, z: integer, limit: integer
 // Set a cell's raw terrain word (as `raw` reads it), making its chunk when needed.
 fn put_raw(w: World, x: integer, y: integer, z: integer, r: integer) {
   ensure_chunk(w, x, y, z);
-  c = w.chunks[chunk_of(x), chunk_of(y), z];
+  c = &w.chunks[chunk_of(x), chunk_of(y), z];
   if !c { return; }
   i = inside(y) * CHUNK + inside(x);
   if ((c.cells[i] ?? 0) as integer) == (r & 65535) { return; }
