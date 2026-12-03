@@ -34,3 +34,10 @@ bank does not wobble with the cells, and a cliff stands where the terrace's edge
 Extracted from tile-world-game, whose town it was checked on: the whole place regenerates byte
 for byte from these routines. Its rules for the ground (`HG-…` in its `formal/hex-houses.md`)
 are cited by tag from the routines that keep them.
+
+## Its normal
+
+`ground_normal_at(g, x, y)` is the way up from the ground as it is drawn, of unit length, from its slope
+half a step either way.  A view that lights each corner of a cell's fan by it gets one light where two
+faces meet, so the ground reads as one surface and not as the triangles it is drawn in.  On a plane it is
+the plane's normal exactly (`tests/02-normal.loft`).
