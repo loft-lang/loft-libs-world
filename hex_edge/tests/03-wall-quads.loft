@@ -1,0 +1,241 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A wall and its openings as quads (`wall_quads`, `feature_quads`): tile-world-game
+// LIBRARY_MOVE.md, Move 1 step 1c.  Every expected value below is worked out by hand from the
+// geometry written beside it, never copied from what the code printed.
+//
+// The fixtures: a wall on the line y = 0 (a straight surface with normal (0, -1), offset 0), so
+// its + side is the south side, y < 0, and the surface's measure along it is x; 0.5 thick (half
+// a thickness h = 0.25), 3 high, from x = 0 to x = 4.
+use hex_edge::*;
+
+const EPS = 0.000001;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+fn corner(q: const Quads, i: integer, k: integer) -> (float, float, float) {
+  at = i * 12 + k * 3;
+  (q.qd_xyz[at] ?? 0.0, q.qd_xyz[at + 1] ?? 0.0, q.qd_xyz[at + 2] ?? 0.0)
+}
+
+// The quad's normal from its winding: (b - a) x (c - a), not normalised.
+fn normal(q: const Quads, i: integer) -> (float, float, float) {
+  a = corner(q, i, 0);
+  b = corner(q, i, 1);
+  c = corner(q, i, 2);
+  ux = b.0 - a.0; uy = b.1 - a.1; uz = b.2 - a.2;
+  vx = c.0 - a.0; vy = c.1 - a.1; vz = c.2 - a.2;
+  (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+}
+
+// A flat four-cornered quad's area: half the length of its diagonals' cross product.
+fn area(q: const Quads, i: integer) -> float {
+  a = corner(q, i, 0);
+  b = corner(q, i, 1);
+  c = corner(q, i, 2);
+  d = corner(q, i, 3);
+  px = c.0 - a.0; py = c.1 - a.1; pz = c.2 - a.2;
+  rx = d.0 - b.0; ry = d.1 - b.1; rz = d.2 - b.2;
+  x = py * rz - pz * ry;
+  y = pz * rx - px * rz;
+  z = px * ry - py * rx;
+  0.5 * (sqrt(x * x + y * y + z * z) ?? 0.0)
+}
+
+// The area of every quad of `part` whose normal points along `dir`.
+fn area_facing(q: const Quads, part: integer, dir: (float, float, float)) -> float {
+  sum = 0.0;
+  for i in 0..q.qd_n {
+    if (q.qd_part[i] ?? 0) != part { continue; }
+    n = normal(q, i);
+    if n.0 * dir.0 + n.1 * dir.1 + n.2 * dir.2 > 0.0 { sum += area(q, i); }
+  }
+  sum
+}
+
+fn count_part(q: const Quads, part: integer) -> integer {
+  n = 0;
+  for i in 0..q.qd_n { if (q.qd_part[i] ?? 0) == part { n += 1; } }
+  n
+}
+
+// The least and the most x, y, z over the corners of every quad of `part`.
+fn bounds(q: const Quads, part: integer) -> (float, float, float, float, float, float) {
+  lo_x = 1000000.0; lo_y = 1000000.0; lo_z = 1000000.0;
+  hi_x = -1000000.0; hi_y = -1000000.0; hi_z = -1000000.0;
+  for i in 0..q.qd_n {
+    if (q.qd_part[i] ?? 0) != part { continue; }
+    for k in 0..4 {
+      p = corner(q, i, k);
+      if p.0 < lo_x { lo_x = p.0; }
+      if p.1 < lo_y { lo_y = p.1; }
+      if p.2 < lo_z { lo_z = p.2; }
+      if p.0 > hi_x { hi_x = p.0; }
+      if p.1 > hi_y { hi_y = p.1; }
+      if p.2 > hi_z { hi_z = p.2; }
+    }
+  }
+  (lo_x, lo_y, lo_z, hi_x, hi_y, hi_z)
+}
+
+fn south_wall() -> Surfaces {
+  sf = surfaces_new();
+  _ = surf_straight(sf, 0.0, -1.0, 0.0);
+  sf
+}
+
+fn test_a_plain_wall_is_two_faces_a_top_and_two_ends_each_facing_out() {
+  sf = south_wall();
+  q = quads_new();
+  n = wall_quads(q, sf, features_new(), 1, 0.0, 4.0, 0.0, 4.0, 0.0, 3.0, 0.5, 7);
+  assert(n == 5 && q.qd_n == 5, "a wall with no opening is 5 quads, got {n}");
+  // each face's normal points away from the wall's middle (2, 0, 1.5)
+  for i in 0..q.qd_n {
+    nm = normal(q, i);
+    mx = 0.0; my = 0.0; mz = 0.0;
+    for k in 0..4 {
+      p = corner(q, i, k);
+      mx += p.0 * 0.25; my += p.1 * 0.25; mz += p.2 * 0.25;
+    }
+    out = nm.0 * (mx - 2.0) + nm.1 * my + nm.2 * (mz - 1.5);
+    assert(out > 0.0, "quad {i} (part {q.qd_part[i] ?? 0}) faces into the wall");
+    assert((q.qd_mat[i] ?? 0) == 7, "quad {i} is of the wall's material");
+  }
+  // the + face lies on y = -h = -0.25 and is 4 x 3 = 12; the - face on y = 0.25, also 12
+  assert(near(area_facing(q, PART_FACE, (0.0, -1.0, 0.0)), 12.0), "the + face is 4 x 3");
+  assert(near(area_facing(q, PART_FACE, (0.0, 1.0, 0.0)), 12.0), "the - face is 4 x 3");
+  b = bounds(q, PART_FACE);
+  assert(near(b.1, -0.25) && near(b.4, 0.25), "the faces lie half a thickness each side of the line");
+  // the top is 4 x 0.5 = 2, at z = 3
+  t = bounds(q, PART_TOP);
+  assert(near(t.2, 3.0) && near(t.5, 3.0) && near(area_facing(q, PART_TOP, (0.0, 0.0, 1.0)), 2.0), "the top");
+}
+
+fn test_a_door_leaves_its_opening_out_of_both_faces_and_lines_it_with_reveals() {
+  sf = south_wall();
+  f = features_new();
+  _ = feature_add(f, 1, 1.0, 2.0, 0.0, 2.1, FEAT_DOOR, 3);
+  q = quads_new();
+  n = wall_quads(q, sf, f, 1, 0.0, 4.0, 0.0, 4.0, 0.0, 3.0, 0.5, 7);
+  // a face: a strip 0 .. 1, the wall over the door 1 .. 2 from 2.1 to 3, a strip 2 .. 4 — three
+  // a side; a top, two ends; the reveals: the door's two sides and its head (no sill: it stands
+  // on the wall's foot)
+  assert(n == 12, "a wall with a door is 6 + 3 + 3 quads, got {n}");
+  assert(count_part(q, PART_REVEAL) == 3, "a door's reveals are its sides and its head");
+  // the + face: 12 less the door's 1 x 2.1
+  assert(near(area_facing(q, PART_FACE, (0.0, -1.0, 0.0)), 9.9), "the + face round the door is 9.9");
+  assert(near(area_facing(q, PART_FACE, (0.0, 1.0, 0.0)), 9.9), "the - face round the door is 9.9");
+  // the head faces down at 2.1, as deep as the wall: 1 x 0.5
+  assert(near(area_facing(q, PART_REVEAL, (0.0, 0.0, -1.0)), 0.5), "the head is 1 x 0.5, facing down");
+  // the sides face into the opening: the one at x = 1 east, the one at x = 2 west, each 2.1 x 0.5
+  assert(near(area_facing(q, PART_REVEAL, (1.0, 0.0, 0.0)), 1.05), "the side at x = 1 faces east");
+  assert(near(area_facing(q, PART_REVEAL, (-1.0, 0.0, 0.0)), 1.05), "the side at x = 2 faces west");
+}
+
+fn test_a_window_has_a_sill_and_a_head_through_the_wall() {
+  sf = south_wall();
+  f = features_new();
+  _ = feature_add(f, 1, 1.0, 2.0, 1.0, 2.0, FEAT_WINDOW, 3);
+  q = quads_new();
+  n = wall_quads(q, sf, f, 1, 0.0, 4.0, 0.0, 4.0, 0.0, 3.0, 0.5, 7);
+  // a face: two strips, the wall under the window and over it — four a side; three; four reveals
+  assert(n == 15, "a wall with a window is 8 + 3 + 4 quads, got {n}");
+  assert(near(area_facing(q, PART_FACE, (0.0, -1.0, 0.0)), 11.0), "the + face round the window is 11");
+  assert(near(area_facing(q, PART_REVEAL, (0.0, 0.0, 1.0)), 0.5), "the sill through the wall is 1 x 0.5");
+}
+
+fn test_two_walls_meeting_at_a_corner_close_it_with_one_mitre() {
+  // a room's south wall, west to east along y = 0, and its east wall, south to north along
+  // x = 4: outside is to the right of each, as round a room taken anticlockwise.  Half a
+  // thickness 0.25.  The south wall's + side (y = -0.25) runs on to the east wall's + side
+  // (x = 4.25), its - side (y = 0.25) stops at the east wall's - side (x = 3.75): 4.25 and 3.75
+  // along it.  The east wall's measure along it is y, so its sides start at -0.25 and 0.25.
+  sf = surfaces_new();
+  south = surf_straight(sf, 0.0, -1.0, 0.0);
+  east = surf_straight(sf, 1.0, 0.0, 4.0);
+  f = features_new();
+  a = quads_new();
+  _ = wall_quads(a, sf, f, south, 0.0, 4.25, 0.0, 3.75, 0.0, 3.0, 0.5, 1);
+  b = quads_new();
+  _ = wall_quads(b, sf, f, east, -0.25, 4.0, 0.25, 4.0, 0.0, 3.0, 0.5, 1);
+  // the south wall's far end and the east wall's near end: one plane through (4.25, -0.25) and
+  // (3.75, 0.25), the same four corners
+  ea: vector<(float, float, float)> = [];
+  eb: vector<(float, float, float)> = [];
+  for i in 0..a.qd_n {
+    if (a.qd_part[i] ?? 0) != PART_END { continue; }
+    if corner(a, i, 0).0 > 1.0 { ea = [for k in 0..4 { corner(a, i, k) }]; }
+  }
+  for i in 0..b.qd_n {
+    if (b.qd_part[i] ?? 0) != PART_END { continue; }
+    if corner(b, i, 0).1 < 1.0 { eb = [for k in 0..4 { corner(b, i, k) }]; }
+  }
+  assert(len(ea) == 4 && len(eb) == 4, "each wall has its end at the corner");
+  for p in ea {
+    found = false;
+    for r in eb { if near(p.0, r.0) && near(p.1, r.1) && near(p.2, r.2) { found = true; } }
+    assert(found, "the corner's end ({p.0}, {p.1}, {p.2}) is the other wall's too");
+  }
+  assert(near((ea[0] ?? (0.0, 0.0, 0.0)).0 + (ea[0] ?? (0.0, 0.0, 0.0)).1, 4.0), "the mitre lies on x + y = 4");
+  // the outer faces meet at the outer corner: the south one ends at x = 4.25, the east one starts at y = -0.25
+  sa = bounds(a, PART_FACE);
+  sb = bounds(b, PART_FACE);
+  assert(near(sa.3, 4.25) && near(sb.1, -0.25), "the outer faces run to the outer corner (4.25, -0.25)");
+}
+
+fn test_a_door_is_a_frame_and_a_leaf_that_turns_towards_the_inside() {
+  sf = south_wall();
+  f = features_new();
+  door = feature_add(f, 1, 1.0, 2.0, 0.0, 2.1, FEAT_DOOR, 3);
+  shut = quads_new();
+  n = feature_quads(shut, sf, f, door, 0.5, 9, 0.0);
+  // the frame: two posts and a head, six sides each; the leaf: six
+  assert(n == 24 && count_part(shut, PART_FRAME) == 18 && count_part(shut, PART_LEAF) == 6, "a door is 18 + 6 quads, got {n}");
+  // shut: between the posts (1 + 0.08 .. 2 - 0.08), on the - face (y = 0.25) and LEAF_THICK
+  // into the wall, from the floor to under the head (2.1 - 0.08)
+  l = bounds(shut, PART_LEAF);
+  assert(near(l.0, 1.08) && near(l.3, 1.92), "the shut leaf spans between the posts");
+  assert(near(l.1, 0.25 - LEAF_THICK) && near(l.4, 0.25), "the shut leaf lies flush with the - face");
+  assert(near(l.2, 0.0) && near(l.5, 2.02), "the leaf stands from the floor to the head");
+  // open a quarter turn: about its edge at (1.08, 0.25) towards the - side (north), its width
+  // 2 - 2 x 0.08 = 0.84 now along y, its thickness along x
+  open = quads_new();
+  _ = feature_quads(open, sf, f, door, 0.5, 9, 1.0);
+  o = bounds(open, PART_LEAF);
+  assert(near(o.0, 1.08) && near(o.3, 1.08 + LEAF_THICK), "the open leaf stands at its hinge, its thickness into the opening");
+  assert(near(o.1, 0.25) && near(o.4, 0.25 + 0.84), "the open leaf reaches 0.84 into the room");
+  for i in 0..open.qd_n {
+    if (open.qd_part[i] ?? 0) == PART_LEAF { assert((open.qd_mat[i] ?? 0) == 3, "the leaf is of the feature's material"); }
+    if (open.qd_part[i] ?? 0) == PART_FRAME { assert((open.qd_mat[i] ?? 0) == 9, "the frame is of the frame's material"); }
+  }
+}
+
+fn test_a_window_is_a_frame_glass_bars_and_two_sills() {
+  sf = south_wall();
+  f = features_new();
+  w = feature_add(f, 1, 1.0, 2.0, 1.0, 2.0, FEAT_WINDOW, 3);
+  q = quads_new();
+  n = feature_quads(q, sf, f, w, 0.5, 9, 0.0);
+  // four frame members, three bars (one up, two across, either side of it), two sills — six sides
+  // each — and one pane of glass
+  assert(n == 24 + 18 + 12 + 1, "a window is 55 quads, got {n}");
+  assert(count_part(q, PART_GLASS) == 1, "one pane");
+  // the glass at the wall's middle (y = 0), inside the frame: 1.08 .. 1.92 by 1.08 .. 1.92
+  g = bounds(q, PART_GLASS);
+  assert(near(g.1, 0.0) && near(g.4, 0.0), "the glass lies at the wall's middle");
+  assert(near(g.0, 1.08) && near(g.3, 1.92) && near(g.2, 1.08) && near(g.5, 1.92), "the glass fills the frame");
+  // the outer sill stands SILL_OUT out of the + face (y = -0.25), its top SILL_RISE over the opening's floor
+  s = bounds(q, PART_SILL);
+  assert(near(s.1, -0.25 - SILL_OUT), "the outer sill stands out of the + face");
+  assert(near(s.5, 1.0 + SILL_RISE), "the sills' tops stand just over the opening's floor");
+}
+
+fn main() {
+  test_a_plain_wall_is_two_faces_a_top_and_two_ends_each_facing_out();
+  test_a_door_leaves_its_opening_out_of_both_faces_and_lines_it_with_reveals();
+  test_a_window_has_a_sill_and_a_head_through_the_wall();
+  test_two_walls_meeting_at_a_corner_close_it_with_one_mitre();
+  test_a_door_is_a_frame_and_a_leaf_that_turns_towards_the_inside();
+  test_a_window_is_a_frame_glass_bars_and_two_sills();
+}
