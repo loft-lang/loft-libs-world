@@ -1,6 +1,6 @@
 [package]
 name        = "hex_world"
-version     = "0.2.4"
+version     = "0.2.5"
 loft        = ">=2026.7.2"
 repository  = "loft-libs-world"
 description = "Sparse 32x32-chunk hex-grid world data model — Cell / Chunk / World with binary save/load."
