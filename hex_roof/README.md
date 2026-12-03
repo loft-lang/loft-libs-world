@@ -48,3 +48,19 @@ second segment from it out past a wall is a gable over that wall, its valleys wh
 are equal and, in front of the wall, its roof the roof, so the main roof's eaves stop either side of it.
 Straight segments whose ends lie outside the outline or on another segment.  Worked by hand in
 `tests/04-ridge-faces.loft`.
+
+## A roof's architectural details
+
+As a door or a window is placed on a wall and its shape follows from the wall round it, a roof's detail
+is placed on a building and its shape follows from the roof and the wall round it (`RoofDetails`,
+`roof_detail_add`).  Any number, anywhere on the roof:
+
+- `DETAIL_GABLE` — a gable over an outer wall, a tile wide and half a tile high as the tile set draws one
+  over a door: its front in the wall's plane, its ridge back to where the main roof stands as high, its
+  valleys on the main roof, and in front of the wall the main roof's eaves stopping either side of it.
+- `DETAIL_CHIMNEY` — an item standing on the roof, its sides down to the roof under each corner so its foot
+  follows the slope, its top a height over the highest roof under it.
+
+`roof_ridge_faces` takes them and answers their faces with the roof's; `roof_ridge_profile` answers the
+roof's height along a wall — a gable end, a wall rising over a door to its gable — as `hex_edge::wall_quads`
+takes a top.  Worked by hand in `tests/05-details.loft`.
