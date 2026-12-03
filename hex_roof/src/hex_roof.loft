@@ -310,6 +310,7 @@ pub const ROOF_PLANE   = 1;
 pub const ROOF_CONE    = 2;
 pub const ROOF_DOME    = 3;   // rf_z = base, rf_slope = sphere radius
 pub const ROOF_RIDGE   = 4;   // rf_x,rf_y = one end; rf_x2,rf_y2 = the other
+pub const ROOF_HIP     = 5;   // rf_x,rf_y and rf_x2,rf_y2 the ridge's ends, rf_z its height (`roof_hip`)
 
 // A roof surface fitted to a footprint: its kind (`ROOF_*`), that kind's parameters and the
 // worst residual over the footprint.  `roof_plane_fit`, `roof_cone_fit`, `roof_dome_fit`
@@ -768,6 +769,10 @@ pub fn roof_eval(fit: RoofFit, x: float, y: float) -> float {
     track_straight(rt, fit.rf_x, fit.rf_y, fit.rf_x2, fit.rf_y2);
     return fit.rf_z - fit.rf_slope * track_distance(rt, x, y);
   }
+  if fit.rf_kind == ROOF_HIP {
+    d = hip_distance(fit, x, y);
+    return fit.rf_z - fit.rf_slope * d.0;
+  }
   if fit.rf_kind == ROOF_DOME {
     dx = x - fit.rf_x; dy = y - fit.rf_y;
     d2 = dx * dx + dy * dy;
@@ -775,4 +780,99 @@ pub fn roof_eval(fit: RoofFit, x: float, y: float) -> float {
     return fit.rf_z + (sqrt(fit.rf_slope * fit.rf_slope - d2) ?? 0.0);
   }
   0.0
+}
+
+// ── A hipped roof ────────────────────────────────────────────────────────────
+//
+// The ordinary roof of a house on a rectangle: it rises at one slope from all four eaves, so its
+// two long sides meet in a ridge and its two short ends are hips.  Its height is a slope times
+// the distance to the OUTLINE, not to the ridge: across the ridge's line that is the distance to
+// the line, and past the ridge's ends it is the distance along it — the larger of the two, so the
+// hips run at 45 degrees on the plan and the ends are flat planes (a ridge, `ROOF_RIDGE`, measures
+// the round distance to its segment and rounds its ends as a cone does).  tile-world-game
+// LIBRARY_MOVE.md, Move 1 step 1b.
+
+// How far (x, y) lies from a hip's outline inward, as its slope measures it, and the unit
+// direction of its ridge: (distance from the ridge, dir x, dir y, along from the middle, across).
+fn hip_distance(fit: RoofFit, x: float, y: float) -> (float, float, float, float, float) {
+  mx = (fit.rf_x + fit.rf_x2) * 0.5;
+  my = (fit.rf_y + fit.rf_y2) * 0.5;
+  dx = fit.rf_x2 - fit.rf_x;
+  dy = fit.rf_y2 - fit.rf_y;
+  l = sqrt(dx * dx + dy * dy) ?? 0.0;
+  ux = if l > 0.0 { dx / l ?? 1.0 } else { 1.0 };
+  uy = if l > 0.0 { dy / l ?? 0.0 } else { 0.0 };
+  along = (x - mx) * ux + (y - my) * uy;
+  across = (y - my) * ux - (x - mx) * uy;
+  past = (if along < 0.0 { 0.0 - along } else { along }) - l * 0.5;
+  if past < 0.0 { past = 0.0; }
+  side = if across < 0.0 { 0.0 - across } else { across };
+  (if past > side { past } else { side }, ux, uy, along, across)
+}
+
+/// The hipped roof over the rectangle centred on (cx, cy), its long half `half_long` along the
+/// unit direction (ux, uy) and its short half `half_short` across it, rising `slope` per unit
+/// from `eaves` at its edges: its ridge runs `half_long - half_short` either way from the middle,
+/// `slope * half_short` over the eaves.  A square gives a pyramid (a ridge of no length).
+/// `half_long` less than `half_short` is taken the other way round.
+pub fn roof_hip(cx: float, cy: float, ux: float, uy: float, half_long: float, half_short: float,
+                eaves: float, slope: float) -> RoofFit {
+  a = half_long;
+  b = half_short;
+  dx = ux;
+  dy = uy;
+  if a < b {
+    (a, b) = (b, a);
+    (dx, dy) = (0.0 - uy, ux);
+  }
+  r = a - b;
+  RoofFit { rf_kind: ROOF_HIP, rf_x: cx - dx * r, rf_y: cy - dy * r, rf_z: eaves + slope * b,
+            rf_slope: slope, rf_res: 0.0, rf_x2: cx + dx * r, rf_y2: cy + dy * r }
+}
+
+/// A hipped roof's faces where it is `eaves` high at its edges (lower than where it was made
+/// for: the roof running on past the walls), each twelve numbers — four corners x, y, z,
+/// counter-clockwise seen from above; an end's triangle has its last corner twice: its two long
+/// sides first, then its two ends.  Empty for a roof that is not hipped.
+pub fn roof_hip_faces(fit: RoofFit, eaves: float) -> vector<float> {
+  out: vector<float> = [];
+  if fit.rf_kind != ROOF_HIP || fit.rf_slope <= 0.0 { return out; }
+  b = (fit.rf_z - eaves) / fit.rf_slope ?? 0.0;
+  if b <= 0.0 { return out; }
+  h = hip_distance(fit, fit.rf_x, fit.rf_y);
+  ux = h.1;
+  uy = h.2;
+  // across: to the left of the ridge's direction
+  vx = 0.0 - uy;
+  vy = ux;
+  mx = (fit.rf_x + fit.rf_x2) * 0.5;
+  my = (fit.rf_y + fit.rf_y2) * 0.5;
+  l = (sqrt((fit.rf_x2 - fit.rf_x) * (fit.rf_x2 - fit.rf_x) + (fit.rf_y2 - fit.rf_y) * (fit.rf_y2 - fit.rf_y)) ?? 0.0) * 0.5;
+  a = l + b;
+  // the eaves' corners: back-left, back-right, front-right, front-left (back is -u, left is +v)
+  c1 = (mx - ux * a + vx * b, my - uy * a + vy * b, eaves);
+  c2 = (mx - ux * a - vx * b, my - uy * a - vy * b, eaves);
+  c3 = (mx + ux * a - vx * b, my + uy * a - vy * b, eaves);
+  c4 = (mx + ux * a + vx * b, my + uy * a + vy * b, eaves);
+  r1 = (fit.rf_x, fit.rf_y, fit.rf_z);
+  r2 = (fit.rf_x2, fit.rf_y2, fit.rf_z);
+  hip_face(out, c2, c3, r2, r1);
+  hip_face(out, c4, c1, r1, r2);
+  hip_face(out, c1, c2, r1, r1);
+  hip_face(out, c3, c4, r2, r2);
+  out
+}
+
+// A face's four corners, turned so they run counter-clockwise seen from above.
+fn hip_face(out: vector<float>, a: (float, float, float), b: (float, float, float), c: (float, float, float),
+            d: (float, float, float)) {
+  // the plan's turn of a, b, c (a triangle with its last corner twice turns the same)
+  turn = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+  if turn < 0.0 && c.0 == d.0 && c.1 == d.1 && c.2 == d.2 {
+    out += [a.0, a.1, a.2, c.0, c.1, c.2, b.0, b.1, b.2, b.0, b.1, b.2];
+  } else if turn < 0.0 {
+    out += [a.0, a.1, a.2, d.0, d.1, d.2, c.0, c.1, c.2, b.0, b.1, b.2];
+  } else {
+    out += [a.0, a.1, a.2, b.0, b.1, b.2, c.0, c.1, c.2, d.0, d.1, d.2];
+  }
 }

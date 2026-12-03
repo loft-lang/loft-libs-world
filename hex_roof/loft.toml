@@ -1,6 +1,6 @@
 [package]
 name        = "hex_roof"
-version     = "0.1.11"
+version     = "0.1.12"
 loft        = ">=2026.7.2"
 repository  = "loft-libs-world"
 description = "Roof profiles as a height field, and the fit that recovers them."

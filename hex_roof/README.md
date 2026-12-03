@@ -30,3 +30,11 @@ belong to.
 Depends on `hex_field` for cells and heights and on `hex_way` for ridge and crown lines.
 
 A guide: [docs/01-getting-started.loft](docs/01-getting-started.loft).
+
+## A hipped roof
+
+`roof_hip(cx, cy, ux, uy, half_long, half_short, eaves, slope)` is the ordinary roof of a house on a
+rectangle (`ROOF_HIP`): it rises at one slope from all four eaves, its height a slope times the distance to the
+outline, so its hips run at 45 degrees on the plan and its ends are planes (`ROOF_RIDGE` rounds them as a cone
+does).  `roof_eval` reads it anywhere; `roof_hip_faces(fit, eaves)` answers its two sides and two ends as faces,
+with the eaves as low as the caller lets the roof run on past the walls.  Worked by hand in `tests/03-hip.loft`.
