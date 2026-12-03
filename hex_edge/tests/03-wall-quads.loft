@@ -231,6 +231,22 @@ fn test_a_window_is_a_frame_glass_bars_and_two_sills() {
   assert(near(s.5, 1.0 + SILL_RISE), "the sills' tops stand just over the opening's floor");
 }
 
+fn test_three_openings_on_one_wall_are_taken_in_order_whatever_order_they_were_added() {
+  // windows at 2.5 .. 3 and 0.5 .. 1, a door at 1.5 .. 2, added out of order: a face is the
+  // strips 0 .. 0.5, 1 .. 1.5, 2 .. 2.5, 3 .. 4 (full height, 3 high: 1.5 + 1.5 + 1.5 + 3 = 7.5),
+  // under the windows (2 x 0.5 x 1 = 1), over them (2 x 0.5 x 1 = 1) and over the door (0.5 x 0.9)
+  sf = south_wall();
+  f = features_new();
+  _ = feature_add(f, 1, 2.5, 3.0, 1.0, 2.0, FEAT_WINDOW, 3);
+  _ = feature_add(f, 1, 0.5, 1.0, 1.0, 2.0, FEAT_WINDOW, 3);
+  _ = feature_add(f, 1, 1.5, 2.0, 0.0, 2.1, FEAT_DOOR, 3);
+  q = quads_new();
+  n = wall_quads(q, sf, f, 1, 0.0, 4.0, 0.0, 4.0, 0.0, 3.0, 0.5, 7);
+  // a side: 4 strips, 2 under, 3 over = 9; 18; top and ends 3; reveals 4 + 4 + 3 = 11
+  assert(n == 32, "a wall with two windows and a door is 18 + 3 + 11 quads, got {n}");
+  assert(near(area_facing(q, PART_FACE, (0.0, -1.0, 0.0)), 7.5 + 1.0 + 1.0 + 0.45), "the + face round three openings is 9.95");
+}
+
 fn main() {
   test_a_plain_wall_is_two_faces_a_top_and_two_ends_each_facing_out();
   test_a_door_leaves_its_opening_out_of_both_faces_and_lines_it_with_reveals();
@@ -238,4 +254,5 @@ fn main() {
   test_two_walls_meeting_at_a_corner_close_it_with_one_mitre();
   test_a_door_is_a_frame_and_a_leaf_that_turns_towards_the_inside();
   test_a_window_is_a_frame_glass_bars_and_two_sills();
+  test_three_openings_on_one_wall_are_taken_in_order_whatever_order_they_were_added();
 }

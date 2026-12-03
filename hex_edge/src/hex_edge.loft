@@ -926,9 +926,20 @@ fn openings_on(f: Features, surf: integer, t0: float, t1: float, z0: float, z1: 
     if za < z0 { za = z0; }
     if zb > z1 { zb = z1; }
     if b - a <= 0.0 || zb - za <= 0.0 { continue; }
-    at = len(out);
-    for j in 0..len(out) { if at == len(out) && a < (out[j] ?? (a, a, a, a)).0 { at = j; } }
-    out = [for j in 0..at { out[j]! }] + [(a, b, za, zb)] + [for j in at..len(out) { out[j]! }];
+    // in its place along the surface, built anew: loft 2026.11 emptied a vector before the
+    // expression that reassigns it had read it (`out = [.. out[j] ..]`), and this package
+    // takes lofts from 2026.7
+    placed: vector<(float, float, float, float)> = [];
+    put = false;
+    for o in out {
+      if !put && a < o.0 {
+        placed += [(a, b, za, zb)];
+        put = true;
+      }
+      placed += [o];
+    }
+    if !put { placed += [(a, b, za, zb)]; }
+    out = placed;
   }
   out
 }
