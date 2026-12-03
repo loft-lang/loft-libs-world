@@ -101,7 +101,7 @@ pub fn surf_arc(s: Surfaces, cx: float, cy: float, r: float) -> integer {
 }
 
 // Distance from a world point to surface `id` — the metric junction arbitration uses.
-pub fn surf_distance(s: Surfaces, id: integer, px: float, py: float) -> float {
+pub fn surf_distance(s: const Surfaces, id: integer, px: float, py: float) -> float {
   if id <= 0 || id >= s.sf_n { return 1000000.0; }
   kind = s.sf_kind[id] ?? 0;
   if kind == 1 {
@@ -117,7 +117,7 @@ pub fn surf_distance(s: Surfaces, id: integer, px: float, py: float) -> float {
 }
 
 // The outward normal of surface `id` at world point (px,py).
-pub fn surf_normal(s: Surfaces, id: integer, px: float, py: float) -> (float, float) {
+pub fn surf_normal(s: const Surfaces, id: integer, px: float, py: float) -> (float, float) {
   if id <= 0 || id >= s.sf_n { return (0.0, 0.0); }
   kind = s.sf_kind[id] ?? 0;
   if kind == 1 { return (s.sf_a[id] ?? 0.0, s.sf_b[id] ?? 0.0); }
@@ -397,7 +397,7 @@ pub fn feature_add(f: Features, surf: integer, s0: float, s1: float,
 
 // Where along surface `id` does this point sit?  Straight: distance along its direction.
 // Arc: arc length from angle 0.  This is the parameter a feature interval is stated in.
-pub fn surf_param(s: Surfaces, id: integer, px: float, py: float) -> float {
+pub fn surf_param(s: const Surfaces, id: integer, px: float, py: float) -> float {
   if id <= 0 || id >= s.sf_n { return 0.0; }
   if (s.sf_kind[id] ?? 0) == 1 {
     nx = s.sf_a[id] ?? 0.0;
@@ -790,7 +790,7 @@ pub fn sight_clear(e: EdgeSet, m: Materials, x0: float, y0: float, z0: float,
 // putting a door there means turning that interval back into a position. Without this the
 // only way to place a door on an existing opening is to search for it.
 // Example: @HXE-008
-pub fn surf_point(s: Surfaces, id: integer, t: float) -> (float, float) {
+pub fn surf_point(s: const Surfaces, id: integer, t: float) -> (float, float) {
   if id <= 0 || id >= s.sf_n { return (0.0, 0.0); }
   if (s.sf_kind[id] ?? 0) == 1 {
     nx = s.sf_a[id] ?? 0.0;
@@ -869,8 +869,9 @@ pub fn quads_new() -> Quads {
   Quads { qd_xyz: x, qd_mat: m, qd_part: p, qd_n: 0 }
 }
 
-// A quad from four corners, wound counter-clockwise seen from the side `out` points to.
-fn quad_add(q: Quads, a: (float, float, float), b: (float, float, float), c: (float, float, float),
+/// A quad from four corners, wound counter-clockwise seen from the side `out` points to: a builder a
+/// detail's routine draws with (tile-world-game LIBRARY_MOVE.md, architectural details).
+pub fn quad_add(q: Quads, a: (float, float, float), b: (float, float, float), c: (float, float, float),
             d: (float, float, float), out: (float, float, float), mat: integer, part: integer) {
   ux = b.0 - a.0; uy = b.1 - a.1; uz = b.2 - a.2;
   vx = c.0 - a.0; vy = c.1 - a.1; vz = c.2 - a.2;
@@ -887,13 +888,14 @@ fn quad_add(q: Quads, a: (float, float, float), b: (float, float, float), c: (fl
   q.qd_n = q.qd_n + 1;
 }
 
-// A point of a frame: `t` along (ux, uy) from (ox, oy), `n` across it (to its right, (uy, -ux)), z up.
-fn frame_point(ox: float, oy: float, ux: float, uy: float, t: float, n: float, z: float) -> (float, float, float) {
+/// A point of a frame: `t` along (ux, uy) from (ox, oy), `n` across it (to its right, (uy, -ux)), z up.
+pub fn frame_point(ox: float, oy: float, ux: float, uy: float, t: float, n: float, z: float) -> (float, float, float) {
   (ox + ux * t + uy * n, oy + uy * t - ux * n, z)
 }
 
-// A box in a frame: t0 .. t1 along (ux, uy), n0 .. n1 across, z0 .. z1 up; its six sides.
-fn box_add(q: Quads, ox: float, oy: float, ux: float, uy: float, t0: float, t1: float,
+/// A box in a frame: t0 .. t1 along (ux, uy), n0 .. n1 across, z0 .. z1 up; its six sides, each wound
+/// to face out — a builder a detail's routine draws with.
+pub fn box_add(q: Quads, ox: float, oy: float, ux: float, uy: float, t0: float, t1: float,
            n0: float, n1: float, z0: float, z1: float, mat: integer, part: integer) {
   if t1 - t0 <= 0.0 || n1 - n0 <= 0.0 || z1 - z0 <= 0.0 { return; }
   nx = uy;
@@ -911,7 +913,7 @@ fn box_add(q: Quads, ox: float, oy: float, ux: float, uy: float, t0: float, t1: 
 }
 
 // The features on surface `surf` that lie in t0 .. t1, in order along it: (from, to, sill, head).
-fn openings_on(f: Features, surf: integer, t0: float, t1: float, z0: float, z1: float)
+fn openings_on(f: const Features, surf: integer, t0: float, t1: float, z0: float, z1: float)
     -> vector<(float, float, float, float)> {
   out: vector<(float, float, float, float)> = [];
   for i in 0..f.fe_n {
@@ -1000,7 +1002,7 @@ fn strip_up(q: Quads, ox: float, oy: float, ux: float, uy: float, a: float, b: f
 /// straight between them: a wall rising under a roof's gable end, or over a door to a gable's peak
 /// (tile-world-game LIBRARY_MOVE.md, Move 1 step 1g); the caller gives the roof's heights.
 /// Answers how many quads were added; none for a surface that is not straight.
-pub fn wall_quads(q: Quads, sf: Surfaces, f: Features, surf: integer, out0: float, out1: float,
+pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer, out0: float, out1: float,
                   in0: float, in1: float, z0: float, z1: float, thick: float, mat: integer,
                   tops: const vector<float> = []) -> integer {
   if surf <= 0 || surf >= sf.sf_n || (sf.sf_kind[surf] ?? 0) != 1 { return 0; }
@@ -1093,7 +1095,7 @@ pub fn wall_quads(q: Quads, sf: Surfaces, f: Features, surf: integer, out0: floa
 /// `frame`, its glass, of the feature's own material, at the wall's middle, and a sill each
 /// side, the outer one standing out of the wall's + side.  Answers how many quads were
 /// added; none for a feature on a surface that is not straight.
-pub fn feature_quads(q: Quads, sf: Surfaces, f: Features, i: integer, thick: float, frame: integer,
+pub fn feature_quads(q: Quads, sf: const Surfaces, f: const Features, i: integer, thick: float, frame: integer,
                      open: float) -> integer {
   if i < 0 || i >= f.fe_n { return 0; }
   surf = f.fe_surf[i] ?? 0;

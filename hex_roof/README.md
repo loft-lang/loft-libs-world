@@ -33,7 +33,7 @@ A guide: [docs/01-getting-started.loft](docs/01-getting-started.loft).
 
 ## A hipped roof
 
-`roof_hip(cx, cy, ux, uy, half_long, half_short, eaves, slope)` is the ordinary roof of a house on a
+`roof_hip_fit(cx, cy, ux, uy, half_long, half_short, eaves, slope)` is the ordinary roof of a house on a
 rectangle (`ROOF_HIP`): it rises at one slope from all four eaves, its height a slope times the distance to the
 outline, so its hips run at 45 degrees on the plan and its ends are planes (`ROOF_RIDGE` rounds them as a cone
 does).  `roof_eval` reads it anywhere; `roof_hip_faces(fit, eaves)` answers its two sides and two ends as faces,
@@ -58,9 +58,9 @@ is placed on a building and its shape follows from the roof and the wall round i
 - `DETAIL_GABLE` — a gable over an outer wall, a tile wide and half a tile high as the tile set draws one
   over a door: its front in the wall's plane, its ridge back to where the main roof stands as high, its
   valleys on the main roof, and in front of the wall the main roof's eaves stopping either side of it.
-- `DETAIL_CHIMNEY` — an item standing on the roof, its sides down to the roof under each corner so its foot
-  follows the slope, its top a height over the highest roof under it.
 
-`roof_ridge_faces` takes them and answers their faces with the roof's; `roof_ridge_profile` answers the
+`roof_ridge_faces` takes them and answers their faces with the roof's (or leaves them to `roof_detail_faces`,
+for a caller adding each detail's faces itself, as `hex_draw`'s details do); a chimney is an item there,
+adhering to the surface under it; `roof_ridge_profile` answers the
 roof's height along a wall — a gable end, a wall rising over a door to its gable — as `hex_edge::wall_quads`
 takes a top.  Worked by hand in `tests/05-details.loft`.

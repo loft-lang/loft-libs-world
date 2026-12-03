@@ -36,13 +36,13 @@ fn test_a_slope_points_away_from_its_rise() {
   l = sqrt(1.25);
   for p in [(0.0, 0.0), (0.7, 0.2), (-1.1, 0.9)] {
     n = ground_normal_at(g, p.0, p.1);
-    assert(near(n.0, -0.5 / l) && near(n.1, 0.0) && near(n.2, 1.0 / l), "east slope at ({p.0}, {p.1}): got ({n.0}, {n.1}, {n.2})");
+    assert(near(n.0, (-0.5 / l)!) && near(n.1, 0.0) && near(n.2, (1.0 / l)!), "east slope at ({p.0}, {p.1}): got ({n.0}, {n.1}, {n.2})");
   }
   // rising 0.25 a metre north and 0.5 east: (-0.5, -0.25, 1) / sqrt(1.3125)
   h = plane(0.5, 0.25, 1.0);
   m = sqrt(1.3125);
   n = ground_normal_at(h, 0.4, -0.3);
-  assert(near(n.0, -0.5 / m) && near(n.1, -0.25 / m) && near(n.2, 1.0 / m), "north-east slope: got ({n.0}, {n.1}, {n.2})");
+  assert(near(n.0, (-0.5 / m)!) && near(n.1, (-0.25 / m)!) && near(n.2, (1.0 / m)!), "north-east slope: got ({n.0}, {n.1}, {n.2})");
 }
 
 fn test_two_fans_meeting_take_one_normal_where_they_meet() {

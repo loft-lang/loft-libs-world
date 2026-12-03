@@ -1,6 +1,6 @@
 [package]
 name        = "hex_way"
-version     = "0.1.8"
+version     = "0.1.9"
 loft        = ">=2026.7.2"
 repository  = "loft-libs-world"
 description = "A way is an exact centreline plus offsets, never a rasterised band."

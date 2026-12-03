@@ -22,7 +22,9 @@ use hex_way::*;
 
 const SQ3 = 1.7320508075688772;
 
-fn near(a: float, b: float) -> boolean { abs(a - b) < 0.000001 }
+// A few steps of a single (a 32-bit program's float: the cone recovered below lands 2e-6 off its
+// apex there); a wrong fit is off by far more.
+fn near(a: float, b: float) -> boolean { abs(a - b) < 0.00001 }
 
 // A cell and its six neighbours, in a 5 x 5 window around the origin.
 fn hexagon() -> HexSet {

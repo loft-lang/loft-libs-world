@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// A roof's architectural details (`RoofDetails`, `DETAIL_GABLE`) in `roof_ridge_faces` and
-// `roof_ridge_profile`: the first of the set (owner, 2026-12-03).  Every expected value is worked out
+// A roof's architectural details (`RoofDetails`, `DETAIL_GABLE`) in `roof_ridge_faces`,
+// `roof_detail_faces` and `roof_ridge_profile`: the first of the set (owner, 2026-12-03).  Every expected value is worked out
 // by hand from the fixture beside it.
 //
 // The fixture: a house 8 x 4 centred on the origin, its ridge along y = 0 running past both ends,
@@ -113,19 +113,14 @@ fn test_any_number_of_gables_each_with_its_own_gap() {
   assert(has_corner(r, 1.0, -0.5, 4.75), "the south one as before");
 }
 
-fn test_a_chimney_stands_on_the_roof_its_foot_following_the_slope() {
-  // 0.6 a side at (-2, -0.5), square to the ridge: its corners at y = -0.2 and -0.8, where the roof
-  // stands 5 - 0.1 = 4.9 and 5 - 0.4 = 4.6; its top 0.45 over the highest: 5.35
-  d = roof_details_new();
-  _ = roof_detail_add(d, DETAIL_CHIMNEY, -2.0, -0.5, 0.0, 1.0, 0.6, 0.45, 0.0);
-  r = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375], d);
-  sides = 0;
-  for f in 0..len(r.rfc_n) { if (r.rfc_seg[f] ?? 0) == -2 { sides += 1; } }
-  assert(sides == 5, "four sides and a top, got {sides}");
-  assert(has_corner(r, -2.3, -0.2, 4.9) && has_corner(r, -1.7, -0.8, 4.6), "its foot on the roof: 4.9 near the ridge, 4.6 below");
-  assert(has_corner(r, -2.3, -0.2, 5.35) && has_corner(r, -1.7, -0.8, 5.35), "its top level at 5.35");
-  // the roof under it is whole: the south slope as without it
-  assert(near(area_of(r, 0, -1), 20.78125), "the roof under a chimney is not cut");
+fn test_a_detail_s_faces_can_be_asked_for_alone() {
+  // the composition adds each detail's faces itself: the roof without them still has the gap; the
+  // detail's own are its four faces (two slopes in front of the wall, two valleys behind)
+  r = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375], gable(), false);
+  for f in 0..len(r.rfc_n) { assert((r.rfc_seg[f] ?? -1) >= 0, "no detail's face in the roof asked without them"); }
+  assert(near(area_of(r, 0, -1), 19.9375), "the gap is still cut");
+  g = roof_detail_faces(house(), 5.0, 0.5, gable(), 0);
+  assert(len(g.rfc_n) == 4 && has_corner(g, 1.0, -0.5, 4.75), "the gable's four faces, its ridge back to (1, -0.5)");
 }
 
 fn main() {
@@ -133,5 +128,5 @@ fn main() {
   test_the_main_roof_has_a_gap_in_its_eaves_as_wide_as_the_gable();
   test_the_wall_under_it_rises_to_its_peak();
   test_any_number_of_gables_each_with_its_own_gap();
-  test_a_chimney_stands_on_the_roof_its_foot_following_the_slope();
+  test_a_detail_s_faces_can_be_asked_for_alone();
 }
