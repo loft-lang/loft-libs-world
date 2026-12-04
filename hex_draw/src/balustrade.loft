@@ -1,0 +1,87 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A BALUSTRADE: a guard you can see through — a post at its ends, a handrail on top, a rail at its
+// foot, and upright balusters between them with gaps — along a straight line on the plan, its foot
+// and its top each a straight line too, so it stands level beside a floor's edge or rakes along a
+// stair (owner, 2026-12-04: "that would just be a fence which you can see through", and nothing
+// sticking out over its top).  A stair's guard and a hatch's rail are balustrades.
+use hex_edge;
+
+/// A post's side, the handrail's width and height, the foot rail's width and height, a baluster's
+/// side, and the most between two balusters' middles (they come evenly spaced, as near this as a
+/// whole number of them does).
+pub const BAL_POST = 0.07;
+pub const BAL_HAND = 0.06;
+pub const BAL_HAND_HIGH = 0.05;
+pub const BAL_BASE = 0.05;
+pub const BAL_BASE_HIGH = 0.05;
+pub const BAL_SIDE = 0.04;
+pub const BAL_PITCH = 0.12;
+
+// A point of the line from (ax, ay) along (ux, uy): `t` along it, `n` to its right, at height z.
+fn bal_point(ax: float, ay: float, ux: float, uy: float, t: float, n: float, z: float) -> (float, float, float) {
+  (ax + ux * t + uy * n, ay + uy * t - ux * n, z)
+}
+
+// A beam from t0 to t1 along the line, n0 .. n1 across it, its bottom and top rising straight from
+// (zb0, zt0) at t0 to (zb1, zt1) at t1: its six sides, wound as `hex_edge::box_add` winds a box's.
+fn beam(q: hex_edge::Quads, ax: float, ay: float, ux: float, uy: float, t: (float, float), n: (float, float),
+        z0: (float, float), z1: (float, float), mat: integer, part: integer) {
+  (t0, t1) = t;
+  (n0, n1) = n;
+  if t1 - t0 <= 0.0 || n1 - n0 <= 0.0 { return; }
+  nx = uy;
+  ny = 0.0 - ux;
+  p000 = bal_point(ax, ay, ux, uy, t0, n0, z0.0); p100 = bal_point(ax, ay, ux, uy, t1, n0, z1.0);
+  p010 = bal_point(ax, ay, ux, uy, t0, n1, z0.0); p110 = bal_point(ax, ay, ux, uy, t1, n1, z1.0);
+  p001 = bal_point(ax, ay, ux, uy, t0, n0, z0.1); p101 = bal_point(ax, ay, ux, uy, t1, n0, z1.1);
+  p011 = bal_point(ax, ay, ux, uy, t0, n1, z0.1); p111 = bal_point(ax, ay, ux, uy, t1, n1, z1.1);
+  hex_edge::quad_add(q, p000, p100, p101, p001, (0.0 - nx, 0.0 - ny, 0.0), mat, part);
+  hex_edge::quad_add(q, p010, p110, p111, p011, (nx, ny, 0.0), mat, part);
+  hex_edge::quad_add(q, p000, p010, p011, p001, (0.0 - ux, 0.0 - uy, 0.0), mat, part);
+  hex_edge::quad_add(q, p100, p110, p111, p101, (ux, uy, 0.0), mat, part);
+  hex_edge::quad_add(q, p000, p100, p110, p010, (0.0, 0.0, -1.0), mat, part);
+  hex_edge::quad_add(q, p001, p101, p111, p011, (0.0, 0.0, 1.0), mat, part);
+}
+
+// @FR-HD-Balustrade: a balustrade is seen through, and nothing of it stands over its top
+/// A balustrade from `a` to `b` — each (x, y, foot, top): on the plan, and the height of its foot and
+/// of its top there — of material `mat`, part `part`: a post `BAL_POST` square at `a` (`posts` 1),
+/// at `b` (2), both (3) or neither (0), from the foot to the top; a handrail `BAL_HAND` wide whose top
+/// is the top; a rail `BAL_BASE` wide on the foot; between them upright balusters `BAL_SIDE` square,
+/// evenly spaced at most `BAL_PITCH` apart between the posts, each from the foot rail's middle to the
+/// handrail's.  Nothing stands over the top line, so a hand runs along it.
+pub fn balustrade_quads(q: hex_edge::Quads, a: (float, float, float, float), b: (float, float, float, float),
+                        mat: integer, part: integer, posts: integer = 3) {
+  (ax, ay, af, at) = a;
+  (bx, by, bf, bt) = b;
+  l = sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)) ?? 0.0;
+  if l < 0.001 { return; }
+  ux = (bx - ax) / l ?? 1.0;
+  uy = (by - ay) / l ?? 0.0;
+  foot = fn(t: float) -> float { af + (bf - af) * t / l ?? af };
+  top = fn(t: float) -> float { at + (bt - at) * t / l ?? at };
+  hp = BAL_POST * 0.5;
+  // the posts
+  if posts % 2 == 1 { beam(q, ax, ay, ux, uy, (0.0 - hp, hp), (0.0 - hp, hp), (foot(0.0 - hp), top(0.0 - hp)), (foot(hp), top(hp)), mat, part); }
+  if posts >= 2 { beam(q, ax, ay, ux, uy, (l - hp, l + hp), (0.0 - hp, hp), (foot(l - hp), top(l - hp)), (foot(l + hp), top(l + hp)), mat, part); }
+  // the rails between them
+  t0 = if posts % 2 == 1 { hp } else { 0.0 };
+  t1 = if posts >= 2 { l - hp } else { l };
+  hh = BAL_HAND * 0.5;
+  hb = BAL_BASE * 0.5;
+  beam(q, ax, ay, ux, uy, (t0, t1), (0.0 - hh, hh), (top(t0) - BAL_HAND_HIGH, top(t0)), (top(t1) - BAL_HAND_HIGH, top(t1)), mat, part);
+  beam(q, ax, ay, ux, uy, (t0, t1), (0.0 - hb, hb), (foot(t0), foot(t0) + BAL_BASE_HIGH), (foot(t1), foot(t1) + BAL_BASE_HIGH), mat, part);
+  // the balusters, evenly spaced between the posts
+  open = t1 - t0;
+  n = round(open / BAL_PITCH) as integer ?? 0;
+  if n < 1 { return; }
+  hs = BAL_SIDE * 0.5;
+  for i in 0..n {
+    c = t0 + ((i as float) + 0.5) * open / (n as float) ?? 0.0;
+    lo = foot(c) + BAL_BASE_HIGH * 0.5;
+    hi = top(c) - BAL_HAND_HIGH * 0.5;
+    if hi > lo { hex_edge::box_add(q, ax, ay, ux, uy, c - hs, c + hs, 0.0 - hs, hs, lo, hi, mat, part); }
+  }
+}

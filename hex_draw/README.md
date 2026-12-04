@@ -43,7 +43,7 @@ the ground, a roof or a floor alike.  The library's own kinds are `door_kind`, `
 in `tests/04-details.loft`, `tests/05-stair.loft` and `tests/06-ladder.loft`.
 
 A stair (`stair_kind`) goes down through a floor: it cuts its well from that floor, and draws its steps,
-the slab under them, a guard along its open side and a rail across the well's far end.  Its steps are
+the slab under them, and a balustrade along the well's open side and far end and down its steps.  Its steps are
 whole (`stair_steps`: as near `STAIR_RISE` as whole steps come, adding up to its drop and its run
 exactly), and every step's front edge lies on one slope from the floor at its top to the floor at its
 foot.  That slope is where a walk stands (`stair_height_at`): never under a step's top and at most a
@@ -51,8 +51,15 @@ rise over it, so a first-person walk glides down the steps it sees.
 
 A ladder (`ladder_kind`) goes up through the floor over it, standing flat against a wall: it cuts that
 floor's hatch, and draws its two rails (standing `LADDER_RAIL` over the hatch to hold on by), its rungs
-`LADDER_RUNG` apart, and a rail round the hatch's open sides.  Its rails and rungs are
+`LADDER_RUNG` apart, and a balustrade round the hatch's open sides.  Its rails and rungs are
 `PART_ITEM_CLIMB`: a walk passes them (`hex_walk::walk_stretches` is told to) and climbs instead.
+
+A guard you can see through is a balustrade (`balustrade_quads`): from one point of the plan to
+another, its foot and its top each a straight line, so it stands level by a floor's edge or rakes
+along a stair.  It has a post at either end or both (`posts`), a handrail whose top is its top, a
+rail on its foot, and upright balusters between them, evenly spaced at most `BAL_PITCH` apart — and
+nothing over its top line.  Its sizes are the `BAL_*` constants; worked by hand in
+`tests/08-balustrade.loft`.
 
 ## A building's shell
 

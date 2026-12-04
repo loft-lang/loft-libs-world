@@ -82,13 +82,20 @@ fn test_a_stair_shows_its_steps_every_front_edge_on_the_slope() {
 
 fn test_its_slab_hangs_under_its_steps_its_guard_from_the_foot_to_a_rail_s_height() {
   // the slab's top through the risers' feet, 2.4 - 0.184615 at x = 0 down to 0 at x = 12 * 0.263846; its
-  // underside 0.15 lower: from 2.065385 to -0.15.  The guard along y 0.65 .. 0.75 from 0 to 3.3.
+  // underside 0.15 lower: from 2.065385 to -0.15.  The guard a balustrade down the middle of the band
+  // y 0.65 .. 0.75 (@FR-HD-Balustrade): its posts 0.07 square round y 0.7 (before the far end's at x
+  // 3.38, which crosses the well), from the floor at its foot to
+  // a rail's height over its top, 0 to 3.3.  Raked along the steps, its handrail's top is a rail's
+  // height over the walk's slope (2.4 - 0.699708 x): where its foot reaches the floor at the foot, the
+  // slab's underside meeting it at x = (2.4 - 0.184615 - 0.15) / 0.699708 = 2.951779, the rail is at
+  // 0.184615 + 0.15 + 0.9 = 1.234615 — and no corner of it under 2.4 stands over that slope's rail.
   q = built().do_quads;
   lo = 1000.0;
   hi = -1000.0;
   glo = 1000.0;
   ghi = -1000.0;
   gy = 1000.0;
+  raked = false;
   for i in 0..q.qd_n {
     for k in 0..4 {
       y = q.qd_xyz[i * 12 + k * 3 + 1] ?? 0.0;
@@ -99,12 +106,16 @@ fn test_its_slab_hangs_under_its_steps_its_guard_from_the_foot_to_a_rail_s_heigh
       } else if (q.qd_mat[i] ?? 0) == 8 && y > 0.6 {
         if z < glo { glo = z; }
         if z > ghi { ghi = z; }
-        if y < gy { gy = y; }
+        x = q.qd_xyz[i * 12 + k * 3] ?? 0.0;
+        if y < gy && x < 3.3 { gy = y; }
+        if z < 2.4 - EPS { assert(z <= 2.4 - 0.6997084548104956 * x + 0.9 + EPS, "the raked guard under its rail at x {x}: {z}"); }
+        if near(x, 2.951779) && near(z, 1.234615) { raked = true; }
       }
     }
   }
   assert(near(lo, -0.15) && near(hi, 2.4 - RISE), "the slab from -0.15 to its top 2.215385: {lo} .. {hi}");
-  assert(near(glo, 0.0) && near(ghi, 3.3) && near(gy, 0.65), "the guard from 0 to 3.3, its face at y 0.65: {glo} .. {ghi}, {gy}");
+  assert(near(glo, 0.0) && near(ghi, 3.3) && near(gy, 0.665), "the guard from 0 to 3.3, its posts' face at y 0.665: {glo} .. {ghi}, {gy}");
+  assert(raked, "the raked handrail at 1.234615 where its foot reaches the floor");
 }
 
 fn test_it_opens_its_well_in_its_own_floor_only() {

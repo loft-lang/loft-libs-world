@@ -21,6 +21,7 @@
 use hex_field::*;
 use hex_edge;
 use hex_roof;
+use balustrade::*;
 use hex_way;
 
 /// What a detail stands on.
@@ -272,8 +273,8 @@ pub fn chimney_kind() -> DetailKind { DetailKind { dk_name: "chimney", dk_reach:
 // --- a stair ---
 
 /// A stair's rise aimed at (its steps come as near it as whole steps do), the thickness of its slab
-/// under its steps, its guard's thickness, and how high its guard and the rail across its well's far
-/// end stand over the floor it goes down from.
+/// under its steps, the width of the band its guard stands in, and how high that guard stands over
+/// the floor it goes down from and over its steps.
 pub const STAIR_RISE = 0.18;
 pub const STAIR_WAIST = 0.15;
 pub const STAIR_GUARD = 0.1;
@@ -342,7 +343,7 @@ fn face_quads(q: hex_edge::Quads, pts: const vector<float>, mat: integer, part: 
   }
 }
 
-// Its steps, the slab under them, its guard and the rail across its well's far end.
+// Its steps, the slab under them, and its guard: a balustrade along the well and down its steps.
 fn stair_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const Placed, _i: integer, out: DetailOut) {
   (n, r, g) = stair_steps(p.pd_h, p.pd_d);
   hw = p.pd_w * 0.5;
@@ -386,29 +387,63 @@ fn stair_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const 
       at += m * 3;
     }
   }
-  // its guard along its left side, from the floor at its foot to a rail's height over its top; a rail
-  // across the well's far end (`box_add`'s across runs to the right of its along: the left is its negative)
-  hex_edge::box_add(q, p.pd_x, p.pd_y, p.pd_nx, p.pd_ny, 0.0, p.pd_d, 0.0 - hw, STAIR_GUARD - hw,
-                    p.pd_z - p.pd_h, p.pd_z + STAIR_RAIL, p.pd_mat2, PART_ITEM_SIDE);
-  hex_edge::box_add(q, p.pd_x, p.pd_y, p.pd_nx, p.pd_ny, p.pd_d - STAIR_GUARD, p.pd_d, STAIR_GUARD - hw, hw,
-                    p.pd_z - STAIR_WAIST, p.pd_z + STAIR_RAIL, p.pd_mat2, PART_ITEM_SIDE);
+  // its guard, a balustrade (@FR-HD-Balustrade) down the middle of the band left of its walk: level
+  // along the well's side and across its far end at a rail's height over the floor it goes down from,
+  // and raked along the steps, its top a rail's height over the walk's slope and its foot the slab's
+  // underside — each kept between the floor at the foot and the floor at the top, so it comes in
+  // pieces where one of them takes over
+  sg = hw - STAIR_GUARD * 0.5;
+  e = p.pd_d - STAIR_GUARD * 0.5;
+  k = p.pd_h / p.pd_d ?? 0.0;
+  top = p.pd_z + STAIR_RAIL;
+  // the far end's rails run from the side's corner post to a post against the wall on the right
+  hp = BAL_POST * 0.5;
+  ea = stair_point(p, 0.0, sg, 0.0);
+  eb = stair_point(p, e, sg, 0.0);
+  ef = stair_point(p, e, sg - hp, 0.0);
+  ec = stair_point(p, e, hp - hw, 0.0);
+  balustrade_quads(q, (ea.0, ea.1, p.pd_z, top), (eb.0, eb.1, p.pd_z, top), p.pd_mat2, PART_ITEM_SIDE);
+  balustrade_quads(q, (ef.0, ef.1, p.pd_z, top), (ec.0, ec.1, p.pd_z, top), p.pd_mat2, PART_ITEM_SIDE, 2);
+  foot = fn(t: float) -> float {
+    z = p.pd_z - r - k * t - STAIR_WAIST;
+    if z < p.pd_z - p.pd_h { p.pd_z - p.pd_h } else { z }
+  };
+  rake = fn(t: float) -> float {
+    z = p.pd_z - k * t + STAIR_RAIL;
+    if z > p.pd_z { p.pd_z } else { z }
+  };
+  cuts = [0.0, e];
+  if k > 0.0 {
+    for c in [STAIR_RAIL / k ?? 0.0, (p.pd_h - r - STAIR_WAIST) / k ?? 0.0] {
+      if c > 0.0 && c < e { cuts += [c]; }
+    }
+  }
+  cuts.sort_by(fn(c: float) -> float { c });
+  for j in 0..len(cuts) - 1 {
+    t0 = cuts[j] ?? 0.0;
+    t1 = cuts[j + 1] ?? 0.0;
+    if t1 - t0 < 0.001 { continue; }
+    pa = stair_point(p, t0, sg, 0.0);
+    pb = stair_point(p, t1, sg, 0.0);
+    posts = (if j == 0 { 1 } else { 0 }) + (if j == len(cuts) - 2 { 2 } else { 0 });
+    balustrade_quads(q, (pa.0, pa.1, foot(t0), rake(t0)), (pb.0, pb.1, foot(t1), rake(t1)), p.pd_mat2, PART_ITEM_SIDE, posts);
+  }
 }
 
 /// A stair down through a floor (`ON_GROUND`): placed at the middle of its top end (`pd_x`, `pd_y`) in
 /// the floor at `pd_z`, going down along (`pd_nx`, `pd_ny`) `pd_h` over `pd_d`, `pd_w` wide, its right
 /// side against a wall.  It cuts its well from that floor (`do_holes`); it adds its steps (`stair_steps`,
-/// `pd_mat`), the slab under them, a guard along its left side and a rail across the well's far end
-/// (`pd_mat2`).  A walk on it stands where `stair_height_at` says.
+/// `pd_mat`), the slab under them, and a balustrade (`balustrade_quads`, `pd_mat2`) along the well's
+/// left side and far end and raked down its steps.  A walk on it stands where `stair_height_at` says.
 pub fn stair_kind() -> DetailKind { DetailKind { dk_name: "stair", dk_reach: 4.0, dk_cut: stair_cut, dk_add: stair_add } }
 
 // --- a ladder ---
 
-/// A ladder's rungs apart, how long its hatch runs along the wall, how high its rails stand over the
-/// hatch to hold on by (and the rail round the hatch), and that rail's thickness.
+/// A ladder's rungs apart, how long its hatch runs along the wall, and how high its rails stand over
+/// the hatch to hold on by (and the balustrade round the hatch).
 pub const LADDER_RUNG = 0.3;
 pub const LADDER_HATCH = 1.0;
 pub const LADDER_RAIL = 0.9;
-pub const LADDER_RAIL_THICK = 0.05;
 /// The part of what is climbed and not walked into: a ladder's rails and rungs.  A walk passes it
 /// (`hex_walk::walk_stretches` is told to) and climbs it instead.
 pub const PART_ITEM_CLIMB = 24;
@@ -426,7 +461,7 @@ fn ladder_cut(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const
 }
 
 // Its two rails, up to a rail's height over the hatch; its rungs `LADDER_RUNG` apart up to the floor
-// over it; and the rail round the hatch's three open sides.
+// over it; and a balustrade round the hatch's three open sides.
 fn ladder_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const Placed, _i: integer, out: DetailOut) {
   q = out.do_quads;
   hw = p.pd_w * 0.5;
@@ -440,13 +475,21 @@ fn ladder_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const
     hex_edge::box_add(q, p.pd_x, p.pd_y, p.pd_nx, p.pd_ny, 0.01, 0.05, 0.05 - hw, hw - 0.05, z - 0.02, z + 0.02, p.pd_mat, PART_ITEM_CLIMB);
     z += LADDER_RUNG;
   }
-  // the hatch's rail: along its two sides out from the wall and across its far end
-  hh = LADDER_HATCH * 0.5;
-  far = p.pd_d;
-  th = LADDER_RAIL_THICK;
-  hex_edge::box_add(q, p.pd_x, p.pd_y, p.pd_nx, p.pd_ny, 0.0, far, 0.0 - hh - th, 0.0 - hh, top, top + LADDER_RAIL, p.pd_mat2, PART_ITEM_SIDE);
-  hex_edge::box_add(q, p.pd_x, p.pd_y, p.pd_nx, p.pd_ny, 0.0, far, hh, hh + th, top, top + LADDER_RAIL, p.pd_mat2, PART_ITEM_SIDE);
-  hex_edge::box_add(q, p.pd_x, p.pd_y, p.pd_nx, p.pd_ny, far, far + th, 0.0 - hh - th, hh + th, top, top + LADDER_RAIL, p.pd_mat2, PART_ITEM_SIDE);
+  // the hatch's guard, a balustrade (@FR-HD-Balustrade) on the floor along its two sides out from
+  // the wall and across its far end: its posts stand outside the hatch, the first ones against the
+  // wall, and the rails across the far end run between the corner posts
+  hp = BAL_POST * 0.5;
+  ho = LADDER_HATCH * 0.5 + hp;
+  far = p.pd_d + hp;
+  rail = top + LADDER_RAIL;
+  for sd in [-1.0, 1.0] {
+    w = stair_point(p, hp, sd * ho, 0.0);
+    f = stair_point(p, far, sd * ho, 0.0);
+    balustrade_quads(q, (w.0, w.1, top, rail), (f.0, f.1, top, rail), p.pd_mat2, PART_ITEM_SIDE);
+  }
+  f0 = stair_point(p, far, hp - ho, 0.0);
+  f1 = stair_point(p, far, ho - hp, 0.0);
+  balustrade_quads(q, (f0.0, f0.1, top, rail), (f1.0, f1.1, top, rail), p.pd_mat2, PART_ITEM_SIDE, 0);
 }
 
 // @FR-HD-Ladder: a ladder climbs to the floor over it through the hatch it cuts
@@ -454,6 +497,6 @@ fn ladder_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const
 /// middle of its foot on the wall's face at (`pd_x`, `pd_y`), climbed from the side (`pd_nx`, `pd_ny`)
 /// the wall faces, `pd_w` wide, up `pd_h` to the floor over it.  It cuts that floor's hatch, from the
 /// wall `pd_d` out and `LADDER_HATCH` along it (`do_holes`); it adds its two rails, standing
-/// `LADDER_RAIL` over the hatch to hold on by, its rungs (`pd_mat`, part `PART_ITEM_CLIMB`), and a rail
-/// round the hatch's three open sides (`pd_mat2`).
+/// `LADDER_RAIL` over the hatch to hold on by, its rungs (`pd_mat`, part `PART_ITEM_CLIMB`), and a
+/// balustrade round the hatch's three open sides (`pd_mat2`).
 pub fn ladder_kind() -> DetailKind { DetailKind { dk_name: "ladder", dk_reach: 2.0, dk_cut: ladder_cut, dk_add: ladder_add } }
