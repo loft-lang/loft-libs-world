@@ -30,10 +30,11 @@ A building's details — a door, a window, a gable over a door, a chimney, and a
 over a door, a pillar under a beam, stairs with rails) — are routines placed on a wall, a roof, the
 ground or standing as items (`src/details.loft`).  A kind is a name, how far it reads, and two
 routines: `dk_cut` answers what it takes from the meshes round it (a wall's opening as a `hex_edge`
-feature, a roof's gap as a `hex_roof` detail) and the anchors it offers; `dk_add` answers its faces.
+feature, a roof's gap as a `hex_roof` detail, a floor's opening — a stair's well, a hatch — as a face
+at that floor's height) and the anchors it offers; `dk_add` answers its faces.
 
 `details_cut` asks every placed detail for its cuts, the caller draws its walls and roofs with them
-(`out.do_features`, `out.do_roof`), then `details_add` asks for the faces (`out.do_quads`).  No detail
+(`out.do_features`, `out.do_roof`, and each floor less `out.do_holes` by `hex_roof::roof_plane_faces`), then `details_add` asks for the faces (`out.do_quads`).  No detail
 edits another's mesh; it reads another only through the anchors in the context — a lamp hangs from a
 door's `"head"`.  The surface under a point is the caller's routine, an argument of the composition passed
 to every kind's routines, so it may capture the caller's ground and roofs, and an item adheres to

@@ -99,7 +99,9 @@ pub struct DetailCtx {
 }
 
 /// Where details write: the faces they add, the wall openings they cut (a host's `hex_edge` features),
-/// the roof's gaps they cut (its `hex_roof` details), the anchors they offer; and, a placed detail at a
+/// the roof's gaps they cut (its `hex_roof` details), the floors' openings they cut (a stair's well, a
+/// hatch: each a convex face at the height of the floor it opens, which the caller cuts from that floor
+/// with `hex_roof::roof_plane_faces`), the anchors they offer; and, a placed detail at a
 /// time, its feature and its roof detail (-1 for none) and the first of its faces (they run to the next
 /// detail's first, the last to `do_quads.qd_n`) — so a caller lays its pictures, or names what it points
 /// at, a detail at a time.
@@ -107,6 +109,7 @@ pub struct DetailOut {
   pub do_quads: hex_edge::Quads,
   pub do_features: hex_edge::Features,
   pub do_roof: hex_roof::RoofDetails,
+  pub do_holes: hex_roof::RoofFaces,
   pub do_anchors: vector<Anchor>,
   pub do_feature: vector<integer>,
   pub do_roof_detail: vector<integer>,
@@ -126,6 +129,7 @@ pub struct DetailKind {
 /// Empty buffers.
 pub fn detail_out_new() -> DetailOut {
   DetailOut { do_quads: hex_edge::quads_new(), do_features: hex_edge::features_new(), do_roof: hex_roof::roof_details_new(),
+              do_holes: hex_roof::RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] },
               do_anchors: [], do_feature: [], do_roof_detail: [], do_quad_from: [] }
 }
 
@@ -140,7 +144,8 @@ pub fn placed(kind: integer, on: integer, x: float, y: float, z: float, nx: floa
 pub fn cuts_nothing(_c: const DetailCtx, _under: fn(float, float) -> Surface, _p: const Placed, _i: integer, _out: DetailOut) {}
 
 /// The first pass: every placed detail's cuts and anchors, in order; the anchors are then in the
-/// context for the second.  The caller draws the hosts with `out.do_features` and `out.do_roof`.
+/// context for the second.  The caller draws the hosts with `out.do_features`, `out.do_roof` and
+/// `out.do_holes`.
 pub fn details_cut(kinds: const vector<DetailKind>, ctx: DetailCtx, under: fn(float, float) -> Surface, ds: const vector<Placed>, out: DetailOut) {
   out.do_feature = [for _ in ds { -1 }];
   out.do_roof_detail = [for _ in ds { -1 }];

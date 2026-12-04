@@ -1166,6 +1166,120 @@ pub fn roof_detail_faces(t: const Track, peak: float, slope: float, details: con
   out
 }
 
+// @FR-HR-Plane: a plane's faces cover its outline less its holes, every two faces meeting edge to edge
+/// A plane's faces (`fit` a `ROOF_PLANE`, or any fit — its height is `roof_eval`'s) over the outline
+/// (`xs`, `ys`, either way round), less every hole lying on it: a floor and its openings — a stair's
+/// well, a hatch — or a stair's slope, a roof of a single pitch.  `holes` are faces too, convex, their
+/// corners at the plane's height where they open it (a hole elsewhere is another plane's).  The outline
+/// is cut by every hole edge's line, so faces either side of a cut meet along whole edges: give the
+/// answer to `roof_thickness_faces` and a band closes each hole's sides and the outline, and nothing
+/// between two faces.  A convex outline with no hole on it answers itself, one face; segment 0, side 1.
+pub fn roof_plane_faces(fit: RoofFit, xs: const vector<float>, ys: const vector<float>,
+                        holes: const RoofFaces = RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] }) -> RoofFaces {
+  out = RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] };
+  // the holes on this plane: where each starts in `holes`, and its edges' lines as a x + b y = c
+  on: vector<integer> = [];
+  la: vector<float> = [];
+  lb: vector<float> = [];
+  lc: vector<float> = [];
+  at = 0;
+  for h in 0..len(holes.rfc_n) {
+    n = holes.rfc_n[h] ?? 0;
+    flat = n >= 3;
+    for k in 0..n {
+      c = at + k * 3;
+      d = (holes.rfc_xyz[c + 2] ?? 0.0) - roof_eval(fit, holes.rfc_xyz[c] ?? 0.0, holes.rfc_xyz[c + 1] ?? 0.0);
+      if d > 0.01 || d < -0.01 { flat = false; }
+    }
+    if flat {
+      on += [at];
+      for k in 0..n {
+        a = at + k * 3;
+        b = at + ((k + 1) % n ?? 0) * 3;
+        ax = holes.rfc_xyz[a] ?? 0.0; ay = holes.rfc_xyz[a + 1] ?? 0.0;
+        bx = holes.rfc_xyz[b] ?? 0.0; by = holes.rfc_xyz[b + 1] ?? 0.0;
+        if (bx - ax) * (bx - ax) + (by - ay) * (by - ay) < 0.000000000001 { continue; }
+        la += [ay - by]; lb += [bx - ax]; lc += [(ay - by) * ax + (bx - ax) * ay];
+      }
+    }
+    at += n * 3;
+  }
+  // the outline whole when it is convex, else by its ears; every piece cut by every line
+  pieces: vector<RoofPoly> = [];
+  if poly_convex(xs, ys) { pieces += [RoofPoly { px: [for x in xs { x }], py: [for y in ys { y }] }]; } else { pieces = poly_ears(xs, ys); }
+  for k in 0..len(la) {
+    next: vector<RoofPoly> = [];
+    for pc in pieces {
+      for keep in [1.0, -1.0] {
+        part = poly_cut(pc, la[k] ?? 0.0, lb[k] ?? 0.0, lc[k] ?? 0.0, keep);
+        if len(part.px) >= 3 && (poly_area2(part.px, part.py) > 0.000001 || poly_area2(part.px, part.py) < -0.000001) { next += [part]; }
+      }
+    }
+    pieces = next;
+  }
+  for pc in pieces {
+    n = len(pc.px);
+    mx = 0.0;
+    my = 0.0;
+    for k in 0..n {
+      mx += (pc.px[k] ?? 0.0) / (n as float) ?? 0.0;
+      my += (pc.py[k] ?? 0.0) / (n as float) ?? 0.0;
+    }
+    open = false;
+    for h0 in on { if in_face(holes, h0, mx, my) { open = true; } }
+    if open { continue; }
+    ccw = poly_area2(pc.px, pc.py) > 0.0;
+    out.rfc_n += [n];
+    for k in 0..n {
+      m = if ccw { k } else { n - 1 - k };
+      x = pc.px[m] ?? 0.0;
+      y = pc.py[m] ?? 0.0;
+      out.rfc_xyz += [x, y, roof_eval(fit, x, y)];
+    }
+    out.rfc_seg += [0];
+    out.rfc_side += [1];
+  }
+  out
+}
+
+// Whether the outline turns one way at every corner.
+fn poly_convex(xs: const vector<float>, ys: const vector<float>) -> boolean {
+  n = len(xs);
+  if n < 3 { return false; }
+  pos = false;
+  neg = false;
+  for i in 0..n {
+    j = (i + 1) % n ?? 0;
+    k = (i + 2) % n ?? 0;
+    cr = ((xs[j] ?? 0.0) - (xs[i] ?? 0.0)) * ((ys[k] ?? 0.0) - (ys[j] ?? 0.0)) - ((ys[j] ?? 0.0) - (ys[i] ?? 0.0)) * ((xs[k] ?? 0.0) - (xs[j] ?? 0.0));
+    if cr > 0.000000001 { pos = true; }
+    if cr < -0.000000001 { neg = true; }
+  }
+  !(pos && neg)
+}
+
+// Whether (x, y) lies inside the convex face starting at `at` in `rf` (on the plan, either way round).
+fn in_face(rf: const RoofFaces, at: integer, x: float, y: float) -> boolean {
+  // the face's number: the one starting at `at`
+  n = 0;
+  s = 0;
+  for f in 0..len(rf.rfc_n) {
+    if s == at { n = rf.rfc_n[f] ?? 0; }
+    s += (rf.rfc_n[f] ?? 0) * 3;
+  }
+  pos = false;
+  neg = false;
+  for k in 0..n {
+    a = at + k * 3;
+    b = at + ((k + 1) % n ?? 0) * 3;
+    ax = rf.rfc_xyz[a] ?? 0.0; ay = rf.rfc_xyz[a + 1] ?? 0.0;
+    cr = ((rf.rfc_xyz[b] ?? 0.0) - ax) * (y - ay) - ((rf.rfc_xyz[b + 1] ?? 0.0) - ay) * (x - ax);
+    if cr > 0.000000001 { pos = true; }
+    if cr < -0.000000001 { neg = true; }
+  }
+  n >= 3 && !(pos && neg)
+}
+
 /// The segment `roof_thickness_faces` gives a face's underside, and a band along an open edge.
 pub const ROOF_UNDER = -2;
 pub const ROOF_EDGE  = -3;
