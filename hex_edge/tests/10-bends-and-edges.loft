@@ -203,3 +203,24 @@ fn test_a_doorway_up_a_storey_is_no_way_through_at_the_ground() {
     assert(edge_mat(e, nq, nr, nb_q(nq, nr, nd), nb_r(nq, nr, nd)) == want, "foot {foot}: north is {want}");
   }
 }
+
+// On an arc a wall's range may start anywhere and run a turn, so an opening may lie past ±πr
+// (`wall_quads` takes it there): a door at 45° on the ring of radius 4.1 m, stated a turn on or a
+// turn back (45° ± 360° along), opens on the plan exactly the edges it opens stated at 45°.
+fn test_an_opening_past_the_seam_opens_its_edges() {
+  u = 0.8660254037844386;
+  sets: vector<EdgeSet> = [];
+  for turns in [0.0, 1.0, -1.0] {
+    sf = surfaces_new();
+    f = features_new();
+    id = surf_arc(sf, 0.0, 0.0, 4.1);
+    t = (PI * 0.25 + turns * 2.0 * PI) * 4.1;
+    _ = feature_add(f, id, t - 0.6, t + 0.6, 0.0, 2.6, FEAT_DOOR, 2);
+    e = edgeset_new(-10, -10, 21, 21);
+    _ = edges_surface(e, sf, id, -4.1 * PI, 4.1 * PI, 1, u);
+    hits = apply_features(e, sf, f, -10, -10, 21, 21, u, 0.0);
+    assert(hits > 0, "{turns} turns on: the door opens edges, got {hits}");
+    sets += [e];
+  }
+  assert(edgeset_equal(sets[0]!, sets[1]!) && edgeset_equal(sets[0]!, sets[2]!), "the same edges, a turn on or back");
+}

@@ -505,11 +505,16 @@ pub fn apply_features(e: EdgeSet, sf: Surfaces, f: Features,
         if sid > 0 {
           (ex, ey) = edge_point(q, r, nq, nr);
           // the parameter and the interval in whole 1/1024ths, the ends counted in
-          t = q1024(surf_param(sf, sid, ex * unit, ey * unit));
+          tp = surf_param(sf, sid, ex * unit, ey * unit);
+          arc = (sf.sf_kind[sid] ?? 0) == 2;
+          turn = 2.0 * PI * (sf.sf_c[sid] ?? 0.0);
           for i in 0..f.fe_n {
             if (f.fe_surf[i] ?? -1) == sid && (f.fe_z0[i] ?? 0.0) <= foot {
-              lo = q1024(f.fe_s0[i] ?? 0.0);
+              s0 = f.fe_s0[i] ?? 0.0;
+              lo = q1024(s0);
               hi = q1024(f.fe_s1[i] ?? 0.0);
+              // on an arc an opening may lie past ±πr, where a wall's range runs on (`wall_quads`)
+              t = q1024(if arc { turn_into(tp, s0, turn) } else { tp });
               if t >= lo && t <= hi {
                 // Through the accessor rather than an index this loop already holds: the
                 // library keeps its layout private, and one extra index computation per
@@ -829,12 +834,7 @@ pub fn edges_surface(e: EdgeSet, sf: const Surfaces, surf: integer, s0: float, s
         if !(sa < 0 && sb >= 0) { continue; }
         (ex, ey) = edge_point(q, r, nq, nr);
         t = surf_param(sf, surf, ex * unit, ey * unit);
-        if kind == 2 {
-          for _ in 0..3 {
-            if t < s0 { t += turn; }
-            if t >= s0 + turn { t -= turn; }
-          }
-        }
+        if kind == 2 { t = turn_into(t, s0, turn); }
         if q1024(t) < q1024(s0) || q1024(t) > q1024(s1) { continue; }
         edge_block_arb(e, sf, q, r, nq, nr, surf, mat, unit);
         n += 1;
@@ -842,6 +842,17 @@ pub fn edges_surface(e: EdgeSet, sf: const Surfaces, surf: integer, s0: float, s
     }
   }
   n
+}
+
+// A measure along an arc, `turn` round, brought by whole turns to s0 or the turn past it: a range on
+// an arc may start anywhere and run a turn (`wall_quads`, `edges_surface`, `apply_features`).
+fn turn_into(t: float, s0: float, turn: float) -> float {
+  v = t;
+  for _ in 0..3 {
+    if v < s0 { v += turn; }
+    if v >= s0 + turn { v -= turn; }
+  }
+  v
 }
 
 // Which side of a surface a point lies, in whole 1/1024ths: of a line (its normal's side +), of a
