@@ -27,6 +27,15 @@ Beside `hex_field` (cell sets and their outlines), `hex_way` (centrelines) and `
   openings' reveals; a door as a frame and a leaf turned open, a window as a frame, glazing
   bars, glass and two sills.  `Quads` names each quad's material and part (`PART_*`), never a
   picture.  Worked by hand in `tests/03-wall-quads.loft`.
+- The vocabulary a building's details are built from (the design: `COMPOSITION.md` at the
+  repository's root): a `Frame` (a detail's origin and way: `x` along, `y` to its left, `z` up);
+  `run_add`, a section carried along a path, upright and mitred where it turns — a rail, a sill, a
+  coping, a cornice, a gutter, a string course round a building; `prism_add`, a plan from its foot
+  to its top, each corner's own — a post, a column, a chimney on a slope; `face_add`, any flat
+  polygon, hollow ones too; `stations_along`, points evenly spaced along a path — posts, balusters,
+  dentils.  Each closes its own solid, so `quads_compose` takes away the faces between two that
+  touch, and `quads_overlaps` finds what still lies in one place.  Worked by hand in
+  `tests/06-vocabulary.loft` and `tests/05-overlaps.loft`.
 
 A guide: [docs/01-getting-started.loft](docs/01-getting-started.loft).
 

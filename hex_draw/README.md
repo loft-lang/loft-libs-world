@@ -42,6 +42,17 @@ the ground, a roof or a floor alike.  The library's own kinds are `door_kind`, `
 `gable_kind`, `chimney_kind`, `stair_kind` and `ladder_kind`; worked by hand, with a kind a game writes,
 in `tests/04-details.loft`, `tests/05-stair.loft` and `tests/06-ladder.loft`.
 
+**Writing a kind.**  A kind's routines place `hex_edge`'s vocabulary in a frame of their own —
+runs, prisms, faces, stations — and no geometry of their own; the chimney is one prism, the coped
+gable two runs and three prisms.  A kind names its parameters (`dk_params`: `param(name, default,
+least, most)`) and its materials (`dk_mats`); a placed detail sets them by name (`detail_set`,
+`detail_set_mat`), and its routines read every parameter in `pd_v`, a default where none was given,
+each held to its range — the gable's coping is `cope_high`, `cope_out` and `kneeler`.
+`details_check` runs placed details as the composition does and answers a line for each rule a kind
+breaks: a face past its reach, a face of no area, two of its faces in one place once its own are
+composed, a parameter past its range (@FR-HD-Check; `tests/09-check.loft`).  A game checks its own
+kinds with it as the library checks its.
+
 A stair (`stair_kind`) goes down through a floor: it cuts its well from that floor, and draws its steps,
 the slab under them, and a balustrade along the well's open side and far end and down its steps.  Its steps are
 whole (`stair_steps`: as near `STAIR_RISE` as whole steps come, adding up to its drop and its run

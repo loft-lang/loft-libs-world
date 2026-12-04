@@ -165,7 +165,7 @@ What every kind repeats today (the library's nine kinds and the game's four):
 - **stations** (`stations_along`) — points evenly spaced along a path, as near a pitch apart as a whole
   number of them comes: balusters, posts, dentils, crenels, the cames of leaded glass.
 
-**The check** (`hex_draw::detail_check`) — one call runs a kind, the library's or a game's, on a placed
+**The check** (`hex_draw::details_check`) — one call runs a kind, the library's or a game's, on a placed
 detail and answers what it breaks: a face reaching past the kind's reach, a face of no area, and faces
 in one place once composed.  A kind's test is that call; a game checks its own kinds with it.
 
@@ -192,7 +192,10 @@ twice, and the census of every house at zero for what the step covers.
    picture frames) waits, and so does the fence's gate.
 5. **P5** — opening profiles; the leaded transom windows are its first user.
 6. **The vocabulary** — `Frame`, runs, prisms, faces and stations in `hex_edge`; `hex_draw`'s three
-   polygon routines become `face_add`, and the library's kinds are written in it.
-7. **The check** — `detail_check`, run over every kind of the library and of the game.
-8. **P6** — named parameters and materials per kind, then one walk list and the parts registered once;
-   a visible change for anyone who places details (`hex_draw::Placed`).
+   polygon routines are `face_add`.  *Done; the chimney and the coped gable are written in it (same
+   faces: the shots byte-identical).*  The stair, the ladder and the balustrade wait.
+7. **The check** — `details_check`.  *Done, over every kind of the library; it found the coped
+   gable's four faces of no area.*  The game's kinds wait for the game to call it.
+8. **P6** — named parameters and materials per kind.  *Done: `Param`, `detail_set`,
+   `detail_set_mat`; the coping's sizes are the first parameters.*  One walk list and the parts
+   registered once wait.
