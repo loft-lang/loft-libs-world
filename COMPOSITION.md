@@ -8,7 +8,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 How `hex_edge`, `hex_draw`, `hex_roof` and `hex_walk` build a house out of pieces — walls, floors,
 frames, leaves, stairs, roofs — and the primitives that keep the whole correct as more architectural
 details are added.  A design: the invariant first, then the ways the drawing breaks it today, then the
-primitives, then the order of work.  Status per primitive in § Order of work.
+primitives, then where a shape comes from (§ Where a shape comes from — no fixed geometry), then the
+order of work.  Status per primitive in § Order of work.
 
 ## The invariant
 
@@ -36,8 +37,8 @@ lists them by what the two faces are.
 
 ## What broke it — the census before composing
 
-Measured 2026-12-04, before steps 2–4: house 8 of Orbury 256 pairs (32 kinds), house 4 224 (16), the
-second house 503 (34).  Every kind comes from one of two mechanisms.
+Before composing, the census read hundreds of pairs a house (counts in `COMPOSITION-history.md`).
+Every kind comes from one of two mechanisms.
 
 **1. Every routine draws its pieces closed, and puts them flush against their neighbours** (back to
 back) — physically fine, things touch, but the faces between them are drawn:
@@ -194,6 +195,65 @@ in one place once composed.  A kind's test is that call; a game checks its own k
 a placed detail carries a value for each, so an editor can list them and a kind reads its own by name
 instead of borrowing `pd_d`.
 
+## Where a shape comes from — no fixed geometry
+
+**No shape is code.**  A library or a game holds OPERATIONS — what turns a drawing into a solid, fits
+it to what it stands on and composes it with the rest — and every shape is authored data.  So a
+designer changes how the world looks by editing what was drawn, never by asking for code, and a
+library carries no style of its own.
+
+**Two sources, one system:**
+
+| Source | For | What the designer edits |
+|---|---|---|
+| **A standard PNG** — the default | every shape a picture can carry: an outline, a section, a half-profile, a pattern | the PNG, in any editor: any size, true colour, its alpha the solid's edge (a soft edge a slope) |
+| **Shaped in the engine** | what is truly 3D: parts assembled in their own frames (a cart, a leaf on its hinge), a piece seated on a slope or a curve (a chimney through a roof, a fence on a hill), doubly curved forms | the shape in the engine's editor, saved as data like a PNG |
+
+The PNG is the source with every feature.  A format with less — 16 x 16 RGB565 pictures, a palette —
+is made FROM it, only to ship to a machine that needs it (`scene3d::add_picture` takes that form,
+`add_image` the PNG's), and is never what anyone edits.
+
+**The operators** — everything a kind does to a drawing:
+
+| Operator | A picture becomes | Examples | Where |
+|---|---|---|---|
+| extrude | a solid of a thickness, its clear pixels open | a gable's outline, a ladder, a railing, a leaf | `hex_edge::tile_add` |
+| sweep | a run with the picture as its section | a coping, a frame, a rail, a gutter, a cornice | `run_add`, its section from a picture: owed |
+| revolve | a solid turned round an axis from a half-profile | a wheel, a baluster, a chimney pot, a round tower | owed |
+| repeat | copies along a path, a whole number of them | steps, rungs, balusters, posts, crenels | `stations_along` |
+
+What places and moves a shape is not a shape and stays operations: the `Frame`, a seat (the surface a
+piece meets), a pose (P4).
+
+**How a picture fits** what it is placed on is part of the picture's data, because a seat is rarely
+its size: it **stretches** (a facade over its wall), **repeats** (rungs and steps keep their pitch), or
+**keeps its corners** and stretches or repeats its edges (a frame round an opening of any size).  Owed.
+
+**One record, one path.**  A kind is a record — its pictures and engine shapes, the operator and fit
+of each, its anchor, its parameters (P6) and materials — and whatever its source, it composes through
+`quads_compose` with its pictures in world-fixed frames (§ One frame a face), so the engine never
+knows where a shape came from and a seam between two sources shows nothing.  One kind may use both: a
+window shaped in the engine (its recess, its seat, its hinged casement) with a PNG for its frame's
+section and one for its glazing bars.
+
+**The measure.**  Every shape still written as code is owed to a PNG or to the engine: the sizes
+`BAL_*`, `COPE_*`, `STAIR_*`, `LADDER_*`, `FRAME_WIDTH` and the kinds built from them (balustrade,
+coping, stair, ladder, chimney, a feature's frame members), and a game's own coded kinds.  The list is
+what this reads, and it only shrinks:
+
+```sh
+grep -n "^ *\(pub \)\?const [A-Z_0-9]* = -\?[0-9]*\.[0-9]" \
+     hex_draw/src/details.loft hex_draw/src/balustrade.loft hex_edge/src/hex_edge.loft
+```
+
+It reads the files kinds live in; `COVER_WHOLE` and `COVER_NONE` are thresholds of an operator, not
+sizes of a shape.  A kind's own file joins the list when it is written.
+
+**At the scale of a hex** the same holds one level up: crawler's stencils (STENCILS.md, FORMS.md)
+write cell data only and one routine derives geometry and pictures from it; a cell names a kind, and
+below a hex the kind's pictures and engine shapes carry the shape.  Crawler's PROPS.md generators are
+kinds in this sense once their shapes leave the code.
+
 ## Order of work
 
 Each step keeps every house's shots byte-identical except where the census said a face was drawn
@@ -222,3 +282,7 @@ twice, and the census of every house at zero for what the step covers.
    registered once wait.
 9. **One frame a face** — `quad_picture`, `quads_lay`, `quad_copy`.  *Done; the game's three ways of
    laying a picture (the wall grid, a face's own edges, a leaf's frame) are one.*
+10. **No fixed geometry** (§ Where a shape comes from) — extrude (`tile_add`) and repeat are built,
+    and a PNG stands in the game with its own picture (`scene3d` `add_image`).  Sweep from a picture,
+    revolve, the fit of a picture, and the kind as a record wait; the first proof is a window that
+    uses both sources.
