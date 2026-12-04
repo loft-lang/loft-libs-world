@@ -1041,7 +1041,8 @@ fn strip_up(q: Quads, ox: float, oy: float, ux: float, uy: float, a: float, b: f
 /// measure), its - side from `in0` to `in1`: equal for a square end; for a wall that meets
 /// the next at a corner, each side runs on to where that side of the next wall meets it, so
 /// the two ends are one mitre and the corner closes with no gap and no overlap.  The
-/// openings are taken where they lie within both sides; they are not to overlap each other.
+/// openings are taken where they lie within both sides, one over another as well (a window over a
+/// door); they are not to overlap each other.
 /// With `tops` — (t, z) pairs in order along the surface — its top follows them instead of z1,
 /// straight between them: a wall rising under a roof's gable end, or over a door to a gable's peak
 /// (tile-world-game LIBRARY_MOVE.md, Move 1 step 1g); the caller gives the roof's heights.
@@ -1067,25 +1068,48 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
   zt = z1;
   for k in 0..len(tops) / 2 { if (tops[k * 2 + 1] ?? z1) > zt { zt = tops[k * 2 + 1] ?? zt; } }
   ops = openings_on(f, surf, lo, hi, z0, zt);
-  // the two faces, in strips round the openings
+  // @FR-HE-Openings: every opening is cut wherever it stands, openings over each other too
+  // the two faces, in bands between every opening's sides: in each, the wall from its foot up to its
+  // top less every opening across the band, lowest first — so a window over a door is cut as the door is
   for side in [1.0, -1.0] {
     n = h * side;
     l = if side > 0.0 { out0 } else { in0 };
     r = if side > 0.0 { out1 } else { in1 };
     out = (nx * side, ny * side, 0.0);
-    at = l;
+    edges: vector<float> = [l, r];
     for op in ops {
-      if op.0 > at { strip_up(q, ox, oy, ux, uy, at, op.0, n, z0, tops, z1, out, mat); }
-      if op.2 > z0 {
-        quad_add(q, frame_point(ox, oy, ux, uy, op.0, n, z0), frame_point(ox, oy, ux, uy, op.1, n, z0),
-                 frame_point(ox, oy, ux, uy, op.1, n, op.2), frame_point(ox, oy, ux, uy, op.0, n, op.2), out, mat, PART_FACE);
-      }
-      if op.3 < top_at(tops, op.0, z1) || op.3 < top_at(tops, op.1, z1) {
-        strip_up(q, ox, oy, ux, uy, op.0, op.1, n, op.3, tops, z1, out, mat);
-      }
-      at = op.1;
+      for e in [op.0, op.1] { if e > l && e < r { edges += [e]; } }
     }
-    if r > at { strip_up(q, ox, oy, ux, uy, at, r, n, z0, tops, z1, out, mat); }
+    edges.sort();
+    for k in 0..len(edges) - 1 {
+      a = edges[k] ?? l;
+      b = edges[k + 1] ?? r;
+      if b - a < 0.000001 { continue; }
+      // the openings across this band, by their sills
+      across: vector<(float, float, float, float)> = [];
+      for op in ops {
+        if op.0 > a + 0.000001 || op.1 < b - 0.000001 { continue; }
+        placed: vector<(float, float, float, float)> = [];
+        put = false;
+        for o in across {
+          if !put && op.2 < o.2 { placed += [op]; put = true; }
+          placed += [o];
+        }
+        if !put { placed += [op]; }
+        across = placed;
+      }
+      z = z0;
+      for op in across {
+        if op.2 > z {
+          quad_add(q, frame_point(ox, oy, ux, uy, a, n, z), frame_point(ox, oy, ux, uy, b, n, z),
+                   frame_point(ox, oy, ux, uy, b, n, op.2), frame_point(ox, oy, ux, uy, a, n, op.2), out, mat, PART_FACE);
+        }
+        if op.3 > z { z = op.3; }
+      }
+      if len(across) == 0 || z < top_at(tops, a, z1) || z < top_at(tops, b, z1) {
+        strip_up(q, ox, oy, ux, uy, a, b, n, z, tops, z1, out, mat);
+      }
+    }
   }
   // its top, cut where it bends (each side running on to its own end), and its two ends
   tl = if out0 < in0 { out0 } else { in0 };

@@ -219,6 +219,12 @@ fn roof_face_quads(q: hex_edge::Quads, pts: const vector<float>, mat: integer, p
   }
 }
 
+/// A coped gable's stone top: how high its coping stands over the wall's top, how far it stands out of
+/// either face of the wall, and how long the block at either foot of the gable is along the wall.
+pub const COPE_HIGH = 0.2;
+pub const COPE_OUT = 0.05;
+pub const COPE_KNEEL = 0.4;
+
 fn gable_add(c: const DetailCtx, _under: fn(float, float) -> Surface, p: const Placed, i: integer, out: DetailOut) {
   r = out.do_roof_detail[i] ?? -1;
   if r < 0 { return; }
@@ -229,11 +235,45 @@ fn gable_add(c: const DetailCtx, _under: fn(float, float) -> Surface, p: const P
     roof_face_quads(out.do_quads, [for k in 0..n * 3 { rf.rfc_xyz[at + k] ?? 0.0 }], p.pd_mat, PART_DETAIL_ROOF);
     at += n * 3;
   }
+  if p.pd_mat2 > 0 { gable_coping(c, p, out.do_quads); }
+}
+
+// @FR-HD-Coping: a coped gable's stone top runs on the wall's top from either foot to the peak, over
+// the whole wall and a little out of both its faces, a block at either foot and one at the peak
+// Its coping: over the wall's top along the gable's two slopes — from the main roof's height at the
+// wall (its eaves there) at either foot up `pd_h` to the peak — `COPE_HIGH` over it, across the wall
+// (`pd_wall`'s thickness inward from its outer face) and `COPE_OUT` out of either face; at either foot
+// a block `COPE_KNEEL` along the wall; at the peak a block as wide as the coping is high.
+fn gable_coping(c: const DetailCtx, p: const Placed, q: hex_edge::Quads) {
+  thick = if p.pd_wall >= 0 && p.pd_wall < len(c.dc_walls) { c.dc_walls[p.pd_wall].dw_thick ?? 0.0 } else { 0.0 };
+  eaves = c.dc_peak - c.dc_slope * hex_way::track_distance(c.dc_track, p.pd_x, p.pd_y);
+  half = p.pd_w * 0.5;
+  k = p.pd_h / half ?? 0.0;
+  // along the wall: (ax, ay) = (-ny, nx); a beam's right of its way (ux, uy) is (uy, -ux)
+  for e in [-1.0, 1.0] {
+    fx = p.pd_x - p.pd_ny * e * half;
+    fy = p.pd_y + p.pd_nx * e * half;
+    ux = p.pd_ny * e;
+    uy = 0.0 - p.pd_nx * e;
+    out_right = uy * p.pd_nx - ux * p.pd_ny > 0.0;
+    across = if out_right { (0.0 - thick - COPE_OUT, COPE_OUT) } else { (0.0 - COPE_OUT, thick + COPE_OUT) };
+    m = p.pd_mat2;
+    part = PART_DETAIL_ROOF;
+    beam_quads(q, fx, fy, ux, uy, (0.0, half), across, (eaves, eaves + COPE_HIGH), (eaves + p.pd_h, eaves + p.pd_h + COPE_HIGH), m, part);
+    beam_quads(q, fx, fy, ux, uy, (0.0 - COPE_KNEEL * 0.5, COPE_KNEEL * 0.5), across, (eaves - COPE_HIGH, eaves + COPE_HIGH + k * COPE_KNEEL * 0.5),
+               (eaves - COPE_HIGH, eaves + COPE_HIGH + k * COPE_KNEEL * 0.5), m, part);
+    if e > 0.0 {
+      beam_quads(q, fx, fy, ux, uy, (half - COPE_HIGH * 0.5, half + COPE_HIGH * 0.5), across,
+                 (eaves + p.pd_h - COPE_HIGH, eaves + p.pd_h + COPE_HIGH * 2.0), (eaves + p.pd_h - COPE_HIGH, eaves + p.pd_h + COPE_HIGH * 2.0), m, part);
+    }
+  }
 }
 
 /// A gable over a wall (`ON_ROOF`): `hex_roof`'s `DETAIL_GABLE` at its point on the wall's outer face,
 /// outward (`pd_nx`, `pd_ny`), `pd_w` wide and `pd_h` high, its roof running `pd_d` past the wall; it
-/// cuts its gap in the roof's eaves and adds its slopes and valleys (`pd_mat`).
+/// cuts its gap in the roof's eaves and adds its slopes and valleys (`pd_mat`).  With `pd_mat2` it is
+/// coped: a stone top of that material over the wall (`pd_wall`) along its slopes (`COPE_*`) — its roof
+/// then usually runs no way past the wall (`pd_d` 0), stopping under the coping.
 pub fn gable_kind() -> DetailKind { DetailKind { dk_name: "gable", dk_reach: 3.0, dk_cut: gable_cut, dk_add: gable_add } }
 
 fn chimney_add(_c: const DetailCtx, under: fn(float, float) -> Surface, p: const Placed, _i: integer, out: DetailOut) {

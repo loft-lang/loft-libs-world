@@ -102,6 +102,42 @@ fn test_a_gable_cuts_the_roof_and_adds_its_slopes_and_valleys() {
   assert(has_corner(out.do_quads, 1.0, -0.5, 4.75) && has_corner(out.do_quads, 1.0, -2.375, 4.75), "its ridge at 4.75 from in front of the wall back to (1, -0.5)");
 }
 
+fn test_a_coped_gable_has_a_stone_top_along_its_slopes() {
+  // @FR-HD-Coping.  The same wall, wall 0 (0.25 thick, inward to y = -1.75), the eaves there 5 - 0.5 * 2
+  // = 4; a gable 2 wide and 1 high at x = 1, its roof running no way past the wall, coped in material
+  // 9: its slopes from (0, 4) and (2, 4) up to (1, 5), the coping 0.2 over them, from y -2.05 to -1.70
+  // (0.05 out of either face); a block at either foot 0.4 along the wall, 3.8 .. 4.4, and one at the peak
+  // 0.2 wide, 4.8 .. 5.4 — five beams of six faces
+  c = ctx();
+  out = detail_out_new();
+  ds = [placed(2, ON_ROOF, 1.0, -2.0, 0.0, 0.0, -1.0, 2.0, 1.0, 0.0, 0, 4, 9)];
+  details_cut(kinds(), c, roof_under, ds, out);
+  details_add(kinds(), c, roof_under, ds, out);
+  q = out.do_quads;
+  n = 0;
+  for i in 0..q.qd_n { if (q.qd_mat[i] ?? 0) == 9 { n += 1; } }
+  assert(n == 30, "five beams of stone: {n} faces");
+  lo_x = 9.0; lo_y = 9.0; lo_z = 9.0; hi_x = -9.0; hi_y = -9.0; hi_z = -9.0;
+  for i in 0..q.qd_n {
+    if (q.qd_mat[i] ?? 0) != 9 { continue; }
+    for k in 0..4 {
+      x = q.qd_xyz[i * 12 + k * 3] ?? 0.0; y = q.qd_xyz[i * 12 + k * 3 + 1] ?? 0.0; z = q.qd_xyz[i * 12 + k * 3 + 2] ?? 0.0;
+      if x < lo_x { lo_x = x; } if y < lo_y { lo_y = y; } if z < lo_z { lo_z = z; }
+      if x > hi_x { hi_x = x; } if y > hi_y { hi_y = y; } if z > hi_z { hi_z = z; }
+    }
+  }
+  assert(near(lo_x, -0.2) && near(hi_x, 2.2) && near(lo_y, -2.05) && near(hi_y, -1.7) && near(lo_z, 3.8) && near(hi_z, 5.4),
+         "x -0.2 .. 2.2, y -2.05 .. -1.70, z 3.8 .. 5.4: {lo_x} .. {hi_x}, {lo_y} .. {hi_y}, {lo_z} .. {hi_z}");
+  assert(has_corner(q, 0.0, -2.05, 4.2) && has_corner(q, 1.0, -2.05, 5.2) && has_corner(q, 2.0, -1.7, 4.2),
+         "its top 0.2 over the slopes, from either foot to the peak");
+  // uncoped, the same gable adds no stone
+  out2 = detail_out_new();
+  ds2 = [placed(2, ON_ROOF, 1.0, -2.0, 0.0, 0.0, -1.0, 2.0, 1.0, 0.0, 0, 4, 0)];
+  details_cut(kinds(), c, roof_under, ds2, out2);
+  details_add(kinds(), c, roof_under, ds2, out2);
+  assert(out2.do_quads.qd_n == q.qd_n - 30, "no stone uncoped: {out2.do_quads.qd_n}");
+}
+
 fn test_a_chimney_stands_on_the_surface_under_it() {
   // 0.6 a side at (-2, -0.5), square to the ridge: its corners at y = -0.2 and -0.8 where the surface
   // is 4.9 and 4.6; its top 0.45 over the highest, 5.35
@@ -163,6 +199,7 @@ fn main() {
   test_a_door_cuts_its_opening_and_adds_its_frame_and_leaf();
   test_a_window_cuts_its_opening_and_adds_frame_bars_glass_and_sills();
   test_a_gable_cuts_the_roof_and_adds_its_slopes_and_valleys();
+  test_a_coped_gable_has_a_stone_top_along_its_slopes();
   test_a_chimney_stands_on_the_surface_under_it();
   test_a_kind_a_game_writes_is_composed_beside_the_library_s();
   test_a_kind_opens_the_floor_it_stands_in_and_no_other();

@@ -268,6 +268,36 @@ fn test_three_openings_on_one_wall_are_taken_in_order_whatever_order_they_were_a
   assert(near(area_facing(q, PART_FACE, (0.0, -1.0, 0.0)), 7.5 + 1.0 + 1.0 + 0.45), "the + face round three openings is 9.95");
 }
 
+// Whether a face quad on the + side (y < 0) covers the point (x, z) of the wall.
+fn face_covers(q: const Quads, x: float, z: float) -> boolean {
+  for i in 0..q.qd_n {
+    if (q.qd_part[i] ?? 0) != PART_FACE || corner(q, i, 0).1 > -0.1 { continue; }
+    lo_x = 9.0; hi_x = -9.0; lo_z = 9.0; hi_z = -9.0;
+    for k in 0..4 {
+      p = corner(q, i, k);
+      if p.0 < lo_x { lo_x = p.0; } if p.0 > hi_x { hi_x = p.0; }
+      if p.2 < lo_z { lo_z = p.2; } if p.2 > hi_z { hi_z = p.2; }
+    }
+    if x > lo_x && x < hi_x && z > lo_z && z < hi_z { return true; }
+  }
+  false
+}
+
+fn test_an_opening_over_another_is_cut_as_well() {
+  // @FR-HE-Openings.  A wall 6 high: a door at 1 .. 2 up to 2.1, and over it, on the floor above, a
+  // window at 1.5 .. 2.5 from 3 to 4 — over the door along the wall, not beside it.  The + face is the
+  // wall's 4 x 6 = 24 less the door's 2.1 and the window's 1: 20.9; no face covers either's middle
+  sf = south_wall();
+  f = features_new();
+  _ = feature_add(f, 1, 1.0, 2.0, 0.0, 2.1, FEAT_DOOR, 3);
+  _ = feature_add(f, 1, 1.5, 2.5, 3.0, 4.0, FEAT_WINDOW, 3);
+  q = quads_new();
+  _ = wall_quads(q, sf, f, 1, 0.0, 4.0, 0.0, 4.0, 0.0, 6.0, 0.5, 7);
+  assert(near(area_facing(q, PART_FACE, (0.0, -1.0, 0.0)), 20.9), "the + face 20.9: {area_facing(q, PART_FACE, (0.0, -1.0, 0.0))}");
+  assert(!face_covers(q, 1.5, 1.0) && !face_covers(q, 2.0, 3.5) && !face_covers(q, 1.75, 3.5), "neither opening is covered");
+  assert(face_covers(q, 1.25, 3.5) && face_covers(q, 2.25, 2.5) && face_covers(q, 1.75, 5.0), "the wall stands round both");
+}
+
 fn test_a_wall_under_a_gable_rises_to_the_roof_and_its_top_follows_it() {
   // a gable end 4 long (x -2 .. 2 on the line y = 0) from 0 up to its eaves at 3, and on up under
   // the roof to its peak 5 at x = 0: its + face a rectangle 4 x 3 and a triangle 4 x 2 / 2 = 4 —
@@ -292,6 +322,7 @@ fn test_a_wall_under_a_gable_rises_to_the_roof_and_its_top_follows_it() {
 }
 
 fn main() {
+  test_an_opening_over_another_is_cut_as_well();
   test_a_plain_wall_is_two_faces_a_top_and_two_ends_each_facing_out();
   test_a_door_leaves_its_opening_out_of_both_faces_and_lines_it_with_reveals();
   test_a_window_has_a_sill_and_a_head_through_the_wall();
