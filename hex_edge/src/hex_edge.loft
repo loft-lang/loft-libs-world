@@ -1087,6 +1087,31 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
   q.qd_n - before
 }
 
+// @FR-HE-Leaf: a door's leaf turns about one hinge, towards its wall's - side
+/// Door `i`'s leaf, for a wall `thick` across, as `feature_quads` hangs it: shut, it lies between the
+/// frame's posts flush with the wall's - face, and it turns about its edge at the first post, there on
+/// that face.  Answers that hinge (x, y), the leaf's direction shut (a unit vector from the hinge across
+/// the opening), its width, and its foot and head (z).  It opens towards the - side: anticlockwise seen
+/// from above, a quarter turn standing it square to the wall — what a caller poses it by (a hinge
+/// joint, `hex_body`) and stops a body against.  All zero for a feature on a surface that is not
+/// straight.
+pub fn feature_leaf(sf: const Surfaces, f: const Features, i: integer, thick: float) -> (float, float, float, float, float, float, float) {
+  if i < 0 || i >= f.fe_n { return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+  surf = f.fe_surf[i] ?? 0;
+  if surf <= 0 || surf >= sf.sf_n || (sf.sf_kind[surf] ?? 0) != 1 { return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+  nx = sf.sf_a[surf] ?? 0.0;
+  ny = sf.sf_b[surf] ?? 0.0;
+  c = sf.sf_c[surf] ?? 0.0;
+  ux = 0.0 - ny;
+  uy = nx;
+  a = f.fe_s0[i] ?? 0.0;
+  b = f.fe_s1[i] ?? 0.0;
+  if a > b { (a, b) = (b, a); }
+  fw = FRAME_WIDTH;
+  hinge = frame_point(c * nx, c * ny, ux, uy, a + fw, 0.0 - thick * 0.5, 0.0);
+  (hinge.0, hinge.1, ux, uy, b - a - fw * 2.0, f.fe_z0[i] ?? 0.0, (f.fe_z1[i] ?? 0.0) - fw)
+}
+
 /// Feature `i` as something that stands in its opening, for a wall `thick` across: a door
 /// (`FEAT_DOOR`) is its frame, of material `frame`, and its leaf, of the feature's own
 /// material, hung on the frame's side at the feature's start and turned `open` of a quarter
@@ -1121,15 +1146,12 @@ pub fn feature_quads(q: Quads, sf: const Surfaces, f: const Features, i: integer
     box_add(q, ox, oy, ux, uy, a, a + fw, 0.0 - h, h, za, zb, frame, PART_FRAME);
     box_add(q, ox, oy, ux, uy, b - fw, b, 0.0 - h, h, za, zb, frame, PART_FRAME);
     box_add(q, ox, oy, ux, uy, a + fw, b - fw, 0.0 - h, h, zb - fw, zb, frame, PART_FRAME);
-    // the leaf: shut, it lies between the posts flush with the wall's - face; it turns about
-    // its edge at the first post, there on that face, towards the - side: its own direction
-    // (ux, uy) turned anticlockwise seen from above, as the - side lies anticlockwise of it
+    // the leaf (`feature_leaf`), turned `open` of a quarter turn anticlockwise seen from above
+    (hx, hy, lux, luy, lw, lz0, lz1) = feature_leaf(sf, f, i, thick);
     turn = open * PI * 0.5;
-    lw = b - a - fw * 2.0;
-    hinge = frame_point(ox, oy, ux, uy, a + fw, 0.0 - h, 0.0);
-    lx = ux * cos(turn) - uy * sin(turn);
-    ly = uy * cos(turn) + ux * sin(turn);
-    box_add(q, hinge.0, hinge.1, lx, ly, 0.0, lw, 0.0, LEAF_THICK, za, zb - fw, inside, PART_LEAF);
+    lx = lux * cos(turn) - luy * sin(turn);
+    ly = luy * cos(turn) + lux * sin(turn);
+    box_add(q, hx, hy, lx, ly, 0.0, lw, 0.0, LEAF_THICK, lz0, lz1, inside, PART_LEAF);
   } else {
     sd = SASH_DEPTH * 0.5;
     box_add(q, ox, oy, ux, uy, a, a + fw, 0.0 - sd, sd, za, zb, frame, PART_FRAME);

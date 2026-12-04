@@ -211,6 +211,27 @@ fn test_a_door_is_a_frame_and_a_leaf_that_turns_towards_the_inside() {
   }
 }
 
+fn test_a_door_s_leaf_is_answered_as_it_is_hung() {
+  // the same door (1 .. 2 on the south wall, y = 0, its - side north, 0.5 thick): hinged at the first
+  // post's inner edge on the - face, (1.08, 0.25); shut along +x, 0.84 wide, from 0 to under the head
+  // (2.02).  A window has a leaf of nothing; so does a feature out of range.
+  sf = south_wall();
+  f = features_new();
+  door = feature_add(f, 1, 1.0, 2.0, 0.0, 2.1, FEAT_DOOR, 3);
+  (hx, hy, ux, uy, w, z0, z1) = feature_leaf(sf, f, door, 0.5);
+  assert(near(hx, 1.08) && near(hy, 0.25), "hinged at (1.08, 0.25), got ({hx}, {hy})");
+  assert(near(ux, 1.0) && near(uy, 0.0), "shut along +x, got ({ux}, {uy})");
+  assert(near(w, 0.84) && near(z0, 0.0) && near(z1, 2.02), "0.84 wide, 0 .. 2.02 high, got {w}, {z0} .. {z1}");
+  // what feature_quads draws, turned a quarter, is that leaf turned about that hinge: its far edge
+  // at the hinge plus 0.84 north
+  open = quads_new();
+  _ = feature_quads(open, sf, f, door, 0.5, 9, 1.0);
+  o = bounds(open, PART_LEAF);
+  assert(near(o.1, hy) && near(o.4, hy + w), "the drawn leaf turns about the answered hinge");
+  (_, _, _, _, nw, _, _) = feature_leaf(sf, f, 99, 0.5);
+  assert(near(nw, 0.0), "no feature, no leaf");
+}
+
 fn test_a_window_is_a_frame_glass_bars_and_two_sills() {
   sf = south_wall();
   f = features_new();
@@ -276,6 +297,7 @@ fn main() {
   test_a_window_has_a_sill_and_a_head_through_the_wall();
   test_two_walls_meeting_at_a_corner_close_it_with_one_mitre();
   test_a_door_is_a_frame_and_a_leaf_that_turns_towards_the_inside();
+  test_a_door_s_leaf_is_answered_as_it_is_hung();
   test_a_window_is_a_frame_glass_bars_and_two_sills();
   test_three_openings_on_one_wall_are_taken_in_order_whatever_order_they_were_added();
   test_a_wall_under_a_gable_rises_to_the_roof_and_its_top_follows_it();
