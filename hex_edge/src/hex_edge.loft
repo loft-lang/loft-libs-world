@@ -929,12 +929,19 @@ pub const SILL_THICK  = 0.06;
 pub const SILL_RISE   = 0.01;
 
 /// Quads, one after another: twelve numbers a quad in `qd_xyz` (its corners' x, y and z),
-/// its material and its part (`PART_*`).
+/// its material and its part (`PART_*`).  Each face's picture lies in a frame (`quad_picture`): its
+/// plane's own, unless a piece laid its own picture over it (`quads_lay`).  A face is added by
+/// `quad_add`, or copied with its picture by `quad_copy`.
 pub struct Quads {
   pub qd_xyz:  vector<float>,
   pub qd_mat:  vector<integer>,
   pub qd_part: vector<integer>,
   pub qd_n:    integer,
+  // the picture a piece laid over face i: its number in `qd_pic`; -1, or past the end, for none
+  qd_lay:      vector<integer>,
+  // the pictures pieces laid, nine numbers each: one picture's corner, its width and its height as
+  // vectors
+  qd_pic:      vector<float>,
 }
 
 /// No quads yet.
@@ -942,7 +949,93 @@ pub fn quads_new() -> Quads {
   x: vector<float> = [];
   m: vector<integer> = [];
   p: vector<integer> = [];
-  Quads { qd_xyz: x, qd_mat: m, qd_part: p, qd_n: 0 }
+  l: vector<integer> = [];
+  f: vector<float> = [];
+  Quads { qd_xyz: x, qd_mat: m, qd_part: p, qd_n: 0, qd_lay: l, qd_pic: f }
+}
+
+/// The faces of `q` from `from` on are one piece's, which carries its own picture wherever it stands
+/// or turns (a door's leaf): one picture with its corner at `o`, its width along `u` and its height
+/// along `v`, square to `u`.  Their pieces once composed carry it too.
+pub fn quads_lay(q: Quads, from: integer, o: (float, float, float), u: (float, float, float), v: (float, float, float)) {
+  k = len(q.qd_pic) / 9;
+  q.qd_pic += [o.0, o.1, o.2, u.0, u.1, u.2, v.0, v.1, v.2];
+  for i in from..q.qd_n { lay_at(q, i, k); }
+}
+
+// Face i of q lies under the picture numbered k.
+fn lay_at(q: Quads, i: integer, k: integer) {
+  while len(q.qd_lay) <= i { q.qd_lay += [-1]; }
+  q.qd_lay[i] = k;
+}
+
+// Face j of q lies under the picture a piece laid over face i of `from`, if one did.
+fn lay_like(q: Quads, j: integer, from: const Quads, i: integer) {
+  k = from.qd_lay[i] ?? -1;
+  if k < 0 { return; }
+  m = len(q.qd_pic) / 9;
+  q.qd_pic += [for c in 0..9 { from.qd_pic[k * 9 + c] ?? 0.0 }];
+  lay_at(q, j, m);
+}
+
+/// Face `i` of `from` added to `q` as it is: its corners, its material and part, and its picture.
+pub fn quad_copy(q: Quads, from: const Quads, i: integer) {
+  q.qd_xyz += [for c in 0..12 { from.qd_xyz[i * 12 + c] ?? 0.0 }];
+  q.qd_mat += [from.qd_mat[i] ?? 0];
+  q.qd_part += [from.qd_part[i] ?? 0];
+  q.qd_n = q.qd_n + 1;
+  lay_like(q, q.qd_n - 1, from, i);
+}
+
+// The frame face i's picture lies in: an origin and the two ways across and up, each scaled so a
+// point's place along it is its offset from the origin times the way over the way's length squared.
+// A piece's own picture where one laid it; else the face's plane fixed to the world: across level,
+// to the right seen from the side the face looks to, up along the plane square to it (a level face:
+// x east, and y north seen from above, south seen from below), from the world's origin, in metres.
+fn picture_frame(q: const Quads, i: integer) -> ((float, float, float), (float, float, float), (float, float, float)) {
+  k = q.qd_lay[i] ?? -1;
+  if k >= 0 {
+    f = [for c in 0..9 { q.qd_pic[k * 9 + c] ?? 0.0 }];
+    return ((f[0] ?? 0.0, f[1] ?? 0.0, f[2] ?? 0.0), (f[3] ?? 0.0, f[4] ?? 0.0, f[5] ?? 0.0), (f[6] ?? 0.0, f[7] ?? 0.0, f[8] ?? 0.0));
+  }
+  // its normal by Newell's sum, so a triangle (a corner twice) or a face whose first corners lie in
+  // a line has one too
+  c = quad_corners(q, i);
+  nx = 0.0; ny = 0.0; nz = 0.0;
+  for m in 0..len(c) {
+    p = c[m]!;
+    r = c[(m + 1) % len(c) ?? 0]!;
+    nx += (p.1 - r.1) * (p.2 + r.2);
+    ny += (p.2 - r.2) * (p.0 + r.0);
+    nz += (p.0 - r.0) * (p.1 + r.1);
+  }
+  nl = sqrt(nx * nx + ny * ny + nz * nz) ?? 0.0;
+  h = sqrt(nx * nx + ny * ny) ?? 0.0;
+  // level within one in ten thousand: across is east, so the pieces of one floor agree on it
+  u = if h > nl * 0.0001 { (0.0 - ny / h ?? 0.0, nx / h ?? 0.0, 0.0) } else { (1.0, 0.0, 0.0) };
+  a = nx / nl ?? 0.0;
+  b = ny / nl ?? 0.0;
+  e = nz / nl ?? 1.0;
+  ((0.0, 0.0, 0.0), u, (b * u.2 - e * u.1, e * u.0 - a * u.2, a * u.1 - b * u.0))
+}
+
+/// Where face `i`'s picture lies at each of its four corners: (across, up) in the frame it is laid in.
+/// A face a piece laid its own picture over (`quads_lay`) answers in that picture's measure, 0 to 1
+/// across it; any other face in metres on its plane, across level with the ground and up along the
+/// plane, from a frame fixed to the world — so the pieces of a face, and faces in one plane, carry one
+/// picture across.
+pub fn quad_picture(q: const Quads, i: integer) -> vector<(float, float)> {
+  (o, u, v) = picture_frame(q, i);
+  uu = u.0 * u.0 + u.1 * u.1 + u.2 * u.2;
+  vv = v.0 * v.0 + v.1 * v.1 + v.2 * v.2;
+  out: vector<(float, float)> = [];
+  for c in 0..4 {
+    x = (q.qd_xyz[i * 12 + c * 3] ?? 0.0) - o.0;
+    y = (q.qd_xyz[i * 12 + c * 3 + 1] ?? 0.0) - o.1;
+    z = (q.qd_xyz[i * 12 + c * 3 + 2] ?? 0.0) - o.2;
+    out += [((x * u.0 + y * u.1 + z * u.2) / uu ?? 0.0, (x * v.0 + y * v.1 + z * v.2) / vv ?? 0.0)];
+  }
+  out
 }
 
 /// A quad from four corners, wound counter-clockwise seen from the side `out` points to: a builder a
@@ -1225,7 +1318,7 @@ struct Against {
 /// nothing; faces over each other, facing the same way, are left as they are — a piece reaching into
 /// another, which its producer cuts (`quads_overlaps` finds them).  A face with nothing against it is
 /// copied as it is; one that loses part is answered as convex pieces of its plane, of its material and
-/// part.  Answers new quads.
+/// part, and of its picture.  Answers new quads.
 pub fn quads_compose(q: const Quads, clear: const vector<integer> = [PART_GLASS], near: float = 0.002) -> Quads {
   planes = face_planes(q);
   at: vector<integer> = [for _ in 0..q.qd_n { -1 }];
@@ -1251,10 +1344,7 @@ pub fn quads_compose(q: const Quads, clear: const vector<integer> = [PART_GLASS]
     cut = against[i].ag;
     k = at[i] ?? -1;
     if len(cut) == 0 || k < 0 {
-      out.qd_xyz += [for c in 0..12 { q.qd_xyz[i * 12 + c] ?? 0.0 }];
-      out.qd_mat += [q.qd_mat[i] ?? 0];
-      out.qd_part += [q.qd_part[i] ?? 0];
-      out.qd_n = out.qd_n + 1;
+      quad_copy(out, q, i);
       continue;
     }
     pl = planes[k]!;
@@ -1287,6 +1377,7 @@ pub fn quads_compose(q: const Quads, clear: const vector<integer> = [PART_GLASS]
         c3 = lift(v[j + 1]!);
         d3 = if j + 2 < len(v) { lift(v[j + 2]!) } else { c3 };
         quad_add(out, a3, b3, c3, d3, facing, m, pt);
+        lay_like(out, out.qd_n - 1, q, i);
         j += 2;
       }
     }

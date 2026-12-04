@@ -145,14 +145,6 @@ fn test_glass_takes_nothing_away_and_faces_over_each_other_stay() {
   assert(c.qd_n == 4 && near(area_all(c), 4.0), "all four stay: {c.qd_n}");
 }
 
-// Face i of `from` added to `to` as it is.
-fn copy_face(to: Quads, from: const Quads, i: integer) {
-  to.qd_xyz += [for c in 0..12 { from.qd_xyz[i * 12 + c] ?? 0.0 }];
-  to.qd_mat += [from.qd_mat[i] ?? 0];
-  to.qd_part += [from.qd_part[i] ?? 0];
-  to.qd_n = to.qd_n + 1;
-}
-
 fn test_a_wall_with_a_door_and_a_window_composed_has_nothing_in_one_place() {
   // a wall on y = 0, 4 long, 3 high, 0.5 thick, a door 1 .. 2 up to 2.1 and a window 2.5 .. 3.5 from 1
   // to 2, each with its frame (and the door its leaf, shut): drawn as given, every frame lies against
@@ -170,9 +162,9 @@ fn test_a_wall_with_a_door_and_a_window_composed_has_nothing_in_one_place() {
   assert(len(quads_overlaps(q)) > 0, "as given, frames against reveals");
   fixed = quads_new();
   leaf = quads_new();
-  for i in 0..q.qd_n { copy_face(if (q.qd_part[i] ?? 0) == PART_LEAF { leaf } else { fixed }, q, i); }
+  for i in 0..q.qd_n { quad_copy(if (q.qd_part[i] ?? 0) == PART_LEAF { leaf } else { fixed }, q, i); }
   c = quads_compose(fixed);
-  for i in 0..leaf.qd_n { copy_face(c, leaf, i); }
+  for i in 0..leaf.qd_n { quad_copy(c, leaf, i); }
   o = quads_overlaps(c);
   assert(len(o) == 0, "composed, the leaf added shut, nothing in one place: {len(o)}");
 }

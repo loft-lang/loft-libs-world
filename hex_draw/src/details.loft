@@ -287,10 +287,7 @@ pub fn details_check(kinds: const vector<DetailKind>, ctx: DetailCtx, under: fn(
         nz += (ax - bx) * (ay + by);
       }
       if nx * nx + ny * ny + nz * nz < 0.0000000001 { flat += 1; }
-      mine.qd_xyz += [for v in 0..12 { q.qd_xyz[f * 12 + v] ?? 0.0 }];
-      mine.qd_mat += [q.qd_mat[f] ?? 0];
-      mine.qd_part += [q.qd_part[f] ?? 0];
-      mine.qd_n = mine.qd_n + 1;
+      hex_edge::quad_copy(mine, q, f);
     }
     name = "detail {i} ({k.dk_name})";
     if len(p.pd_v) > len(k.dk_params) { faults += ["{name}: {len(p.pd_v)} values for its kind's {len(k.dk_params)} parameters"]; }
