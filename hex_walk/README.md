@@ -32,7 +32,10 @@ routines stay.
   swings on, stopping against the body until it stands clear.
 - **`walk_look`** / **`look_way`** / **`look_ray`** — the head: past the neck the body turns with it;
   the way an eye, or a window pixel, looks.
-- **`walk_stretches`** — walls from `hex_edge` faces; **`leaf_of`** — a leaf from
+- **`walk_stretches`** — walls from `hex_edge` faces, an arc where a face is drawn flat for a circle
+  (`hex_edge::quad_bend`), so a round wall is met round; **`stretch_near`** / **`stretch_dist`** —
+  where and how far a line or an arc stretch is from a point (@FR-HW-Arc, `tests/04-arcs.loft`);
+  **`leaf_of`** — a leaf from
   `hex_edge::feature_leaf`, its top level or, given (distance from its hinge, height) pairs, an
   arch's; **`leaves_quads`** — the leaves to draw where they stand, each in slices along its top with
   one picture laid over it that turns with it (`hex_edge::quads_lay`).

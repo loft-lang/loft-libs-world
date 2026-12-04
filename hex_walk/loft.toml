@@ -17,4 +17,4 @@ entry = "src/hex_walk.loft"
 
 [dependencies]
 hex_body = ">=0.3.8"
-hex_edge = ">=0.2.10"
+hex_edge = ">=0.2.11"   # quad_bend: a round wall met round
