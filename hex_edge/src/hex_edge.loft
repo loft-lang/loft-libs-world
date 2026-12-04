@@ -1764,6 +1764,106 @@ pub fn stations_along(path: const vector<(float, float, float)>, pitch: float, e
   out
 }
 
+// --- A tile as a solid ---
+
+/// The solid pixels of a picture `px` (row by row, its top row first): every one but those of colour
+/// `clear` (a scene's picture marks its clear pixels with one colour: `scene3d::NONE`).
+pub fn tile_mask(px: const vector<integer>, clear: integer) -> vector<boolean> {
+  [for p in px { p != clear }]
+}
+
+// @FR-HE-Tile: a tile's solid pixels are its shape; what is clear is open
+/// A tile as a solid, standing upright in `fr`: its pixels `solid`, `cols` a row, row by row from its
+/// top (`tile_mask` reads a picture's), across `size` — (wide along the frame's way, high, thick) —
+/// from the frame's point along its way and up, half its thickness each side of the way.  Each solid
+/// pixel is pushed through the thickness, so what is clear is open: the front (to the frame's right)
+/// and the back are its solid pixels gathered into rectangles, the sides wherever a solid pixel meets
+/// a clear one or the tile's edge — closed, faced out, nothing in one place.  The tile's picture is
+/// laid over it (`quads_lay`), 0 to 1 across and up its front; a side shows the pixels it is the edge
+/// of, their row or column drawn through the thickness.  Answers how many faces it added.
+pub fn tile_add(q: Quads, fr: const Frame, solid: const vector<boolean>, cols: integer,
+                size: (float, float, float), mat: integer, part: integer) -> integer {
+  (w, h, d) = size;
+  n = len(solid);
+  if cols < 1 || n < cols || w <= 0.0 || h <= 0.0 || d <= 0.0 { return 0; }
+  rows = n / cols ?? 0;
+  pw = w / (cols as float) ?? 0.0;
+  ph = h / (rows as float) ?? 0.0;
+  hd = d * 0.5;
+  at = fn(i: integer, j: integer) -> boolean { i >= 0 && j >= 0 && i < cols && j < rows && (solid[j * cols + i] ?? false) };
+  from = q.qd_n;
+  // the front and the back: the solid pixels in rectangles, each as wide as its row runs and as deep
+  // as the rows under it run as wide
+  open: vector<boolean> = [for k in 0..rows * cols { solid[k] ?? false }];
+  for j in 0..rows {
+    i = 0;
+    while i < cols {
+      if !(open[j * cols + i] ?? false) { i += 1; continue; }
+      i1 = i;
+      while i1 < cols && (open[j * cols + i1] ?? false) { i1 += 1; }
+      j1 = j + 1;
+      while j1 < rows {
+        whole = true;
+        for k in i..i1 { if !(open[j1 * cols + k] ?? false) { whole = false; } }
+        if !whole { break; }
+        j1 += 1;
+      }
+      for jj in j..j1 { for k in i..i1 { open[jj * cols + k] = false; } }
+      x0 = (i as float) * pw;
+      x1 = (i1 as float) * pw;
+      z0 = h - (j1 as float) * ph;
+      z1 = h - (j as float) * ph;
+      for sd in [-1.0, 1.0] {
+        quad_add(q, frame_at(fr, x0, sd * hd, z0), frame_at(fr, x1, sd * hd, z0), frame_at(fr, x1, sd * hd, z1),
+                 frame_at(fr, x0, sd * hd, z1), frame_way(fr, 0.0, sd, 0.0), mat, part);
+      }
+      i = i1;
+    }
+  }
+  quads_lay(q, from, frame_at(fr, 0.0, 0.0, 0.0), frame_way(fr, w, 0.0, 0.0), (0.0, 0.0, h));
+  // the sides: along each row the runs of its pixels with no solid one over them (a top) or under them
+  // (a bottom), down each column the runs with none left of them or right of them; each side's picture
+  // moved half a pixel into the pixels it is the edge of, so it shows them and not their clear neighbours
+  for j in 0..rows {
+    for e in [-1, 1] {
+      i = 0;
+      while i < cols {
+        if !at(i, j) || at(i, j + e) { i += 1; continue; }
+        i1 = i;
+        while i1 < cols && at(i1, j) && !at(i1, j + e) { i1 += 1; }
+        z = h - ((if e < 0 { j } else { j + 1 }) as float) * ph;
+        tile_side(q, fr, ((i as float) * pw, z), ((i1 as float) * pw, z), hd, (0.0, 0.0, 0.0 - (e as float)),
+                  (0.0, (0.0 - (e as float)) * ph * 0.5), (w, h), mat, part);
+        i = i1;
+      }
+    }
+  }
+  for i in 0..cols {
+    for e in [-1, 1] {
+      j = 0;
+      while j < rows {
+        if !at(i, j) || at(i + e, j) { j += 1; continue; }
+        j1 = j;
+        while j1 < rows && at(i, j1) && !at(i + e, j1) { j1 += 1; }
+        x = ((if e < 0 { i } else { i + 1 }) as float) * pw;
+        tile_side(q, fr, (x, h - (j1 as float) * ph), (x, h - (j as float) * ph), hd, frame_way(fr, e as float, 0.0, 0.0),
+                  ((e as float) * pw * 0.5, 0.0), (w, h), mat, part);
+        j = j1;
+      }
+    }
+  }
+  q.qd_n - from
+}
+
+// A side of a tile in `fr`: from (a.0 along, a.1 up) to (b.0, b.1) through the thickness (-hd .. hd),
+// facing `out`, its picture the tile's (`wh` its width and height) moved by `shift` (along, up).
+fn tile_side(q: Quads, fr: const Frame, a: (float, float), b: (float, float), hd: float, out: (float, float, float),
+             shift: (float, float), wh: (float, float), mat: integer, part: integer) {
+  quad_add(q, frame_at(fr, a.0, 0.0 - hd, a.1), frame_at(fr, b.0, 0.0 - hd, b.1), frame_at(fr, b.0, hd, b.1),
+           frame_at(fr, a.0, hd, a.1), out, mat, part);
+  quads_lay(q, q.qd_n - 1, frame_at(fr, shift.0, 0.0, shift.1), frame_way(fr, wh.0, 0.0, 0.0), (0.0, 0.0, wh.1));
+}
+
 // The features on surface `surf` that lie in t0 .. t1, in order along it: (from, to, sill, head, the
 // rise of its arch).
 fn openings_on(f: const Features, surf: integer, t0: float, t1: float, z0: float, z1: float)
