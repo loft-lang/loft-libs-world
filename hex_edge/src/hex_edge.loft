@@ -888,6 +888,50 @@ pub fn quad_add(q: Quads, a: (float, float, float), b: (float, float, float), c:
   q.qd_n = q.qd_n + 1;
 }
 
+/// The nearest face of `q` the ray from `o` along `d` meets, and how far along it (in lengths of `d`;
+/// a unit `d` gives metres): (-1, 0) for none.  A face is met where the ray crosses its plane past 0.01
+/// inside all four edges; a triangle (a quad with a corner twice) skips its edge of no length.  What
+/// an eye points at — a mark, a hand — is this with `o` the eye and `d` its ray.
+pub fn quads_pick(q: const Quads, o: (float, float, float), d: (float, float, float)) -> (integer, float) {
+  best = -1;
+  bt = 1000000.0;
+  for i in 0..q.qd_n {
+    k = i * 12;
+    c: vector<(float, float, float)> = [for m in 0..4 { (q.qd_xyz[k + m * 3] ?? 0.0, q.qd_xyz[k + m * 3 + 1] ?? 0.0, q.qd_xyz[k + m * 3 + 2] ?? 0.0) }];
+    a = c[0];
+    b1 = c[1];
+    c2 = c[2];
+    nx = (b1.1 - a.1) * (c2.2 - a.2) - (b1.2 - a.2) * (c2.1 - a.1);
+    ny = (b1.2 - a.2) * (c2.0 - a.0) - (b1.0 - a.0) * (c2.2 - a.2);
+    nz = (b1.0 - a.0) * (c2.1 - a.1) - (b1.1 - a.1) * (c2.0 - a.0);
+    den = nx * d.0 + ny * d.1 + nz * d.2;
+    if den < 0.000000001 && den > -0.000000001 { continue; }
+    t = (nx * (a.0 - o.0) + ny * (a.1 - o.1) + nz * (a.2 - o.2)) / den ?? -1.0;
+    if t <= 0.01 || t >= bt { continue; }
+    hx = o.0 + d.0 * t;
+    hy = o.1 + d.1 * t;
+    hz = o.2 + d.2 * t;
+    // inside: on the inner side of every edge
+    inside = true;
+    for m in 0..4 {
+      e0 = c[m];
+      e1 = c[(m + 1) % 4 ?? 0];
+      ex = e1.0 - e0.0; ey = e1.1 - e0.1; ez = e1.2 - e0.2;
+      if ex * ex + ey * ey + ez * ez < 0.0000000001 { continue; }
+      vx = hx - e0.0; vy = hy - e0.1; vz = hz - e0.2;
+      cx = ey * vz - ez * vy;
+      cy = ez * vx - ex * vz;
+      cz = ex * vy - ey * vx;
+      if cx * nx + cy * ny + cz * nz < -0.0000001 { inside = false; }
+    }
+    if inside {
+      best = i;
+      bt = t;
+    }
+  }
+  (best, if best >= 0 { bt } else { 0.0 })
+}
+
 /// A point of a frame: `t` along (ux, uy) from (ox, oy), `n` across it (to its right, (uy, -ux)), z up.
 pub fn frame_point(ox: float, oy: float, ux: float, uy: float, t: float, n: float, z: float) -> (float, float, float) {
   (ox + ux * t + uy * n, oy + uy * t - ux * n, z)

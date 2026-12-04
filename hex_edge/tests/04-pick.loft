@@ -1,0 +1,55 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What a ray from an eye meets (`quads_pick`): the nearest face it crosses inside its edges, and how
+// far along.  Every expected value is worked out by hand from the fixture beside it.
+//
+// The fixture: two walls facing south, 2 wide (x 0 .. 2) and 2 high, at y = 1 and y = 2; and a
+// triangle (a quad with its last corner twice) on the ground at z = 0, its corners (4, 0), (6, 0),
+// (4, 2).
+use hex_edge::*;
+
+const EPS = 0.00001;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+fn fixture() -> Quads {
+  q = quads_new();
+  quad_add(q, (0.0, 1.0, 0.0), (2.0, 1.0, 0.0), (2.0, 1.0, 2.0), (0.0, 1.0, 2.0), (0.0, -1.0, 0.0), 1, PART_FACE);
+  quad_add(q, (0.0, 2.0, 0.0), (2.0, 2.0, 0.0), (2.0, 2.0, 2.0), (0.0, 2.0, 2.0), (0.0, -1.0, 0.0), 2, PART_FACE);
+  quad_add(q, (4.0, 0.0, 0.0), (6.0, 0.0, 0.0), (4.0, 2.0, 0.0), (4.0, 2.0, 0.0), (0.0, 0.0, 1.0), 3, PART_TOP);
+  q
+}
+
+fn test_the_nearest_face_is_met() {
+  // from (1, 0, 1) north: the wall at y = 1 a metre off, before the one at y = 2
+  h = quads_pick(fixture(), (1.0, 0.0, 1.0), (0.0, 1.0, 0.0));
+  assert(h.0 >= 0 && (fixture().qd_mat[h.0] ?? 0) == 1 && near(h.1, 1.0), "the wall at y = 1, 1 off: {h.0}, {h.1}");
+  // from between them (1, 1.5, 1) north: the one at y = 2, half a metre off; south: the first, behind
+  b = quads_pick(fixture(), (1.0, 1.5, 1.0), (0.0, 1.0, 0.0));
+  assert((fixture().qd_mat[b.0] ?? 0) == 2 && near(b.1, 0.5), "the wall at y = 2, 0.5 off: {b.1}");
+  s = quads_pick(fixture(), (1.0, 1.5, 1.0), (0.0, -1.0, 0.0));
+  assert((fixture().qd_mat[s.0] ?? 0) == 1 && near(s.1, 0.5), "looking back, the wall at y = 1, 0.5 off: {s.1}");
+}
+
+fn test_a_ray_past_a_face_or_along_it_meets_nothing() {
+  // from (3, 0, 1) north: past both walls' east ends (x 2); along a wall's plane: nothing
+  assert(quads_pick(fixture(), (3.0, 0.0, 1.0), (0.0, 1.0, 0.0)).0 == -1, "past the walls' ends");
+  assert(quads_pick(fixture(), (-1.0, 1.0, 1.0), (1.0, 0.0, 0.0)).0 == -1, "along the wall's plane");
+  // over the walls' tops (z 2.5): nothing
+  assert(quads_pick(fixture(), (1.0, 0.0, 2.5), (0.0, 1.0, 0.0)).0 == -1, "over the walls");
+}
+
+fn test_a_triangle_is_met_inside_its_three_edges() {
+  // looking straight down from 1 up: at (4.5, 0.5) inside the triangle (x + y <= 6 with x >= 4,
+  // y >= 0), 1 off; at (5.5, 1.5) outside its long edge (x + y = 7 > 6), nothing
+  i = quads_pick(fixture(), (4.5, 0.5, 1.0), (0.0, 0.0, -1.0));
+  assert((fixture().qd_mat[i.0] ?? 0) == 3 && near(i.1, 1.0), "inside the triangle, 1 down: {i.1}");
+  assert(quads_pick(fixture(), (5.5, 1.5, 1.0), (0.0, 0.0, -1.0)).0 == -1, "outside its long edge");
+}
+
+fn main() {
+  test_the_nearest_face_is_met();
+  test_a_ray_past_a_face_or_along_it_meets_nothing();
+  test_a_triangle_is_met_inside_its_three_edges();
+}

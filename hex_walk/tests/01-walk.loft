@@ -1,0 +1,94 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A body walking among walls (`walk_step`, `walk_ease`, `walk_stretches`): stopped by a wall, stepping
+// up what a foot takes and no higher, and eased into a doorway it is a little off without ever being
+// stopped.  Every expected value is worked out by hand from the fixture beside it.
+//
+// The measures are `walker_new`'s: a body 0.2 wide each way, a step up of 0.45, a pace of 1.5 / 0.14
+// m/s; at 60 frames a second a frame's walk is 0.178571 m, swept in four steps of 0.044643.
+use hex_walk::*;
+use hex_edge;
+
+// A few steps of a single in a 32-bit program, where a walk's sum of steps lands a step or two off.
+const EPS = 0.0001;
+const DT = 1.0 / 60.0;
+const FRAME = 1.5 / 0.14 / 60.0;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+fn wall(ax: float, ay: float, bx: float, by: float) -> Stretch {
+  Stretch { sr_ax: ax, sr_ay: ay, sr_bx: bx, sr_by: by, sr_z0: 0.0, sr_z1: 2.5 }
+}
+
+fn flat(_x: float, _y: float, _from: float) -> float { 0.0 }
+
+// A floor 0.4 up from y = 1, and 0.9 up from y = 2: one step a foot takes, then one it does not.
+fn steps(_x: float, y: float, _from: float) -> float {
+  if y < 1.0 { 0.0 } else if y < 2.0 { 0.4 } else { 0.9 }
+}
+
+// The body walked north from (x, y) for `frames` frames; where it ends and its feet.
+fn walk_north(w: const Walker, walls: const vector<Stretch>, x: float, y: float, frames: integer, floor: fn(float, float, float) -> float) -> (float, float, float) {
+  pl = place_new(walls);
+  b = body_new(x, y, 0.0, 0.0);
+  for _ in 0..frames { _m = walk_step(w, pl, b, 1.0, DT, floor); }
+  (b.bd_x, b.bd_y, b.bd_feet)
+}
+
+fn test_a_wall_square_across_stops_the_body_a_radius_off() {
+  // a wall along y = 1 from x -2 to 2: walking north from (0, 0) the body stops at 1 - 0.2
+  e = walk_north(walker_new(), [wall(-2.0, 1.0, 2.0, 1.0)], 0.0, 0.0, 30, flat);
+  assert(near(e.0, 0.0) && near(e.1, 0.8), "stopped at (0, 0.8): {e.0}, {e.1}");
+  // and no sidestep eases it: from (0, 0.5) the way is stopped 0.375 ahead (the first eighth of 0.75
+  // past 0.3), and no sidestep of 0.3 frees a wall 4 wide
+  ea = walk_ease(walker_new(), [wall(-2.0, 1.0, 2.0, 1.0)], 0.0, 0.5, 0.0, 0.0, 1.0);
+  assert(near(ea.0, 0.0) && near(ea.1, 0.375), "no sidestep, stopped 0.375 ahead: {ea.0}, {ea.1}");
+  // a wall that does not span the body's height stops nothing: one 0.4 high (under the step up)
+  low = Stretch { sr_ax: -2.0, sr_ay: 1.0, sr_bx: 2.0, sr_by: 1.0, sr_z0: 0.0, sr_z1: 0.4 };
+  assert(near(walk_north(walker_new(), [low], 0.0, 0.0, 10, flat).1, 10.0 * FRAME), "walked over a kerb");
+}
+
+fn test_a_step_a_foot_takes_is_walked_up_and_a_higher_one_ends_the_walk() {
+  // up 0.4 at y = 1, taken; 0.5 more at y = 2, not: the last of the walk's steps short of 2 is its
+  // 44th, at 44 x 0.044643 = 1.964286, its feet 0.4
+  e = walk_north(walker_new(), [], 0.0, 0.0, 30, steps);
+  assert(near(e.1, 11.0 * FRAME) && near(e.2, 0.4), "stopped at 1.964286 with its feet at 0.4: {e.1}, {e.2}");
+}
+
+fn test_a_body_a_little_off_a_doorway_eases_into_it_and_is_never_stopped() {
+  // a doorway 1 wide in a wall along y = 1, its sides at x = -0.5 and 0.5; the body at x 0.36, 0.14
+  // off the side, needs 0.06 to pass (x at most 0.3).  Frame 0 (y = 0) sees no stop within 0.75; frame
+  // 1 (y = 0.178571) sees it 0.75 ahead and eases by the smallest sidestep its look finds free, -0.05
+  // (x 0.31); frame 2 by -0.025 more (x 0.285); from there the way is free.  After 10 frames: (0.285,
+  // 10 frames' walk), never slowed
+  doorway = [wall(-3.0, 1.0, -0.5, 1.0), wall(0.5, 1.0, 3.0, 1.0)];
+  e = walk_north(walker_new(), doorway, 0.36, 0.0, 10, flat);
+  assert(near(e.0, 0.285) && near(e.1, 10.0 * FRAME), "eased to x 0.285, walked on: {e.0}, {e.1}");
+  // without the ease (wk_ease 0) the side of the doorway stops it and turns it round its end
+  stiff = walker_new();
+  stiff.wk_ease = 0.0;
+  s = walk_north(stiff, doorway, 0.36, 0.0, 10, flat);
+  assert(s.1 < 10.0 * FRAME - 0.01, "without it, held up at the doorway's side: {s.1}");
+}
+
+fn test_a_wall_s_faces_stand_as_lines_and_its_top_stops_nothing() {
+  // a face 2 long and 2.5 high along y = 0, a top (passing) and a kerb 0.2 high: one stretch, from
+  // (0, 0) to (2, 0), 0 to 2.5 high
+  q = hex_edge::quads_new();
+  hex_edge::quad_add(q, (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 0.0, 2.5), (0.0, 0.0, 2.5), (0.0, -1.0, 0.0), 1, hex_edge::PART_FACE);
+  hex_edge::quad_add(q, (0.0, 0.0, 2.5), (2.0, 0.0, 2.5), (2.0, 0.2, 2.5), (0.0, 0.2, 2.5), (0.0, 0.0, 1.0), 1, hex_edge::PART_TOP);
+  hex_edge::quad_add(q, (0.0, 1.0, 0.0), (2.0, 1.0, 0.0), (2.0, 1.0, 0.2), (0.0, 1.0, 0.2), (0.0, -1.0, 0.0), 1, hex_edge::PART_FACE);
+  ks = walk_stretches(q, 0, [hex_edge::PART_TOP]);
+  assert(len(ks) == 1, "one stretch: {len(ks)}");
+  k = ks[0]!;
+  assert(near(k.sr_ax, 0.0) && near(k.sr_ay, 0.0) && near(k.sr_bx, 2.0) && near(k.sr_by, 0.0), "from (0, 0) to (2, 0)");
+  assert(near(k.sr_z0, 0.0) && near(k.sr_z1, 2.5), "0 to 2.5 high");
+}
+
+fn main() {
+  test_a_wall_square_across_stops_the_body_a_radius_off();
+  test_a_step_a_foot_takes_is_walked_up_and_a_higher_one_ends_the_walk();
+  test_a_body_a_little_off_a_doorway_eases_into_it_and_is_never_stopped();
+  test_a_wall_s_faces_stand_as_lines_and_its_top_stops_nothing();
+}

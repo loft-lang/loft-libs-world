@@ -1,0 +1,20 @@
+[package]
+name        = "hex_walk"
+version     = "0.1.0"
+loft        = ">=2026.10.0"
+repository  = "loft-libs-world"
+description = "A body walking through a built world: walls, steps, doorways it eases into, door leaves it pushes and pulls, ladders, and a head that turns before the body."
+categories  = ["geometry"]
+
+# 0.1.0 is the first release: the walk and the doors of the tile-world house review, moved out of
+# the game so every game gets the feel its owner played and approved (walker_new's measures).
+api_compatible_with  = "0.1.0"   # oldest own release this is a drop-in for
+data_compatible_with = "0.1.0"   # oldest own release whose stored data this reads
+width32 = true   # its tests pass in a 32-bit program (loft --width 32); the library CI runs them there
+
+[library]
+entry = "src/hex_walk.loft"
+
+[dependencies]
+hex_body = ">=0.3.7"
+hex_edge = ">=0.2.10"

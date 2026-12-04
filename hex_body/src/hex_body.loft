@@ -206,12 +206,12 @@ pub fn rig_bone(r: Rig, parent: integer, ox: float, oy: float, len: float,
 }
 
 // How many bones the rig holds — the bound for any walk over it.
-pub fn rig_count(r: Rig) -> integer { len(r.rg_parent) }
+pub fn rig_count(r: const Rig) -> integer { len(r.rg_parent) }
 
 // Does bone `i` lie in the plane the 2-D rig assumes?  ⚠ It is asked with `==`
 // and no tolerance, because it decides which RECORD the bone is written as and
 // a near-planar bone must not be written as a planar one.
-pub fn bone_planar(r: Rig, i: integer) -> boolean {
+pub fn bone_planar(r: const Rig, i: integer) -> boolean {
   (r.rg_oz[i] ?? 0.0) == 0.0 && (r.rg_ax[i] ?? 0.0) == 0.0
     && (r.rg_ay[i] ?? 0.0) == 0.0 && (r.rg_az[i] ?? 0.0) == 1.0
 }
@@ -220,7 +220,7 @@ pub fn bone_planar(r: Rig, i: integer) -> boolean {
 // every rig it is handed, made available to a caller that wants to know.
 //
 // Example: @HXB-005
-pub fn rig_planar(r: Rig) -> boolean {
+pub fn rig_planar(r: const Rig) -> boolean {
   for i in 0..len(r.rg_parent) {
     if !bone_planar(r, i) { return false; }
   }
@@ -230,7 +230,7 @@ pub fn rig_planar(r: Rig) -> boolean {
 // The joint at bone `i`, as a `Joint` carrying its limits (value defaults to 0 — the neutral pose).
 //
 // Example: @HXB-002
-pub fn rig_joint(r: Rig, i: integer) -> Joint {
+pub fn rig_joint(r: const Rig, i: integer) -> Joint {
   joint_new(0.0, r.rg_lo[i] ?? 0.0, r.rg_hi[i] ?? 0.0)
 }
 
@@ -239,7 +239,7 @@ pub fn rig_joint(r: Rig, i: integer) -> Joint {
 //
 // Example: @HXB-004
 // Example: @HXB-008
-pub fn rig_admissible(r: Rig) -> boolean {
+pub fn rig_admissible(r: const Rig) -> boolean {
   n = len(r.rg_parent);
   if n == 0 { return false; }
   if (r.rg_parent[0] ?? 0) != -1 { return false; }
@@ -274,7 +274,7 @@ pub fn rig_admissible(r: Rig) -> boolean {
 // `rig_admissible` then rejects.  Loud beats tidy.
 //
 // Example: @HXB-008
-pub fn rig_write(r: Rig, name: text) -> text {
+pub fn rig_write(r: const Rig, name: text) -> text {
   n = len(r.rg_parent);
   s = "rig {name} bones {n}";
   for bi in 0..n {
@@ -395,7 +395,7 @@ pub fn rig_read(t: text) -> Rig {
 }
 
 // Byte-exact equality — floats compared with `==`, no tolerance (`I-EXACT`).
-pub fn rig_eq(a: Rig, b: Rig) -> boolean {
+pub fn rig_eq(a: const Rig, b: const Rig) -> boolean {
   n = len(a.rg_parent);
   if len(b.rg_parent) != n { return false; }
   for ei in 0..n {
@@ -439,7 +439,7 @@ pub fn rig_eq(a: Rig, b: Rig) -> boolean {
 //
 // Example: @HXB-001
 // Example: @HXB-005
-pub fn rig_world_seg(r: Rig, values: vector<float>, i: integer) -> (float, float, float, float) {
+pub fn rig_world_seg(r: const Rig, values: const vector<float>, i: integer) -> (float, float, float, float) {
   n = i + 1;
   bx: vector<float> = [];
   by: vector<float> = [];
@@ -499,7 +499,7 @@ pub struct Frame {
 // pose as many points through it as you like with `frame_point`.
 //
 // Example: @HXB-003
-pub fn rig_world_frame3(r: Rig, values: vector<float>, i: integer) -> Frame {
+pub fn rig_world_frame3(r: const Rig, values: const vector<float>, i: integer) -> Frame {
   n = i + 1;
   bx: vector<float> = []; by: vector<float> = []; bz: vector<float> = [];
   m00: vector<float> = []; m01: vector<float> = []; m02: vector<float> = [];
@@ -566,7 +566,7 @@ pub fn frame_point(f: Frame, lx: float, ly: float, lz: float) -> (float, float, 
 // a caller posing many points should hold a `Frame` instead.
 //
 // Example: @HXB-003
-pub fn rig_world_point3(r: Rig, values: vector<float>, i: integer,
+pub fn rig_world_point3(r: const Rig, values: const vector<float>, i: integer,
                         lx: float, ly: float, lz: float) -> (float, float, float) {
   frame_point(rig_world_frame3(r, values, i), lx, ly, lz)
 }
@@ -579,7 +579,7 @@ pub fn rig_world_point3(r: Rig, values: vector<float>, i: integer,
 // its tip is `(len, 0, 0)` in it.
 //
 // Example: @HXB-003
-pub fn rig_world_seg3(r: Rig, values: vector<float>, i: integer)
+pub fn rig_world_seg3(r: const Rig, values: const vector<float>, i: integer)
     -> (float, float, float, float, float, float) {
   f = rig_world_frame3(r, values, i);
   (bx, by, bz) = frame_point(f, 0.0, 0.0, 0.0);
@@ -604,7 +604,7 @@ pub struct Obb {
 //
 // Example: @HXB-005
 // Example: @HXB-006
-pub fn bone_obb(r: Rig, values: vector<float>, i: integer, w: float) -> Obb {
+pub fn bone_obb(r: const Rig, values: const vector<float>, i: integer, w: float) -> Obb {
   (x0, y0, x1, y1) = rig_world_seg(r, values, i);
   dx = x1 - x0;
   dy = y1 - y0;
@@ -644,7 +644,7 @@ pub fn seg_dist(x0: float, y0: float, x1: float, y1: float, px: float, py: float
 // ⚠ Planar-only, like `bone_obb`: it asks `rig_world_seg`.
 //
 // Example: @HXB-006
-pub fn bone_shape_has(r: Rig, values: vector<float>, i: integer, w: float,
+pub fn bone_shape_has(r: const Rig, values: const vector<float>, i: integer, w: float,
                       px: float, py: float) -> boolean {
   (x0, y0, x1, y1) = rig_world_seg(r, values, i);
   seg_dist(x0, y0, x1, y1, px, py) <= w
