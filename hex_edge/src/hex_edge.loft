@@ -1884,7 +1884,8 @@ fn span_less(own: (float, float), nb: (float, float)) -> vector<(float, float)> 
 /// back are the whole pixels gathered into rectangles and each part pixel's part; the sides are
 /// wherever a part meets what is clear, those on one line one face — closed, faced out, nothing in one
 /// place, as much inside as the pixels' cover.  The tile's picture is laid over it (`quads_lay`), 0 to
-/// 1 across and up its front; a side shows the pixels it is the edge of.  Answers how many faces it
+/// 1 across and up its front; a side shows the pixels it is the edge of — a cut the soft pixels it
+/// runs through, a side on the pixels' edges the solid ones beside it.  Answers how many faces it
 /// added.
 pub fn tile_add(q: Quads, fr: const Frame, cover: const vector<float>, cols: integer,
                 size: (float, float, float), mat: integer, part: integer) -> integer {
@@ -2058,11 +2059,12 @@ fn tile_col_side(q: Quads, fr: const Frame, run: (float, float), i: integer, e: 
             ((e as float) * px.0 * 0.5, 0.0), wh, mat, part);
 }
 
-// A side of a tile along a cut from a to b (pixels across, down), facing `o` (across, down).
+// A side of a tile along a cut from a to b (pixels across, down), facing `o` (across, down): it runs
+// inside the pixels it cuts, so its picture shows them where it stands.
 fn tile_cut_side(q: Quads, fr: const Frame, a: (float, float), b: (float, float), o: (float, float), px: (float, float), hd: float,
                  wh: (float, float), mat: integer, part: integer) {
   tile_side(q, fr, (a.0 * px.0, wh.1 - a.1 * px.1), (b.0 * px.0, wh.1 - b.1 * px.1), hd,
-            frame_way(fr, o.0 / px.0 ?? 0.0, 0.0, 0.0 - o.1 / px.1 ?? 0.0), (o.0 * px.0 * 0.5, 0.0 - o.1 * px.1 * 0.5), wh, mat, part);
+            frame_way(fr, o.0 / px.0 ?? 0.0, 0.0, 0.0 - o.1 / px.1 ?? 0.0), (0.0, 0.0), wh, mat, part);
 }
 
 // A side of a tile in `fr`: from (a.0 along, a.1 up) to (b.0, b.1) through the thickness (-hd .. hd),

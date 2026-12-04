@@ -203,6 +203,8 @@ fn test_a_soft_pixel_moves_the_edge_inside_it() {
       east += 1;
       for cc in 0..4 { assert(near(corner(q, k, cc).0, 0.5625), "the right side at 0.5625: {corner(q, k, cc).0}"); }
       assert(near(n.0 * 0.5, 0.1), "the whole height through 0.1: {n.0 * 0.5}");
+      // it runs through the soft pixels and shows them: 0.5625 across, column 2's
+      for f in quad_picture(q, k) { assert(near(f.0, 0.5625), "the cut shows its own pixels: {f.0}"); }
     }
   }
   assert(east == 1, "one face east: {east}");
