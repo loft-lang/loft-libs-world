@@ -72,23 +72,40 @@ fn test_a_body_a_little_off_a_doorway_eases_into_it_and_is_never_stopped() {
   assert(s.1 < 10.0 * FRAME - 0.01, "without it, held up at the doorway's side: {s.1}");
 }
 
-fn test_a_wall_s_faces_stand_as_lines_and_its_top_stops_nothing() {
-  // a face 2 long and 2.5 high along y = 0, a top (passing) and a kerb 0.2 high: one stretch, from
-  // (0, 0) to (2, 0), 0 to 2.5 high
-  q = hex_edge::quads_new();
-  hex_edge::quad_add(q, (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 0.0, 2.5), (0.0, 0.0, 2.5), (0.0, -1.0, 0.0), 1, hex_edge::PART_FACE);
-  hex_edge::quad_add(q, (0.0, 0.0, 2.5), (2.0, 0.0, 2.5), (2.0, 0.2, 2.5), (0.0, 0.2, 2.5), (0.0, 0.0, 1.0), 1, hex_edge::PART_TOP);
-  hex_edge::quad_add(q, (0.0, 1.0, 0.0), (2.0, 1.0, 0.0), (2.0, 1.0, 0.2), (0.0, 1.0, 0.2), (0.0, -1.0, 0.0), 1, hex_edge::PART_FACE);
-  ks = walk_stretches(q, 0, [hex_edge::PART_TOP]);
-  assert(len(ks) == 1, "one stretch: {len(ks)}");
-  k = ks[0]!;
-  assert(near(k.sr_ax, 0.0) && near(k.sr_ay, 0.0) && near(k.sr_bx, 2.0) && near(k.sr_by, 0.0), "from (0, 0) to (2, 0)");
-  assert(near(k.sr_z0, 0.0) && near(k.sr_z1, 2.5), "0 to 2.5 high");
+// A face standing (@FR-HW-Stand), at s times: a face 2 long and 2.5 high along y = 0 with its top
+// (passing); a kerb 0.2 high along y = 1; a rail 0.05 high at the chest, 1.1 to 1.15, along y = 3; a
+// ramp from 1 up at y = 4 to 1.5 at y = 5, its normal's upward part 1 / √1.25 = 0.894, over
+// `FLOOR_STEEP`.  Each that stands is a stretch from (0, y) to (2, y) between its foot and its top,
+// times s — the top and the ramp stand nowhere (a foot stands on them), and the top passes besides.  Walked north from (1, 0.5) at full size the body steps over the
+// kerb (its top 0.2, under the step of 0.45) and stops 0.2 short of the rail, at y 2.8; at 1/100 and
+// 1/1000 of the size the stretches are the same, scaled — the kerb 2 mm long and 0.2 mm high.
+fn test_every_face_that_stands_is_a_stretch_and_the_walker_says_which_stop_it() {
+  for s in [1.0, 0.01, 0.001] {
+    q = hex_edge::quads_new();
+    hex_edge::quad_add(q, (0.0, 0.0, 0.0), (2.0 * s, 0.0, 0.0), (2.0 * s, 0.0, 2.5 * s), (0.0, 0.0, 2.5 * s), (0.0, -1.0, 0.0), 1, hex_edge::PART_FACE);
+    hex_edge::quad_add(q, (0.0, 0.0, 2.5 * s), (2.0 * s, 0.0, 2.5 * s), (2.0 * s, 0.2 * s, 2.5 * s), (0.0, 0.2 * s, 2.5 * s), (0.0, 0.0, 1.0), 1, hex_edge::PART_TOP);
+    hex_edge::quad_add(q, (0.0, s, 0.0), (2.0 * s, s, 0.0), (2.0 * s, s, 0.2 * s), (0.0, s, 0.2 * s), (0.0, -1.0, 0.0), 1, hex_edge::PART_FACE);
+    hex_edge::quad_add(q, (0.0, 3.0 * s, 1.1 * s), (2.0 * s, 3.0 * s, 1.1 * s), (2.0 * s, 3.0 * s, 1.15 * s), (0.0, 3.0 * s, 1.15 * s), (0.0, -1.0, 0.0), 1, hex_edge::PART_FACE);
+    hex_edge::quad_add(q, (0.0, 4.0 * s, s), (2.0 * s, 4.0 * s, s), (2.0 * s, 5.0 * s, 1.5 * s), (0.0, 5.0 * s, 1.5 * s), (0.0, -0.5, 1.0), 1, hex_edge::PART_FACE);
+    ks = walk_stretches(q, 0, [hex_edge::PART_TOP]);
+    assert(len(ks) == 3, "at {s}, three stretches: {len(ks)}");
+    for c in [(0, 0.0, 0.0, 2.5), (1, 1.0, 0.0, 0.2), (2, 3.0, 1.1, 1.15)] {
+      k = ks[c.0]!;
+      // measured back at full size, so 1/1000 of it is held as closely as the whole
+      assert(near(k.sr_ax / s ?? 0.0, 0.0) && near(k.sr_ay / s ?? 0.0, c.1) && near(k.sr_bx / s ?? 0.0, 2.0) && near(k.sr_by / s ?? 0.0, c.1),
+             "at {s}, stretch {c.0} along y {c.1}");
+      assert(near(k.sr_z0 / s ?? 0.0, c.2) && near(k.sr_z1 / s ?? 0.0, c.3), "at {s}, stretch {c.0} from {k.sr_z0} to {k.sr_z1}");
+    }
+    if s == 1.0 {
+      at = walk_north(walker_new(), ks, 1.0, 0.5, 30, flat);
+      assert(near(at.0, 1.0) && near(at.1, 2.8), "over the kerb, stopped by the rail: ({at.0}, {at.1})");
+    }
+  }
 }
 
 fn main() {
   test_a_wall_square_across_stops_the_body_a_radius_off();
   test_a_step_a_foot_takes_is_walked_up_and_a_higher_one_ends_the_walk();
   test_a_body_a_little_off_a_doorway_eases_into_it_and_is_never_stopped();
-  test_a_wall_s_faces_stand_as_lines_and_its_top_stops_nothing();
+  test_every_face_that_stands_is_a_stretch_and_the_walker_says_which_stop_it();
 }

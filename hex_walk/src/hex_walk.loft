@@ -123,10 +123,15 @@ pub fn walker_new() -> Walker {
 
 // --- Walls ---
 
-/// The stretches of `q`'s faces from face `from` on: each face standing at least 0.3 high, as the
+// @FR-HW-Stand: a face stops the body when it stands up — steeper than a foot stands on — at any height
+/// The stretches of `q`'s faces from face `from` on: each face that stands up — steeper than
+/// `FLOOR_STEEP`, so neither stood on (`walk_floors`) nor a ceiling — however low or thin, as the
 /// line between its two corners furthest apart on the plan, from its lowest corner to its highest — or,
 /// for a face drawn flat for a circle (`hex_edge::quad_bend`), the arc of that circle between those
-/// corners.  A face whose part is in `passes` (a wall's top, glass, a ladder's rungs) stops nothing.
+/// corners.  Whether one stops a body is the walker's to say, by its step and its height
+/// (`walk_push_from`): an arm or a rail at the chest stops it, a riser under a step does not, and the
+/// same faces drawn at any scale give the same stretches, scaled.  A face whose part is in `passes` (a
+/// wall's top, glass, a ladder's rungs) stops nothing.
 pub fn walk_stretches(q: const hex_edge::Quads, from: integer, passes: const vector<integer>) -> vector<Stretch> {
   out: vector<Stretch> = [];
   for i in from..q.qd_n {
@@ -142,7 +147,18 @@ pub fn walk_stretches(q: const hex_edge::Quads, from: integer, passes: const vec
       if z < lo { lo = z; }
       if z > hi { hi = z; }
     }
-    if hi - lo < 0.3 { continue; }
+    // its normal by Newell's sum: a face no steeper than a floor (either way up) stands up nowhere
+    nx = 0.0; ny = 0.0; nz = 0.0;
+    for m in 0..4 {
+      a = k + m * 3;
+      c = k + ((m + 1) % 4) * 3;
+      ax = q.qd_xyz[a] ?? 0.0; ay = q.qd_xyz[a + 1] ?? 0.0; az = q.qd_xyz[a + 2] ?? 0.0;
+      cx = q.qd_xyz[c] ?? 0.0; cy = q.qd_xyz[c + 1] ?? 0.0; cz = q.qd_xyz[c + 2] ?? 0.0;
+      nx += (ay - cy) * (az + cz);
+      ny += (az - cz) * (ax + cx);
+      nz += (ax - cx) * (ay + cy);
+    }
+    if nz * nz >= FLOOR_STEEP * FLOOR_STEEP * (nx * nx + ny * ny + nz * nz) || hi <= lo { continue; }
     best = 0.0;
     ax = 0.0; ay = 0.0; bx = 0.0; by = 0.0;
     for m in 0..4 {
@@ -156,7 +172,8 @@ pub fn walk_stretches(q: const hex_edge::Quads, from: integer, passes: const vec
         }
       }
     }
-    if best < 0.0001 { continue; }
+    // no way along on the plan against its own height: a face standing on a point, at any scale
+    if best <= hex_edge::SCALE_EPS * (best + (hi - lo) * (hi - lo)) { continue; }
     (cx, cy, r) = hex_edge::quad_bend(q, i);
     // on a circle, its two ends anticlockwise: the second the first's turn on by less than a half turn
     if r > 0.0 && (ax - cx) * (by - cy) - (ay - cy) * (bx - cx) < 0.0 {
@@ -178,14 +195,17 @@ pub struct Floors {
   pub fl_x0:    float,            // the grid's south-west corner
   pub fl_y0:    float,
   pub fl_cell:  float,            // a cell's width (m)
+  pub fl_seam:  float,            // how far off a face's edge a point still stands on it (m)
   pub fl_cols:  integer,
   pub fl_rows:  integer,
   pub fl_start: vector<integer>,  // cell k's faces are fl_list[fl_start[k] .. fl_start[k + 1]]
   pub fl_list:  vector<integer>,
 }
 
-/// How far off a floor's edge a point still stands on it (m): two faces drawn to meet, a hair apart
-/// where their edges are cut differently (a floor's chord against a step's), are walked as one.
+/// How far off a floor's edge a point still stands on it (m), unless `walk_floors` is given another:
+/// two faces drawn to meet, a hair apart where their edges are cut differently (a floor's chord
+/// against a step's), are walked as one.  A world drawn at scale s is walked with a seam (and cells)
+/// s times as wide.
 pub const FLOOR_SEAM = 0.02;
 
 /// The steepest face a foot stands on: the upward part of its unit normal at least this, 45°.
@@ -195,8 +215,9 @@ pub const FLOOR_STEEP = 0.7071;
 /// The floors of `q`'s faces from face `from` on: every face facing up — wound counter-clockwise seen
 /// from above (`hex_edge::quad_add`), no steeper than `FLOOR_STEEP` — whatever its part, so a floor's
 /// top, a wall's top, a doorway's sill and a step's tread are all stood on, and a floor's underside and
-/// a hole a floor was opened by are not.  Kept on cells `cell` wide.
-pub fn walk_floors(q: const hex_edge::Quads, from: integer, cell: float) -> Floors {
+/// a hole a floor was opened by are not.  Kept on cells `cell` wide; a point `seam` off a face's edge
+/// still stands on it.
+pub fn walk_floors(q: const hex_edge::Quads, from: integer, cell: float, seam: float = FLOOR_SEAM) -> Floors {
   xyz: vector<float> = [];
   plane: vector<float> = [];
   for i in from..q.qd_n {
@@ -215,7 +236,15 @@ pub fn walk_floors(q: const hex_edge::Quads, from: integer, cell: float) -> Floo
       nz += (ax - cx) * (ay + cy);
     }
     nl = sqrt(nx * nx + ny * ny + nz * nz) ?? 0.0;
-    if nl < 0.0000001 || nz < FLOOR_STEEP * nl { continue; }
+    // no area against its own size (`hex_edge::SCALE_EPS`): a face of no area at any scale
+    lx = 0.0;
+    for m in 1..4 {
+      dx = (q.qd_xyz[k + m * 3] ?? 0.0) - (q.qd_xyz[k] ?? 0.0);
+      dy = (q.qd_xyz[k + m * 3 + 1] ?? 0.0) - (q.qd_xyz[k + 1] ?? 0.0);
+      dz = (q.qd_xyz[k + m * 3 + 2] ?? 0.0) - (q.qd_xyz[k + 2] ?? 0.0);
+      if dx * dx + dy * dy + dz * dz > lx { lx = dx * dx + dy * dy + dz * dz; }
+    }
+    if nl <= hex_edge::SCALE_EPS * lx || nz < FLOOR_STEEP * nl { continue; }
     // its plane through its corners' middle
     mx = 0.0; my = 0.0; mz = 0.0;
     for m in 0..4 {
@@ -242,10 +271,10 @@ pub fn walk_floors(q: const hex_edge::Quads, from: integer, cell: float) -> Floo
     }
   }
   if n == 0 { x0 = 0.0; y0 = 0.0; x1 = 0.0; y1 = 0.0; }
-  x0 -= FLOOR_SEAM;
-  y0 -= FLOOR_SEAM;
-  cols = (floor((x1 + FLOOR_SEAM - x0) / cell ?? 0.0) as integer) + 1;
-  rows = (floor((y1 + FLOOR_SEAM - y0) / cell ?? 0.0) as integer) + 1;
+  x0 -= seam;
+  y0 -= seam;
+  cols = (floor((x1 + seam - x0) / cell ?? 0.0) as integer) + 1;
+  rows = (floor((y1 + seam - y0) / cell ?? 0.0) as integer) + 1;
   counts: vector<integer> = [for _ in 0..cols * rows + 1 { 0 }];
   boxes: vector<integer> = [];
   for f in 0..n {
@@ -258,10 +287,10 @@ pub fn walk_floors(q: const hex_edge::Quads, from: integer, cell: float) -> Floo
       if y < by0 { by0 = y; }
       if y > by1 { by1 = y; }
     }
-    c0 = floor((bx0 - FLOOR_SEAM - x0) / cell ?? 0.0) as integer;
-    c1 = floor((bx1 + FLOOR_SEAM - x0) / cell ?? 0.0) as integer;
-    r0 = floor((by0 - FLOOR_SEAM - y0) / cell ?? 0.0) as integer;
-    r1 = floor((by1 + FLOOR_SEAM - y0) / cell ?? 0.0) as integer;
+    c0 = floor((bx0 - seam - x0) / cell ?? 0.0) as integer;
+    c1 = floor((bx1 + seam - x0) / cell ?? 0.0) as integer;
+    r0 = floor((by0 - seam - y0) / cell ?? 0.0) as integer;
+    r1 = floor((by1 + seam - y0) / cell ?? 0.0) as integer;
     if c0 < 0 { c0 = 0; }
     if r0 < 0 { r0 = 0; }
     if c1 > cols - 1 { c1 = cols - 1; }
@@ -284,13 +313,13 @@ pub fn walk_floors(q: const hex_edge::Quads, from: integer, cell: float) -> Floo
       }
     }
   }
-  Floors { fl_xyz: xyz, fl_plane: plane, fl_x0: x0, fl_y0: y0, fl_cell: cell, fl_cols: cols, fl_rows: rows,
+  Floors { fl_xyz: xyz, fl_plane: plane, fl_x0: x0, fl_y0: y0, fl_cell: cell, fl_seam: seam, fl_cols: cols, fl_rows: rows,
            fl_start: start, fl_list: list }
 }
 
 // @FR-HW-Floor
-/// The heights of every floor over (x, y): each face it lies on, or no further than `FLOOR_SEAM` off
-/// its edge, at the height of that face's plane there.  Lowest first.
+/// The heights of every floor over (x, y): each face it lies on, or no further than its seam
+/// (`walk_floors`) off its edge, at the height of that face's plane there.  Lowest first.
 pub fn floor_heights(fl: const Floors, x: float, y: float) -> vector<float> {
   out: vector<float> = [];
   c = floor((x - fl.fl_x0) / fl.fl_cell ?? 0.0) as integer;
@@ -310,7 +339,7 @@ pub fn floor_heights(fl: const Floors, x: float, y: float) -> vector<float> {
       el = sqrt(ex * ex + ey * ey) ?? 0.0;
       if el < 0.000001 { continue; }
       // counter-clockwise from above, the face lies left of each edge: how far right of it (x, y) lies
-      if (ey * (x - ax) - ex * (y - ay)) / el > FLOOR_SEAM { on = false; }
+      if (ey * (x - ax) - ex * (y - ay)) / el > fl.fl_seam { on = false; }
     }
     if !on { continue; }
     z = (fl.fl_plane[f * 3] ?? 0.0) * x + (fl.fl_plane[f * 3 + 1] ?? 0.0) * y + (fl.fl_plane[f * 3 + 2] ?? 0.0);

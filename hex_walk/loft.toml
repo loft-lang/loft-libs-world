@@ -1,6 +1,6 @@
 [package]
 name        = "hex_walk"
-version     = "0.1.1"
+version     = "0.1.2"
 loft        = ">=2026.10.0"
 repository  = "loft-libs-world"
 description = "A body walking through a built world: walls, steps, doorways it eases into, door leaves it pushes and pulls, ladders, and a head that turns before the body."
@@ -17,4 +17,4 @@ entry = "src/hex_walk.loft"
 
 [dependencies]
 hex_body = ">=0.3.8"
-hex_edge = ">=0.2.11"   # quad_bend: a round wall met round
+hex_edge = ">=0.2.12"   # SCALE_EPS: stretches and floors judged by their own sizes

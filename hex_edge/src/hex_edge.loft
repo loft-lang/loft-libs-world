@@ -1236,6 +1236,7 @@ struct FacePlane {
   fp_same: boolean,
   fp_axis: integer,
   fp_n:    (float, float, float),
+  fp_area: float,
 }
 
 // Quad i's distinct corners (a triangle's last corner twice counts once).
@@ -1327,14 +1328,14 @@ fn face_planes(q: const Quads) -> vector<FacePlane> {
       nz += (p.0 - r.0) * (p.1 + r.1);
     }
     l = sqrt(nx * nx + ny * ny + nz * nz) ?? 0.0;
-    if l < 0.0000001 { continue; }
+    if l < SCALE_EPS * span2(c) { continue; }
     nx = nx / l ?? 0.0; ny = ny / l ?? 0.0; nz = nz / l ?? 0.0;
     same = if nx > 0.0005 { true } else if nx < -0.0005 { false } else if ny > 0.0005 { true } else if ny < -0.0005 { false } else { nz > 0.0 };
     if !same { nx = 0.0 - nx; ny = 0.0 - ny; nz = 0.0 - nz; }
     p0 = c[0]!;
     ax = if nx >= ny && nx >= nz && nx >= 0.0 - ny && nx >= 0.0 - nz { 0 } else if ny * ny >= nz * nz { 1 } else { 2 };
     planes += [FacePlane { fp_key: "{round(nx * 1000.0) as integer ?? 0},{round(ny * 1000.0) as integer ?? 0},{round(nz * 1000.0) as integer ?? 0}",
-                           fp_d: nx * p0.0 + ny * p0.1 + nz * p0.2, fp_i: i, fp_same: same, fp_axis: ax, fp_n: (nx, ny, nz) }];
+                           fp_d: nx * p0.0 + ny * p0.1 + nz * p0.2, fp_i: i, fp_same: same, fp_axis: ax, fp_n: (nx, ny, nz), fp_area: l * 0.5 }];
   }
   // by plane: the normal's key, and along it by how far out, so the faces near one plane lie together
   planes.sort_by(fn(f: FacePlane) -> float { f.fp_d });
@@ -1342,11 +1343,31 @@ fn face_planes(q: const Quads) -> vector<FacePlane> {
   planes
 }
 
-/// Every pair of faces of `q` in one place: in one plane — their planes within `near` of each other
-/// (metres for metre corners; a depth buffer cannot tell two faces that close apart either) — and
-/// sharing more than `least` of its area.  Faces that only meet along an edge share none.  A
-/// composition with none of these draws nothing twice.
-pub fn quads_overlaps(q: const Quads, near: float = 0.002, least: float = 0.0001) -> vector<Overlap> {
+/// How near two faces' planes lie to be one, a part of the smaller face's size (the root of its area):
+/// 2 mm for faces of a square metre — a depth buffer cannot tell two faces that close apart either.
+pub const NEAR = 0.002;
+/// How much two faces in one plane share to be in one place, a part of the smaller face's area.
+pub const LEAST = 0.0001;
+/// What of a face composing leaves, or two faces back to back share, is none under this part of the
+/// face's area (the smaller face's, for two).
+pub const PIECE_NONE = 0.00000001;
+
+// @FR-HE-Scale: two faces are in one place by their own sizes, so a drawing at any scale composes alike
+// How near faces a and b lie to be in one plane (`near` a part of the smaller one's size), and how
+// much they share to be in one place (`least` a part of the smaller one's area).
+fn near_of(a: const FacePlane, b: const FacePlane, near: float) -> float {
+  near * (sqrt(if a.fp_area < b.fp_area { a.fp_area } else { b.fp_area }) ?? 0.0)
+}
+fn least_of(a: const FacePlane, b: const FacePlane, least: float) -> float {
+  least * (if a.fp_area < b.fp_area { a.fp_area } else { b.fp_area })
+}
+
+/// Every pair of faces of `q` in one place: in one plane — their planes within `near` of each other,
+/// a part of the smaller face's size (`NEAR`) — and sharing more than `least` of the smaller one's
+/// area (`LEAST`).  Faces that only meet along an edge share none.  A composition with none of these
+/// draws nothing twice.  Each judged by the faces' own sizes, it answers the same pairs for the same
+/// faces at any scale.
+pub fn quads_overlaps(q: const Quads, near: float = NEAR, least: float = LEAST) -> vector<Overlap> {
   planes = face_planes(q);
   out: vector<Overlap> = [];
   for a in 0..len(planes) {
@@ -1354,13 +1375,15 @@ pub fn quads_overlaps(q: const Quads, near: float = 0.002, least: float = 0.0001
     fa: vector<(float, float)> = [];
     for b in a + 1..len(planes) {
       pb = planes[b]!;
-      if pb.fp_key != pa.fp_key || pb.fp_d - pa.fp_d > near { break; }
+      // no face further along can lie nearer than a's own size allows
+      if pb.fp_key != pa.fp_key || pb.fp_d - pa.fp_d > near * (sqrt(pa.fp_area) ?? 0.0) { break; }
+      if pb.fp_d - pa.fp_d > near_of(pa, pb, near) { continue; }
       if len(fa) == 0 { fa = face_flat(quad_corners(q, pa.fp_i), pa.fp_axis); }
       fb = face_flat(quad_corners(q, pb.fp_i), pa.fp_axis);
       // a first look: their boxes on the plane
       if flat_apart(fa, fb) { continue; }
       ar = flat_area(flat_clip(fb, fa));
-      if ar > least { out += [Overlap { ov_a: pa.fp_i, ov_b: pb.fp_i, ov_area: ar, ov_same: pa.fp_same == pb.fp_same }]; }
+      if ar > least_of(pa, pb, least) { out += [Overlap { ov_a: pa.fp_i, ov_b: pb.fp_i, ov_area: ar, ov_same: pa.fp_same == pb.fp_same }]; }
     }
   }
   out
@@ -1392,16 +1415,17 @@ struct FlatPiece {
 
 // What of convex polygon `f` lies outside convex polygon `by` (both anticlockwise), as convex pieces:
 // the part of it right of each of `by`'s edges in turn, the rest going on to the next edge.
-fn flat_less(f: const vector<(float, float)>, by: const vector<(float, float)>) -> vector<FlatPiece> {
+// A piece under `none` of area is no piece.
+fn flat_less(f: const vector<(float, float)>, by: const vector<(float, float)>, none: float) -> vector<FlatPiece> {
   out: vector<FlatPiece> = [];
   rem = f;
   for k in 0..len(by) {
     e0 = by[k]!;
     e1 = by[(k + 1) % len(by) ?? 0]!;
     outside = half_clip(rem, e0, e1, false);
-    if len(outside) >= 3 && flat_area(outside) > 0.00000001 { out += [FlatPiece { fl: outside }]; }
+    if len(outside) >= 3 && flat_area(outside) > none { out += [FlatPiece { fl: outside }]; }
     rem = half_clip(rem, e0, e1, true);
-    if len(rem) < 3 || flat_area(rem) <= 0.00000001 { return out; }
+    if len(rem) < 3 || flat_area(rem) <= none { return out; }
   }
   out
 }
@@ -1424,8 +1448,10 @@ struct Against {
 /// nothing; faces over each other, facing the same way, are left as they are — a piece reaching into
 /// another, which its producer cuts (`quads_overlaps` finds them).  A face with nothing against it is
 /// copied as it is; one that loses part is answered as convex pieces of its plane, of its material and
-/// part, and of its picture.  Answers new quads.
-pub fn quads_compose(q: const Quads, clear: const vector<integer> = [PART_GLASS], near: float = 0.002) -> Quads {
+/// part, and of its picture.  Faces are back to back as `quads_overlaps` finds them in one place, by
+/// their own sizes (`near` as `NEAR`), and a piece under `PIECE_NONE` of its face's area is none: the
+/// drawing composed at any scale is the full-size one composed, scaled.  Answers new quads.
+pub fn quads_compose(q: const Quads, clear: const vector<integer> = [PART_GLASS], near: float = NEAR) -> Quads {
   planes = face_planes(q);
   at: vector<integer> = [for _ in 0..q.qd_n { -1 }];
   for k in 0..len(planes) { at[planes[k].fp_i] = k; }
@@ -1436,11 +1462,12 @@ pub fn quads_compose(q: const Quads, clear: const vector<integer> = [PART_GLASS]
     fa = face_flat(quad_corners(q, pa.fp_i), pa.fp_axis);
     for b in a + 1..len(planes) {
       pb = planes[b]!;
-      if pb.fp_key != pa.fp_key || pb.fp_d - pa.fp_d > near { break; }
+      if pb.fp_key != pa.fp_key || pb.fp_d - pa.fp_d > near * (sqrt(pa.fp_area) ?? 0.0) { break; }
+      if pb.fp_d - pa.fp_d > near_of(pa, pb, near) { continue; }
       if pb.fp_same == pa.fp_same || part_of(q.qd_part[pb.fp_i] ?? 0, clear) { continue; }
       fb = face_flat(quad_corners(q, pb.fp_i), pa.fp_axis);
       if flat_apart(fa, fb) { continue; }
-      if flat_area(flat_clip(fb, fa)) <= 0.00000001 { continue; }
+      if flat_area(flat_clip(fb, fa)) <= least_of(pa, pb, PIECE_NONE) { continue; }
       against[pa.fp_i].ag += [pb.fp_i];
       against[pb.fp_i].ag += [pa.fp_i];
     }
@@ -1458,7 +1485,7 @@ pub fn quads_compose(q: const Quads, clear: const vector<integer> = [PART_GLASS]
     for j in cut {
       by = face_flat(quad_corners(q, j), pl.fp_axis);
       next: vector<FlatPiece> = [];
-      for pc in pieces { next += flat_less(pc.fl, by); }
+      for pc in pieces { next += flat_less(pc.fl, by, pl.fp_area * PIECE_NONE); }
       pieces = next;
     }
     // back on the face's plane: the coordinate its normal is most along, from the plane
@@ -1603,6 +1630,28 @@ pub fn frame_in(fr: const Frame, x: float, y: float, z: float, ux: float, uy: fl
   frame_new(o.0, o.1, o.2, w.0, w.1)
 }
 
+// @FR-HE-Scale: a routine drawing a shape at scale s draws the full-size one's faces times s
+/// How small a thing is against the size it is judged by to count as none: a polygon's area against
+/// the square of its size, a turn's sine, a side against its polygon (squared).  A part, not a
+/// length, so the faces a routine draws at one scale are the faces it draws at any other, scaled.
+pub const SCALE_EPS = 0.0000001;
+
+// The square of the diagonal of the box round some points: a polygon's size, squared.
+fn span2(pts: const vector<(float, float, float)>) -> float {
+  if len(pts) == 0 { return 0.0; }
+  p0 = pts[0] ?? (0.0, 0.0, 0.0);
+  x0 = p0.0; x1 = p0.0; y0 = p0.1; y1 = p0.1; z0 = p0.2; z1 = p0.2;
+  for p in pts {
+    if p.0 < x0 { x0 = p.0; }
+    if p.0 > x1 { x1 = p.0; }
+    if p.1 < y0 { y0 = p.1; }
+    if p.1 > y1 { y1 = p.1; }
+    if p.2 < z0 { z0 = p.2; }
+    if p.2 > z1 { z1 = p.2; }
+  }
+  (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0)
+}
+
 // A polygon's normal by Newell's: its length twice the polygon's area.
 fn newell(pts: const vector<(float, float, float)>) -> (float, float, float) {
   nx = 0.0;
@@ -1633,14 +1682,18 @@ fn in_triangle(p: (float, float), a: (float, float), b: (float, float), c: (floa
 /// into `q`, facing `out` — or, `out` (0, 0, 0), the side its corners turn counter-clockwise seen
 /// from: a convex one a fan of quads (two triangles to a quad), any other cut ear by ear into
 /// triangles (each a quad with its last corner twice).  A corner on the straight line between its
-/// neighbours, or on the one before it, is left out, and a polygon of no area draws nothing.
+/// neighbours, or on the one before it, is left out, and a polygon of no area draws nothing — each
+/// judged against the polygon's own size, so the polygon drawn at any scale draws the same faces
+/// scaled (@FR-HE-Scale).
 pub fn face_add(q: Quads, pts: const vector<(float, float, float)>, out: (float, float, float), mat: integer, part: integer) {
   (nx, ny, nz) = newell(pts);
   way = if out.0 == 0.0 && out.1 == 0.0 && out.2 == 0.0 { (nx, ny, nz) } else { out };
   ax = if nx < 0.0 { 0.0 - nx } else { nx };
   ay = if ny < 0.0 { 0.0 - ny } else { ny };
   az = if nz < 0.0 { 0.0 - nz } else { nz };
-  if ax + ay + az < 0.0000001 { return; }
+  // its size: the square of its box's diagonal; no area, or a corner on a line, is small against it
+  size = span2(pts);
+  if ax + ay + az < SCALE_EPS * size { return; }
   // on the plane of the two axes it is least square to, turning the way its normal says
   sg = if az >= ax && az >= ay { nz } else if ay >= ax { ny } else { nx };
   flat: vector<(float, float)> = [];
@@ -1660,8 +1713,12 @@ pub fn face_add(q: Quads, pts: const vector<(float, float, float)>, out: (float,
       c = flat[ix[(k + 1) % m ?? 0] ?? 0] ?? a;
       dx = b.0 - a.0;
       dy = b.1 - a.1;
+      ex = c.0 - b.0;
+      ey = c.1 - b.1;
       t = flat_turn(a, b, c);
-      if (t < 0.0000001 && t > -0.0000001) || dx * dx + dy * dy < 0.0000000001 {
+      // a turn whose sine is under SCALE_EPS is none, and a side under a hundred-thousandth of the
+      // polygon's size (its square under a thousandth of SCALE_EPS's part of the size's) no side
+      if t * t <= SCALE_EPS * SCALE_EPS * (dx * dx + dy * dy) * (ex * ex + ey * ey) || dx * dx + dy * dy < 0.001 * SCALE_EPS * size {
         ix.remove(k);
         cut = true;
         break;

@@ -60,6 +60,12 @@ Beside `hex_field` (cell sets and their outlines), `hex_way` (centrelines) and `
   dentils.  Each closes its own solid, so `quads_compose` takes away the faces between two that
   touch, and `quads_overlaps` finds what still lies in one place.  Worked by hand in
   `tests/06-vocabulary.loft` and `tests/05-overlaps.loft`.
+- Drawn at any scale (@FR-HE-Scale): a shape drawn s times its size gives the full-size shape's
+  faces times s.  Every "none" a routine judges — a corner on a line or a polygon of no area in
+  `face_add` (`SCALE_EPS`), two faces in one plane and what they share in `quads_overlaps` and
+  `quads_compose` (`NEAR`, `LEAST`, `PIECE_NONE`) — is a part of the faces' own sizes, never a
+  length, so a vehicle drawn small in a game is the one walked round full size, scaled.  Worked by
+  hand in `tests/11-scale.loft`.
 
 A guide: [docs/01-getting-started.loft](docs/01-getting-started.loft).
 

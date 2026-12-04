@@ -25,15 +25,18 @@ routines stay.
 - **`walk_floors`** / **`floor_heights`** / **`walk_floor`** — the floors from `hex_edge` faces: every
   face facing up (no steeper than 45°) is stood on, whatever it is — a floor, a wall's top, a doorway's
   sill, a step's tread — and nothing else, so no level is declared beside what is drawn; faces a hair
-  apart (`FLOOR_SEAM`) are one floor; the feet take the highest a step up reaches, else the lowest.
+  apart (a seam, `FLOOR_SEAM` unless given: a world drawn at scale s walks with s times the seam and
+  the cells) are one floor; the feet take the highest a step up reaches, else the lowest.
 - **`walk_ease`** — the doorway ease on its own: a stop within `wk_ahead` that a sidestep of at most
   `wk_nudge` frees, passage and not notch; a wall square across the way has none.
 - **`walk_pull`** / **`leaves_swing`** — a pull sends the leaf in hand towards the body; every leaf
   swings on, stopping against the body until it stands clear.
 - **`walk_look`** / **`look_way`** / **`look_ray`** — the head: past the neck the body turns with it;
   the way an eye, or a window pixel, looks.
-- **`walk_stretches`** — walls from `hex_edge` faces, an arc where a face is drawn flat for a circle
-  (`hex_edge::quad_bend`), so a round wall is met round; **`stretch_near`** / **`stretch_dist`** —
+- **`walk_stretches`** — walls from `hex_edge` faces: every face that stands up, steeper than a foot
+  stands on, however low or thin (@FR-HW-Stand) — the walker's step and height say which stop it, so
+  an arm or a rail at the chest does and a riser under a step does not, at any scale; an arc where a
+  face is drawn flat for a circle (`hex_edge::quad_bend`), so a round wall is met round; **`stretch_near`** / **`stretch_dist`** —
   where and how far a line or an arc stretch is from a point (@FR-HW-Arc, `tests/04-arcs.loft`);
   **`leaf_of`** — a leaf from
   `hex_edge::feature_leaf`, its top level or, given (distance from its hinge, height) pairs, an
