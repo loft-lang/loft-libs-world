@@ -38,34 +38,6 @@ pub const BAL_BASE_HIGH = 0.05;
 pub const BAL_SIDE = 0.04;
 pub const BAL_PITCH = 0.12;
 
-// A point of the line from (ax, ay) along (ux, uy): `t` along it, `n` to its right, at height z.
-fn bal_point(ax: float, ay: float, ux: float, uy: float, t: float, n: float, z: float) -> (float, float, float) {
-  (ax + ux * t + uy * n, ay + uy * t - ux * n, z)
-}
-
-/// A beam along the line from (ax, ay) the unit way (ux, uy): from `t.0` to `t.1` along it, `n.0` to
-/// `n.1` to its right, its bottom and top rising straight from `z0` (bottom, top) at `t.0` to `z1` at
-/// `t.1` — a box whose top and bottom may slope along it (a raked rail, a gable's coping) — of
-/// material `mat`, part `part`: its six sides, wound as `hex_edge::box_add` winds a box's.
-pub fn beam_quads(q: hex_edge::Quads, ax: float, ay: float, ux: float, uy: float, t: (float, float), n: (float, float),
-                  z0: (float, float), z1: (float, float), mat: integer, part: integer) {
-  (t0, t1) = t;
-  (n0, n1) = n;
-  if t1 - t0 <= 0.0 || n1 - n0 <= 0.0 { return; }
-  nx = uy;
-  ny = 0.0 - ux;
-  p000 = bal_point(ax, ay, ux, uy, t0, n0, z0.0); p100 = bal_point(ax, ay, ux, uy, t1, n0, z1.0);
-  p010 = bal_point(ax, ay, ux, uy, t0, n1, z0.0); p110 = bal_point(ax, ay, ux, uy, t1, n1, z1.0);
-  p001 = bal_point(ax, ay, ux, uy, t0, n0, z0.1); p101 = bal_point(ax, ay, ux, uy, t1, n0, z1.1);
-  p011 = bal_point(ax, ay, ux, uy, t0, n1, z0.1); p111 = bal_point(ax, ay, ux, uy, t1, n1, z1.1);
-  hex_edge::quad_add(q, p000, p100, p101, p001, (0.0 - nx, 0.0 - ny, 0.0), mat, part);
-  hex_edge::quad_add(q, p010, p110, p111, p011, (nx, ny, 0.0), mat, part);
-  hex_edge::quad_add(q, p000, p010, p011, p001, (0.0 - ux, 0.0 - uy, 0.0), mat, part);
-  hex_edge::quad_add(q, p100, p110, p111, p101, (ux, uy, 0.0), mat, part);
-  hex_edge::quad_add(q, p000, p100, p110, p010, (0.0, 0.0, -1.0), mat, part);
-  hex_edge::quad_add(q, p001, p101, p111, p011, (0.0, 0.0, 1.0), mat, part);
-}
-
 // @FR-HD-Balustrade: a balustrade is seen through, and nothing of it stands over its top
 /// A balustrade from `a` to `b` — each (x, y, foot, top): on the plan, and the height of its foot and
 /// of its top there — of material `mat`, part `PART_ITEM_GUARD`: a post `BAL_POST` square at `a` (`posts` 1),
@@ -88,15 +60,15 @@ pub fn balustrade_quads(q: hex_edge::Quads, a: (float, float, float, float), b: 
   top = fn(t: float) -> float { at + (bt - at) * t / l ?? at };
   hp = BAL_POST * 0.5;
   // the posts
-  if posts % 2 == 1 { beam_quads(q, ax, ay, ux, uy, (0.0 - hp, hp), (0.0 - hp, hp), (foot(0.0 - hp), top(0.0 - hp)), (foot(hp), top(hp)), mat, part); }
-  if posts >= 2 { beam_quads(q, ax, ay, ux, uy, (l - hp, l + hp), (0.0 - hp, hp), (foot(l - hp), top(l - hp)), (foot(l + hp), top(l + hp)), mat, part); }
+  if posts % 2 == 1 { hex_edge::beam_add(q, ax, ay, ux, uy, (0.0 - hp, hp), (0.0 - hp, hp), (foot(0.0 - hp), top(0.0 - hp)), (foot(hp), top(hp)), mat, part); }
+  if posts >= 2 { hex_edge::beam_add(q, ax, ay, ux, uy, (l - hp, l + hp), (0.0 - hp, hp), (foot(l - hp), top(l - hp)), (foot(l + hp), top(l + hp)), mat, part); }
   // the rails between them
   t0 = if posts % 2 == 1 { hp } else { 0.0 };
   t1 = if posts >= 2 { l - hp } else { l };
   hh = BAL_HAND * 0.5;
   hb = BAL_BASE * 0.5;
-  beam_quads(q, ax, ay, ux, uy, (t0, t1), (0.0 - hh, hh), (top(t0) - BAL_HAND_HIGH, top(t0)), (top(t1) - BAL_HAND_HIGH, top(t1)), mat, part);
-  beam_quads(q, ax, ay, ux, uy, (t0, t1), (0.0 - hb, hb), (foot(t0), foot(t0) + BAL_BASE_HIGH), (foot(t1), foot(t1) + BAL_BASE_HIGH), mat, part);
+  hex_edge::beam_add(q, ax, ay, ux, uy, (t0, t1), (0.0 - hh, hh), (top(t0) - BAL_HAND_HIGH, top(t0)), (top(t1) - BAL_HAND_HIGH, top(t1)), mat, part);
+  hex_edge::beam_add(q, ax, ay, ux, uy, (t0, t1), (0.0 - hb, hb), (foot(t0), foot(t0) + BAL_BASE_HIGH), (foot(t1), foot(t1) + BAL_BASE_HIGH), mat, part);
   // the balusters, evenly spaced between the posts
   open = t1 - t0;
   n = round(open / BAL_PITCH) as integer ?? 0;

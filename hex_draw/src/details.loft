@@ -259,11 +259,11 @@ fn gable_coping(c: const DetailCtx, p: const Placed, q: hex_edge::Quads) {
     across = if out_right { (0.0 - thick - COPE_OUT, COPE_OUT) } else { (0.0 - COPE_OUT, thick + COPE_OUT) };
     m = p.pd_mat2;
     part = PART_DETAIL_ROOF;
-    beam_quads(q, fx, fy, ux, uy, (0.0, half), across, (eaves, eaves + COPE_HIGH), (eaves + p.pd_h, eaves + p.pd_h + COPE_HIGH), m, part);
-    beam_quads(q, fx, fy, ux, uy, (0.0 - COPE_KNEEL * 0.5, COPE_KNEEL * 0.5), across, (eaves - COPE_HIGH, eaves + COPE_HIGH + k * COPE_KNEEL * 0.5),
+    hex_edge::beam_add(q, fx, fy, ux, uy, (0.0, half), across, (eaves, eaves + COPE_HIGH), (eaves + p.pd_h, eaves + p.pd_h + COPE_HIGH), m, part);
+    hex_edge::beam_add(q, fx, fy, ux, uy, (0.0 - COPE_KNEEL * 0.5, COPE_KNEEL * 0.5), across, (eaves - COPE_HIGH, eaves + COPE_HIGH + k * COPE_KNEEL * 0.5),
                (eaves - COPE_HIGH, eaves + COPE_HIGH + k * COPE_KNEEL * 0.5), m, part);
     if e > 0.0 {
-      beam_quads(q, fx, fy, ux, uy, (half - COPE_HIGH * 0.5, half + COPE_HIGH * 0.5), across,
+      hex_edge::beam_add(q, fx, fy, ux, uy, (half - COPE_HIGH * 0.5, half + COPE_HIGH * 0.5), across,
                  (eaves + p.pd_h - COPE_HIGH, eaves + p.pd_h + COPE_HIGH * 2.0), (eaves + p.pd_h - COPE_HIGH, eaves + p.pd_h + COPE_HIGH * 2.0), m, part);
     }
   }

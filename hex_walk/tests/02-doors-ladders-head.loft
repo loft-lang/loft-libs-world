@@ -72,6 +72,52 @@ fn test_a_pull_swings_the_leaf_towards_the_body_and_it_stops_against_it() {
   assert(walk_pull(w, pl3, body_new(0.0, 1.6, 0.0, 0.0)) == -1, "nothing in hand looking away");
 }
 
+fn mirrored() -> Place {
+  pl = place_new([wall(-3.0, 1.0, -0.5, 1.0), wall(0.5, 1.0, 3.0, 1.0)]);
+  pl.pl_leaves += [leaf_of((0.5, 1.0, -1.0, 0.0, 1.0, 0.0, 2.2), 0.05, 7, -1.0)];
+  pl
+}
+
+fn test_a_leaf_hung_on_the_right_is_the_mirror_of_one_hung_on_the_left() {
+  // the doorway's leaf mirrored across x = 0: hinged at (0.5, 1), shut along -x, turning clockwise — so
+  // still into the north — its thickness to the left of its way, south, so the walk meets the same line
+  // y = 0.975.  Every walk of the leaf's tests mirrored answers the same, mirrored.
+  w = walker_new();
+  pl = mirrored();
+  k = leaf_stretch(pl.pl_leaves[0]!, 0.0);
+  assert(near(k.sr_ay, 0.975) && near(k.sr_by, 0.975) && near(k.sr_ax, 0.5) && near(k.sr_bx, -0.5), "its line from (0.5, 0.975) to (-0.5, 0.975): ({k.sr_ax}, {k.sr_ay}), ({k.sr_bx}, {k.sr_by})");
+  // walked into from the south it swings open and the body walks on through
+  b = body_new(0.0, 0.0, 0.0, 0.0);
+  for _ in 0..30 { _m = walk_step(w, pl, b, 1.0, DT, flat); }
+  l = pl.pl_leaves[0]!;
+  full = 30.0 * 1.5 / 0.14 / 60.0;
+  assert(l.lf_value > 0.0 && near(l.lf_to, LEAF_OPEN), "pushed open: {l.lf_value}, {l.lf_to}");
+  assert(b.bd_x < 0.001 && b.bd_x > -0.001 && b.bd_y > full - 0.001 && b.bd_y <= full + EPS, "walked on through: {b.bd_x}, {b.bd_y}");
+  // from the north it stays shut and stops the body at 1.175
+  pl2 = mirrored();
+  b2 = body_new(0.0, 2.0, 0.0, 180.0);
+  for _ in 0..30 { _m = walk_step(w, pl2, b2, 1.0, DT, flat); }
+  assert(near(pl2.pl_leaves[0].lf_value, 0.0) && near(b2.bd_y, 1.175), "stopped at 1.175, the leaf shut: {b2.bd_y}");
+  // pulled from (0, 1.6) looking south: sent open, it stops against the body at 0.10, as the other does
+  pl3 = mirrored();
+  b3 = body_new(0.0, 1.6, 0.0, 180.0);
+  assert(walk_pull(w, pl3, b3) == 0 && near(pl3.pl_leaves[0].lf_to, LEAF_OPEN), "in hand, sent open");
+  for _ in 0..30 { _m = leaves_swing(w, pl3, b3, DT, false); }
+  assert(near(pl3.pl_leaves[0].lf_value, 0.10), "stopped against the body at 0.10: {pl3.pl_leaves[0].lf_value}");
+  // a quarter turn open it stands north from its hinge, 1 long, its thickness west of it: x 0.45 .. 0.5
+  leaf_set(pl3.pl_leaves[0], LEAF_OPEN);
+  q = hex_edge::quads_new();
+  _s = leaves_quads(pl3.pl_leaves, q);
+  lo_x = 9.0; hi_x = -9.0; lo_y = 9.0; hi_y = -9.0;
+  for i in 0..q.qd_n * 4 {
+    x = q.qd_xyz[i * 3] ?? 0.0;
+    y = q.qd_xyz[i * 3 + 1] ?? 0.0;
+    if x < lo_x { lo_x = x; } if x > hi_x { hi_x = x; }
+    if y < lo_y { lo_y = y; } if y > hi_y { hi_y = y; }
+  }
+  assert(near(lo_x, 0.45) && near(hi_x, 0.5) && near(lo_y, 1.0) && near(hi_y, 2.0), "drawn x 0.45 .. 0.5, y 1 .. 2: {lo_x} .. {hi_x}, {lo_y} .. {hi_y}");
+}
+
 fn test_walking_into_a_ladder_climbs_it_and_away_from_it_climbs_down() {
   // a ladder at (0, 0.5) climbed from the south, 0.5 wide, 2 up: from (0, 0.3) walking north the feet
   // rise 1.2 m/s, 0.02 a frame — 0.6 after 30 frames, the body where it was; walking back, 10 frames
@@ -126,6 +172,7 @@ fn test_the_head_settles_straight_ahead_as_the_body_moves() {
 fn main() {
   test_a_leaf_walked_into_from_behind_swings_open_and_from_in_front_stops_the_body();
   test_a_pull_swings_the_leaf_towards_the_body_and_it_stops_against_it();
+  test_a_leaf_hung_on_the_right_is_the_mirror_of_one_hung_on_the_left();
   test_walking_into_a_ladder_climbs_it_and_away_from_it_climbs_down();
   test_the_head_turns_the_body_once_it_has_turned_as_far_as_a_neck_goes();
   test_the_head_settles_straight_ahead_as_the_body_moves();

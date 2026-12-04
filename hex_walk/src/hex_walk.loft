@@ -194,7 +194,9 @@ pub const LEAF_OPEN = 0.25;
 /// A door's leaf: a `hex_body` rig — the wall's way (`lf_dir`, turns) fixed, the leaf on its hinge
 /// at (lf_hx, lf_hy) turning from shut (0) to `LEAF_OPEN`, anticlockwise seen from above — `lf_width`
 /// wide from `lf_z0` up to `lf_z1`, `lf_thick` thick to the right of its way; where it stands now
-/// (`lf_value`, turns open) and where it swings to (`lf_to`).
+/// (`lf_value`, turns open) and where it swings to (`lf_to`).  A leaf of `lf_hand` -1 is its mirror:
+/// it turns clockwise, its thickness to the left of its way — the second leaf of a pair, hinged at the
+/// far post and shut back along the wall towards the first.
 pub struct Leaf {
   pub lf_rig:   hex_body::Rig,
   pub lf_hx:    float,
@@ -207,16 +209,18 @@ pub struct Leaf {
   pub lf_mat:   integer,
   pub lf_value: float,
   pub lf_to:    float,
+  pub lf_hand:  float,
 }
 
 /// A door's leaf as `hex_edge::feature_leaf` answers it — (hinge x, hinge y, the wall's unit way x and y,
-/// width, z0, z1) — `thick` thick, of material `mat`, shut.
-pub fn leaf_of(fl: (float, float, float, float, float, float, float), thick: float, mat: integer) -> Leaf {
+/// width, z0, z1) — `thick` thick, of material `mat`, shut; turning anticlockwise (`hand` 1) or, its
+/// mirror, clockwise (-1).
+pub fn leaf_of(fl: (float, float, float, float, float, float, float), thick: float, mat: integer, hand: float = 1.0) -> Leaf {
   (hx, hy, ux, uy, width, z0, z1) = fl;
   dir = uy.atan2(ux) / (2.0 * PI) ?? 0.0;
   rig = hex_body::rig_bone(hex_body::rig_bone(hex_body::rig_new(), -1, 0.0, 0.0, 0.0, dir, dir), 0, 0.0, 0.0, width, 0.0, LEAF_OPEN);
   Leaf { lf_rig: rig, lf_hx: hx, lf_hy: hy, lf_dir: dir, lf_width: width, lf_z0: z0, lf_z1: z1,
-         lf_thick: thick, lf_mat: mat, lf_value: 0.0, lf_to: 0.0 }
+         lf_thick: thick, lf_mat: mat, lf_value: 0.0, lf_to: 0.0, lf_hand: if hand < 0.0 { -1.0 } else { 1.0 } }
 }
 
 /// The leaf stood `v` turns open, and left there (its joint's limits keep `v` in them).
@@ -228,7 +232,7 @@ pub fn leaf_set(l: Leaf, v: float) {
 
 /// The leaf at `v` turns open on the plan — `hex_body`'s pose of its rig: its hinge and its free end.
 pub fn leaf_ends(l: const Leaf, v: float) -> (float, float, float, float) {
-  sg = hex_body::rig_world_seg(l.lf_rig, [l.lf_dir, v], 1);
+  sg = hex_body::rig_world_seg(l.lf_rig, [l.lf_dir, l.lf_hand * v], 1);
   (l.lf_hx + sg.0, l.lf_hy + sg.1, l.lf_hx + sg.2, l.lf_hy + sg.3)
 }
 
@@ -237,7 +241,7 @@ pub fn leaf_stretch(l: const Leaf, v: float) -> Stretch {
   (x0, y0, x1, y1) = leaf_ends(l, v);
   lx = (x1 - x0) / l.lf_width ?? 1.0;
   ly = (y1 - y0) / l.lf_width ?? 0.0;
-  h = l.lf_thick * 0.5;
+  h = l.lf_thick * 0.5 * l.lf_hand;
   Stretch { sr_ax: x0 + ly * h, sr_ay: y0 - lx * h, sr_bx: x1 + ly * h, sr_by: y1 - lx * h, sr_z0: l.lf_z0, sr_z1: l.lf_z1 }
 }
 
@@ -260,7 +264,11 @@ pub fn leaves_quads(ls: const vector<Leaf>, q: hex_edge::Quads) -> vector<Stretc
     (x0, y0, x1, y1) = leaf_ends(l, l.lf_value);
     lx = (x1 - x0) / l.lf_width ?? 1.0;
     ly = (y1 - y0) / l.lf_width ?? 0.0;
-    hex_edge::box_add(q, x0, y0, lx, ly, 0.0, l.lf_width, 0.0, l.lf_thick, l.lf_z0, l.lf_z1, l.lf_mat, hex_edge::PART_LEAF);
+    if l.lf_hand < 0.0 {
+      hex_edge::box_add(q, x0, y0, lx, ly, 0.0, l.lf_width, 0.0 - l.lf_thick, 0.0, l.lf_z0, l.lf_z1, l.lf_mat, hex_edge::PART_LEAF);
+    } else {
+      hex_edge::box_add(q, x0, y0, lx, ly, 0.0, l.lf_width, 0.0, l.lf_thick, l.lf_z0, l.lf_z1, l.lf_mat, hex_edge::PART_LEAF);
+    }
   }
   leaves_stretches(ls)
 }
@@ -272,7 +280,7 @@ pub fn leaf_turn(l: const Leaf, hx: float, hy: float, mx: float, my: float) -> f
   ry = hy - l.lf_hy;
   r = sqrt(rx * rx + ry * ry) ?? 0.0;
   if r < 0.1 { return 0.0; }
-  (rx * my - ry * mx) / r ?? 0.0
+  l.lf_hand * ((rx * my - ry * mx) / r ?? 0.0)
 }
 
 /// Whether the body at (x, y) looking along (fx, fy) has its hand on the leaf: where its eye meets the
@@ -308,7 +316,7 @@ pub fn leaf_pull_way(l: const Leaf, x: float, y: float) -> float {
   bx = x - x0;
   by = y - y0;
   len2 = sqrt((ex * ex + ey * ey) * (bx * bx + by * by)) ?? 0.0;
-  (ex * by - ey * bx) / len2 ?? 0.0
+  l.lf_hand * ((ex * by - ey * bx) / len2 ?? 0.0)
 }
 
 /// A pull by the body, its hand where its head looks: the nearest leaf of the place in hand

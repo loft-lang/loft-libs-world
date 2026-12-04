@@ -373,6 +373,7 @@ pub struct Features {
   pub fe_kind: vector<integer>,
   pub fe_mat:  vector<integer>,   // the material INSIDE the feature
   pub fe_n:    integer,
+  pub fe_arch: vector<float>,     // how far its head rises over its sides: 0 square (`feature_set_arch`)
 }
 
 // An empty set of features: doors, windows and openings placed ALONG a surface rather
@@ -380,9 +381,9 @@ pub struct Features {
 pub fn features_new() -> Features {
   a: vector<integer> = []; b: vector<float> = []; c: vector<float> = [];
   d: vector<float> = []; e: vector<float> = []; k: vector<integer> = [];
-  m: vector<integer> = [];
+  m: vector<integer> = []; r: vector<float> = [];
   Features { fe_surf: a, fe_s0: b, fe_s1: c, fe_z0: d, fe_z1: e,
-             fe_kind: k, fe_mat: m, fe_n: 0 }
+             fe_kind: k, fe_mat: m, fe_n: 0, fe_arch: r }
 }
 
 // Place a feature on a surface, between two positions along it and two heights up it, so a
@@ -391,8 +392,79 @@ pub fn feature_add(f: Features, surf: integer, s0: float, s1: float,
                    z0: float, z1: float, kind: integer, mat: integer) -> integer {
   f.fe_surf += [surf]; f.fe_s0 += [s0]; f.fe_s1 += [s1];
   f.fe_z0 += [z0]; f.fe_z1 += [z1]; f.fe_kind += [kind]; f.fe_mat += [mat];
+  f.fe_arch += [0.0];
   f.fe_n = f.fe_n + 1;
   f.fe_n - 1
+}
+
+/// How many straight pieces an arched head is drawn in, between points of its circle.
+pub const ARCH_PIECES = 8;
+
+/// Feature `i`'s head made an arch: a segmental arch, the circle through its two sides at its
+/// springing and its middle at its head (`z1`), which stands `rise` over the springing — at most half
+/// its width (a half circle) and its height.  0 makes it square again, as `feature_add` makes it.
+/// `wall_quads` cuts it so; what stands in it is its caller's to fit to `feature_head` (`arch_add`
+/// draws a member along it) — `feature_quads` frames an opening square.
+pub fn feature_set_arch(f: Features, i: integer, rise: float) {
+  if i < 0 || i >= f.fe_n { return; }
+  f.fe_arch[i] = if rise > 0.0 { rise } else { 0.0 };
+}
+
+// The rise an arch over a to b, from za up to zb, can have: at most half its width and its height.
+fn arch_rise(a: float, b: float, za: float, zb: float, rise: float) -> float {
+  r = rise;
+  if r > (b - a) * 0.5 { r = (b - a) * 0.5; }
+  if r > zb - za { r = zb - za; }
+  if r > 0.0 { r } else { 0.0 }
+}
+
+// The k-th of the ARCH_PIECES + 1 points along an arch over a to b.
+fn arch_t(a: float, b: float, k: integer) -> float {
+  a + (b - a) * (k as float) / (ARCH_PIECES as float)
+}
+
+// The circle of the arch over a to b, its crown at `crown`, `rise` over its sides, at t.
+fn arch_circle(a: float, b: float, crown: float, rise: float, t: float) -> float {
+  c = (b - a) * 0.5;
+  rad = (c * c + rise * rise) / (2.0 * rise) ?? 0.0;
+  d = t - (a + b) * 0.5;
+  e = rad * rad - d * d;
+  crown - rad + (sqrt(if e > 0.0 { e } else { 0.0 }) ?? 0.0)
+}
+
+// The head of an opening from a to b at t: `crown` for a square one; for one arched `rise`, straight
+// between its circle's points at `arch_t` — where its cut bends, and what is fitted to it.
+fn arch_z(a: float, b: float, crown: float, rise: float, t: float) -> float {
+  if rise <= 0.0 || b - a <= 0.0 { return crown; }
+  if t < a { return arch_z(a, b, crown, rise, a); }
+  if t > b { return arch_z(a, b, crown, rise, b); }
+  k = (((t - a) / (b - a) ?? 0.0) * (ARCH_PIECES as float)) as integer;
+  if k < 0 { k = 0; }
+  if k > ARCH_PIECES - 1 { k = ARCH_PIECES - 1; }
+  ta = arch_t(a, b, k);
+  tb = arch_t(a, b, k + 1);
+  za = arch_circle(a, b, crown, rise, ta);
+  zb = arch_circle(a, b, crown, rise, tb);
+  za + (zb - za) * (t - ta) / (tb - ta) ?? za
+}
+
+// Feature i's span along its surface, its sill and head, and the rise its arch can have.
+fn feature_span(f: const Features, i: integer) -> (float, float, float, float, float) {
+  a = f.fe_s0[i] ?? 0.0;
+  b = f.fe_s1[i] ?? 0.0;
+  if a > b { (a, b) = (b, a); }
+  za = f.fe_z0[i] ?? 0.0;
+  zb = f.fe_z1[i] ?? 0.0;
+  (a, b, za, zb, arch_rise(a, b, za, zb, f.fe_arch[i] ?? 0.0))
+}
+
+/// Feature `i`'s head at `t` along its surface (within its span): its `z1` for a square head; under an
+/// arch, the arch as `wall_quads` cuts it — straight between `ARCH_PIECES + 1` points of its circle —
+/// which whatever stands in the opening is fitted to.
+pub fn feature_head(f: const Features, i: integer, t: float) -> float {
+  if i < 0 || i >= f.fe_n { return 0.0; }
+  (a, b, _, zb, r) = feature_span(f, i);
+  arch_z(a, b, zb, r, t)
 }
 
 // Where along surface `id` does this point sit?  Straight: distance along its direction.
@@ -956,10 +1028,56 @@ pub fn box_add(q: Quads, ox: float, oy: float, ux: float, uy: float, t0: float, 
   quad_add(q, p001, p101, p111, p011, (0.0, 0.0, 1.0), mat, part);
 }
 
-// The features on surface `surf` that lie in t0 .. t1, in order along it: (from, to, sill, head).
+/// A beam in a frame: `t.0` .. `t.1` along (ux, uy) from (ox, oy), `n.0` .. `n.1` across (to its right),
+/// its bottom and top rising straight from `z0` (bottom, top) at `t.0` to `z1` at `t.1` — a box whose
+/// top and bottom may slope along it (a raked rail, a gable's coping, a piece of an arch); its six
+/// sides, wound as `box_add` winds a box's.
+pub fn beam_add(q: Quads, ox: float, oy: float, ux: float, uy: float, t: (float, float), n: (float, float),
+                z0: (float, float), z1: (float, float), mat: integer, part: integer) {
+  (t0, t1) = t;
+  (n0, n1) = n;
+  if t1 - t0 <= 0.0 || n1 - n0 <= 0.0 { return; }
+  nx = uy;
+  ny = 0.0 - ux;
+  p000 = frame_point(ox, oy, ux, uy, t0, n0, z0.0); p100 = frame_point(ox, oy, ux, uy, t1, n0, z1.0);
+  p010 = frame_point(ox, oy, ux, uy, t0, n1, z0.0); p110 = frame_point(ox, oy, ux, uy, t1, n1, z1.0);
+  p001 = frame_point(ox, oy, ux, uy, t0, n0, z0.1); p101 = frame_point(ox, oy, ux, uy, t1, n0, z1.1);
+  p011 = frame_point(ox, oy, ux, uy, t0, n1, z0.1); p111 = frame_point(ox, oy, ux, uy, t1, n1, z1.1);
+  quad_add(q, p000, p100, p101, p001, (0.0 - nx, 0.0 - ny, 0.0), mat, part);
+  quad_add(q, p010, p110, p111, p011, (nx, ny, 0.0), mat, part);
+  quad_add(q, p000, p010, p011, p001, (0.0 - ux, 0.0 - uy, 0.0), mat, part);
+  quad_add(q, p100, p110, p111, p101, (ux, uy, 0.0), mat, part);
+  quad_add(q, p000, p100, p110, p010, (0.0, 0.0, -1.0), mat, part);
+  quad_add(q, p001, p101, p111, p011, (0.0, 0.0, 1.0), mat, part);
+}
+
+/// A member along an arch in a frame — over `a` .. `b` along (ux, uy) from (ox, oy), the arch whose
+/// crown is `crown`, `rise` over its sides, as `feature_set_arch` cuts one (`feature_head`) — from
+/// `z.0` to `z.1` over the arch (an opening's frame under it: (-0.08, 0); a ring of stones over it:
+/// (0, 0.2)), `n.0` .. `n.1` across: a `beam_add` for each straight piece of it, so its pieces meet
+/// where the arch bends.
+pub fn arch_add(q: Quads, ox: float, oy: float, ux: float, uy: float, a: float, b: float, crown: float, rise: float,
+                z: (float, float), n: (float, float), mat: integer, part: integer) {
+  if b - a <= 0.0 { return; }
+  r = if rise > (b - a) * 0.5 { (b - a) * 0.5 } else { rise };
+  if r <= 0.0 {
+    beam_add(q, ox, oy, ux, uy, (a, b), n, (crown + z.0, crown + z.1), (crown + z.0, crown + z.1), mat, part);
+    return;
+  }
+  for j in 0..ARCH_PIECES {
+    ta = arch_t(a, b, j);
+    tb = arch_t(a, b, j + 1);
+    za = arch_z(a, b, crown, r, ta);
+    zb = arch_z(a, b, crown, r, tb);
+    beam_add(q, ox, oy, ux, uy, (ta, tb), n, (za + z.0, za + z.1), (zb + z.0, zb + z.1), mat, part);
+  }
+}
+
+// The features on surface `surf` that lie in t0 .. t1, in order along it: (from, to, sill, head, the
+// rise of its arch).
 fn openings_on(f: const Features, surf: integer, t0: float, t1: float, z0: float, z1: float)
-    -> vector<(float, float, float, float)> {
-  out: vector<(float, float, float, float)> = [];
+    -> vector<(float, float, float, float, float)> {
+  out: vector<(float, float, float, float, float)> = [];
   for i in 0..f.fe_n {
     if (f.fe_surf[i] ?? 0) != surf { continue; }
     a = f.fe_s0[i] ?? 0.0;
@@ -972,19 +1090,20 @@ fn openings_on(f: const Features, surf: integer, t0: float, t1: float, z0: float
     if za < z0 { za = z0; }
     if zb > z1 { zb = z1; }
     if b - a <= 0.0 || zb - za <= 0.0 { continue; }
+    r = arch_rise(a, b, za, zb, f.fe_arch[i] ?? 0.0);
     // in its place along the surface, built anew: loft 2026.11 emptied a vector before the
     // expression that reassigns it had read it (`out = [.. out[j] ..]`), and this package
     // takes lofts from 2026.7
-    placed: vector<(float, float, float, float)> = [];
+    placed: vector<(float, float, float, float, float)> = [];
     put = false;
     for o in out {
       if !put && a < o.0 {
-        placed += [(a, b, za, zb)];
+        placed += [(a, b, za, zb, r)];
         put = true;
       }
       placed += [o];
     }
-    if !put { placed += [(a, b, za, zb)]; }
+    if !put { placed += [(a, b, za, zb, r)]; }
     out = placed;
   }
   out
@@ -1020,15 +1139,18 @@ fn top_cuts(tops: const vector<float>, a: float, b: float) -> vector<float> {
   out
 }
 
-// A face's strip from height `zb` up to the wall's top, from a to b along it, on its side `n` across:
-// cut where the top bends, so each piece is flat.
-fn strip_up(q: Quads, ox: float, oy: float, ux: float, uy: float, a: float, b: float, n: float, zb: float,
+// A face's strip from its foot up to the wall's top, from a to b along it, on its side `n` across: its
+// foot `zb` — at a and at b, straight between (over an arch's piece) — and cut where the top bends, so
+// each piece is flat.
+fn strip_up(q: Quads, ox: float, oy: float, ux: float, uy: float, a: float, b: float, n: float, zb: (float, float),
             tops: const vector<float>, z1: float, out: (float, float, float), mat: integer) {
   cuts = top_cuts(tops, a, b);
   for k in 0..len(cuts) - 1 {
     p = cuts[k] ?? a;
     r = cuts[k + 1] ?? b;
-    quad_add(q, frame_point(ox, oy, ux, uy, p, n, zb), frame_point(ox, oy, ux, uy, r, n, zb),
+    zp = zb.0 + (zb.1 - zb.0) * (p - a) / (b - a) ?? zb.0;
+    zr = zb.0 + (zb.1 - zb.0) * (r - a) / (b - a) ?? zb.1;
+    quad_add(q, frame_point(ox, oy, ux, uy, p, n, zp), frame_point(ox, oy, ux, uy, r, n, zr),
              frame_point(ox, oy, ux, uy, r, n, top_at(tops, r, z1)), frame_point(ox, oy, ux, uy, p, n, top_at(tops, p, z1)),
              out, mat, PART_FACE);
   }
@@ -1079,6 +1201,13 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
     edges: vector<float> = [l, r];
     for op in ops {
       for e in [op.0, op.1] { if e > l && e < r { edges += [e]; } }
+      // an arched head bends at its pieces' ends: a band each, straight over it
+      if op.4 > 0.0 {
+        for j in 1..ARCH_PIECES {
+          e = arch_t(op.0, op.1, j);
+          if e > l && e < r { edges += [e]; }
+        }
+      }
     }
     edges.sort();
     for k in 0..len(edges) - 1 {
@@ -1086,10 +1215,10 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
       b = edges[k + 1] ?? r;
       if b - a < 0.000001 { continue; }
       // the openings across this band, by their sills
-      across: vector<(float, float, float, float)> = [];
+      across: vector<(float, float, float, float, float)> = [];
       for op in ops {
         if op.0 > a + 0.000001 || op.1 < b - 0.000001 { continue; }
-        placed: vector<(float, float, float, float)> = [];
+        placed: vector<(float, float, float, float, float)> = [];
         put = false;
         for o in across {
           if !put && op.2 < o.2 { placed += [op]; put = true; }
@@ -1098,16 +1227,21 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
         if !put { placed += [op]; }
         across = placed;
       }
-      z = z0;
+      // the wall's height so far at the band's two sides: over an opening, its head there
+      za = z0;
+      zb = z0;
       for op in across {
-        if op.2 > z {
-          quad_add(q, frame_point(ox, oy, ux, uy, a, n, z), frame_point(ox, oy, ux, uy, b, n, z),
+        if op.2 > za {
+          quad_add(q, frame_point(ox, oy, ux, uy, a, n, za), frame_point(ox, oy, ux, uy, b, n, zb),
                    frame_point(ox, oy, ux, uy, b, n, op.2), frame_point(ox, oy, ux, uy, a, n, op.2), out, mat, PART_FACE);
         }
-        if op.3 > z { z = op.3; }
+        ha = arch_z(op.0, op.1, op.3, op.4, a);
+        hb = arch_z(op.0, op.1, op.3, op.4, b);
+        if ha > za { za = ha; }
+        if hb > zb { zb = hb; }
       }
-      if len(across) == 0 || z < top_at(tops, a, z1) || z < top_at(tops, b, z1) {
-        strip_up(q, ox, oy, ux, uy, a, b, n, z, tops, z1, out, mat);
+      if len(across) == 0 || za < top_at(tops, a, z1) || zb < top_at(tops, b, z1) {
+        strip_up(q, ox, oy, ux, uy, a, b, n, (za, zb), tops, z1, out, mat);
       }
     }
   }
@@ -1133,23 +1267,41 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
   quad_add(q, frame_point(ox, oy, ux, uy, out1, h, z0), frame_point(ox, oy, ux, uy, in1, 0.0 - h, z0),
            frame_point(ox, oy, ux, uy, in1, 0.0 - h, top_at(tops, in1, z1)), frame_point(ox, oy, ux, uy, out1, h, top_at(tops, out1, z1)),
            (ux, uy, 0.0), mat, PART_END);
-  // each opening's sides, sill and head, through the wall
+  // each opening's sides, sill and head, through the wall: an arched head piece by piece
   for op in ops {
+    sa = arch_z(op.0, op.1, op.3, op.4, op.0);
+    sb = arch_z(op.0, op.1, op.3, op.4, op.1);
     quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.2), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.2),
-             frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.3), frame_point(ox, oy, ux, uy, op.0, h, op.3),
+             frame_point(ox, oy, ux, uy, op.0, 0.0 - h, sa), frame_point(ox, oy, ux, uy, op.0, h, sa),
              (ux, uy, 0.0), mat, PART_REVEAL);
     quad_add(q, frame_point(ox, oy, ux, uy, op.1, h, op.2), frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.2),
-             frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.3), frame_point(ox, oy, ux, uy, op.1, h, op.3),
+             frame_point(ox, oy, ux, uy, op.1, 0.0 - h, sb), frame_point(ox, oy, ux, uy, op.1, h, sb),
              (0.0 - ux, 0.0 - uy, 0.0), mat, PART_REVEAL);
     if op.2 > z0 {
       quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.2), frame_point(ox, oy, ux, uy, op.1, h, op.2),
                frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.2), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.2),
                (0.0, 0.0, 1.0), mat, PART_REVEAL);
     }
-    if op.3 < top_at(tops, op.0, z1) || op.3 < top_at(tops, op.1, z1) {
-      quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.3), frame_point(ox, oy, ux, uy, op.1, h, op.3),
-               frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.3), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.3),
-               (0.0, 0.0, -1.0), mat, PART_REVEAL);
+    if op.4 <= 0.0 {
+      if op.3 < top_at(tops, op.0, z1) || op.3 < top_at(tops, op.1, z1) {
+        quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.3), frame_point(ox, oy, ux, uy, op.1, h, op.3),
+                 frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.3), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.3),
+                 (0.0, 0.0, -1.0), mat, PART_REVEAL);
+      }
+      continue;
+    }
+    for j in 0..ARCH_PIECES {
+      ta = arch_t(op.0, op.1, j);
+      tb = arch_t(op.0, op.1, j + 1);
+      za = arch_z(op.0, op.1, op.3, op.4, ta);
+      zb = arch_z(op.0, op.1, op.3, op.4, tb);
+      if za >= top_at(tops, ta, z1) && zb >= top_at(tops, tb, z1) { continue; }
+      // facing down, and along the wall the way the piece falls
+      sl = (zb - za) / (tb - ta) ?? 0.0;
+      ln = sqrt(sl * sl + 1.0) ?? 1.0;
+      quad_add(q, frame_point(ox, oy, ux, uy, ta, h, za), frame_point(ox, oy, ux, uy, tb, h, zb),
+               frame_point(ox, oy, ux, uy, tb, 0.0 - h, zb), frame_point(ox, oy, ux, uy, ta, 0.0 - h, za),
+               (ux * sl / ln ?? 0.0, uy * sl / ln ?? 0.0, -1.0 / ln ?? -1.0), mat, PART_REVEAL);
     }
   }
   q.qd_n - before
