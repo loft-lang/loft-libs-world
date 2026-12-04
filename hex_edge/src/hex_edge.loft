@@ -1004,6 +1004,157 @@ pub fn quads_pick(q: const Quads, o: (float, float, float), d: (float, float, fl
   (best, if best >= 0 { bt } else { 0.0 })
 }
 
+// --- Two faces in one place ---
+//
+// Two pieces never take the same place: where they touch, the faces between them are inside the whole
+// and are not drawn; where one would reach into the other, it is cut from it (`wall_quads` cuts the
+// openings from a wall, `hex_roof` a roof's gaps, a floor its holes).  A face drawn where another is —
+// in its plane, over part of it — is a drawing fault: the two take the same pixels, and which shows
+// flickers from frame to frame (owner, 2026-12-04).  `quads_overlaps` finds every such pair, so a
+// composition is checked to have none.
+
+/// A pair of faces in one place (`quads_overlaps`): their numbers in the quads, the area they share
+/// (square metres, for metre corners) and whether they face the same way (else back to back: two
+/// pieces touching, each drawing the face between them).
+pub struct Overlap {
+  pub ov_a:    integer,
+  pub ov_b:    integer,
+  pub ov_area: float,
+  pub ov_same: boolean,
+}
+
+// A face's plane, turned one way for every face in it (its normal's first component that is not 0
+// positive): the normal rounded to a thousandth as its key, how far the plane lies from 0 along it,
+// the face's number, and whether the face looks the plane's way.
+struct FacePlane {
+  fp_key:  text,
+  fp_d:    float,
+  fp_i:    integer,
+  fp_same: boolean,
+  fp_axis: integer,
+}
+
+// Quad i's distinct corners (a triangle's last corner twice counts once).
+fn quad_corners(q: const Quads, i: integer) -> vector<(float, float, float)> {
+  out: vector<(float, float, float)> = [];
+  for c in 0..4 {
+    p = (q.qd_xyz[i * 12 + c * 3] ?? 0.0, q.qd_xyz[i * 12 + c * 3 + 1] ?? 0.0, q.qd_xyz[i * 12 + c * 3 + 2] ?? 0.0);
+    dup = false;
+    for o in out { if o.0 == p.0 && o.1 == p.1 && o.2 == p.2 { dup = true; } }
+    if !dup { out += [p]; }
+  }
+  out
+}
+
+// A face's corners on the plane its normal is most along: the other two of x, y and z, wound
+// anticlockwise.
+fn face_flat(c: const vector<(float, float, float)>, axis: integer) -> vector<(float, float)> {
+  f: vector<(float, float)> = [for p in c { if axis == 0 { (p.1, p.2) } else if axis == 1 { (p.2, p.0) } else { (p.0, p.1) } }];
+  a = 0.0;
+  for k in 0..len(f) {
+    p = f[k]!;
+    r = f[(k + 1) % len(f) ?? 0]!;
+    a += p.0 * r.1 - r.0 * p.1;
+  }
+  if a >= 0.0 { return f; }
+  [for k in 0..len(f) { f[len(f) - 1 - k]! }]
+}
+
+// The area of a polygon, wound anticlockwise.
+fn flat_area(f: const vector<(float, float)>) -> float {
+  a = 0.0;
+  for k in 0..len(f) {
+    p = f[k]!;
+    r = f[(k + 1) % len(f) ?? 0]!;
+    a += p.0 * r.1 - r.0 * p.1;
+  }
+  a * 0.5
+}
+
+// Whether two polygons' boxes do not overlap.
+fn flat_apart(f: const vector<(float, float)>, g: const vector<(float, float)>) -> boolean {
+  fx0 = 1000000.0; fy0 = 1000000.0; fx1 = -1000000.0; fy1 = -1000000.0;
+  for p in f { if p.0 < fx0 { fx0 = p.0; } if p.1 < fy0 { fy0 = p.1; } if p.0 > fx1 { fx1 = p.0; } if p.1 > fy1 { fy1 = p.1; } }
+  gx0 = 1000000.0; gy0 = 1000000.0; gx1 = -1000000.0; gy1 = -1000000.0;
+  for p in g { if p.0 < gx0 { gx0 = p.0; } if p.1 < gy0 { gy0 = p.1; } if p.0 > gx1 { gx1 = p.0; } if p.1 > gy1 { gy1 = p.1; } }
+  gx0 >= fx1 || fx0 >= gx1 || gy0 >= fy1 || fy0 >= gy1
+}
+
+// The part of polygon `f` inside convex polygon `by` (both anticlockwise): `f` clipped by each of
+// `by`'s edges in turn.
+fn flat_clip(f: const vector<(float, float)>, by: const vector<(float, float)>) -> vector<(float, float)> {
+  cur = f;
+  for k in 0..len(by) {
+    if len(cur) == 0 { return cur; }
+    e0 = by[k]!;
+    e1 = by[(k + 1) % len(by) ?? 0]!;
+    side = fn(p: (float, float)) -> float { (e1.0 - e0.0) * (p.1 - e0.1) - (e1.1 - e0.1) * (p.0 - e0.0) };
+    next: vector<(float, float)> = [];
+    for j in 0..len(cur) {
+      p = cur[j]!;
+      r = cur[(j + 1) % len(cur) ?? 0]!;
+      sp = side(p);
+      sr = side(r);
+      if sp >= 0.0 { next += [p]; }
+      if (sp >= 0.0) != (sr >= 0.0) {
+        t = sp / (sp - sr) ?? 0.0;
+        next += [(p.0 + (r.0 - p.0) * t, p.1 + (r.1 - p.1) * t)];
+      }
+    }
+    cur = next;
+  }
+  cur
+}
+
+/// Every pair of faces of `q` in one place: in one plane — their planes within `near` of each other
+/// (metres for metre corners; a depth buffer cannot tell two faces that close apart either) — and
+/// sharing more than `least` of its area.  Faces that only meet along an edge share none.  A
+/// composition with none of these draws nothing twice.
+pub fn quads_overlaps(q: const Quads, near: float = 0.002, least: float = 0.0001) -> vector<Overlap> {
+  planes: vector<FacePlane> = [];
+  for i in 0..q.qd_n {
+    c = quad_corners(q, i);
+    if len(c) < 3 { continue; }
+    // the normal by Newell's sum, so a face whose first corners lie in a line has one too
+    nx = 0.0; ny = 0.0; nz = 0.0;
+    for k in 0..len(c) {
+      p = c[k]!;
+      r = c[(k + 1) % len(c) ?? 0]!;
+      nx += (p.1 - r.1) * (p.2 + r.2);
+      ny += (p.2 - r.2) * (p.0 + r.0);
+      nz += (p.0 - r.0) * (p.1 + r.1);
+    }
+    l = sqrt(nx * nx + ny * ny + nz * nz) ?? 0.0;
+    if l < 0.0000001 { continue; }
+    nx = nx / l ?? 0.0; ny = ny / l ?? 0.0; nz = nz / l ?? 0.0;
+    same = if nx > 0.0005 { true } else if nx < -0.0005 { false } else if ny > 0.0005 { true } else if ny < -0.0005 { false } else { nz > 0.0 };
+    if !same { nx = 0.0 - nx; ny = 0.0 - ny; nz = 0.0 - nz; }
+    p0 = c[0]!;
+    ax = if nx >= ny && nx >= nz && nx >= 0.0 - ny && nx >= 0.0 - nz { 0 } else if ny * ny >= nz * nz { 1 } else { 2 };
+    planes += [FacePlane { fp_key: "{round(nx * 1000.0) as integer ?? 0},{round(ny * 1000.0) as integer ?? 0},{round(nz * 1000.0) as integer ?? 0}",
+                           fp_d: nx * p0.0 + ny * p0.1 + nz * p0.2, fp_i: i, fp_same: same, fp_axis: ax }];
+  }
+  // by plane: the normal's key, and along it by how far out, so the faces near one plane lie together
+  planes.sort_by(fn(f: FacePlane) -> float { f.fp_d });
+  planes.sort_by(fn(f: FacePlane) -> text { f.fp_key });
+  out: vector<Overlap> = [];
+  for a in 0..len(planes) {
+    pa = planes[a]!;
+    fa: vector<(float, float)> = [];
+    for b in a + 1..len(planes) {
+      pb = planes[b]!;
+      if pb.fp_key != pa.fp_key || pb.fp_d - pa.fp_d > near { break; }
+      if len(fa) == 0 { fa = face_flat(quad_corners(q, pa.fp_i), pa.fp_axis); }
+      fb = face_flat(quad_corners(q, pb.fp_i), pa.fp_axis);
+      // a first look: their boxes on the plane
+      if flat_apart(fa, fb) { continue; }
+      ar = flat_area(flat_clip(fb, fa));
+      if ar > least { out += [Overlap { ov_a: pa.fp_i, ov_b: pb.fp_i, ov_area: ar, ov_same: pa.fp_same == pb.fp_same }]; }
+    }
+  }
+  out
+}
+
 /// A point of a frame: `t` along (ux, uy) from (ox, oy), `n` across it (to its right, (uy, -ux)), z up.
 pub fn frame_point(ox: float, oy: float, ux: float, uy: float, t: float, n: float, z: float) -> (float, float, float) {
   (ox + ux * t + uy * n, oy + uy * t - ux * n, z)

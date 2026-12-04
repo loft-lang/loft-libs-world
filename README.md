@@ -58,3 +58,7 @@ no state, no deps. Extracted from the crawler roguelike.
 Family convergence (one hex basis for crawler / dryopea / moros — the
 coordinate-convention rule, the bridge, the hex_walls/hex_terrain merge plans):
 **[CONVERGENCE.md](CONVERGENCE.md)**.
+
+How a building's pieces come together — two pieces never take one place, the guard that checks
+it, and the primitives that keep it as architectural details are added:
+**[COMPOSITION.md](COMPOSITION.md)**.

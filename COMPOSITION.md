@@ -1,0 +1,146 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# COMPOSITION.md — how pieces of a building come together
+
+How `hex_edge`, `hex_draw`, `hex_roof` and `hex_walk` build a house out of pieces — walls, floors,
+frames, leaves, stairs, roofs — and the primitives that keep the whole correct as more architectural
+details are added.  A design: the invariant first, then the ways the drawing breaks it today, then the
+primitives, then the order of work.  Status per primitive in § Order of work.
+
+## The invariant
+
+**Two pieces never take the same place** (owner: "in the real world two things cannot be in the same
+place at all").  Every point of space belongs to at most one piece, and a face is drawn only where a
+piece meets air — or a piece you can see through.  So:
+
+- where two pieces **touch**, the faces between them are inside the whole and are not drawn;
+- where one piece would **reach into** another, one is cut from the other — never moved by a hair,
+  never drawn over it, never ordered behind it;
+- a piece that **moves** (a leaf, a gate, a hatch) keeps a gap from everything round it, as a real door
+  has play, so what is drawn round it does not depend on where it stands.
+
+A face drawn where another is takes the same pixels; which one shows flickers from frame to frame and
+from one eye to the next.  That flicker is the visible part of a broken invariant, not a rendering
+problem: no depth offset or draw order fixes it, only drawing each place once.
+
+## The guard
+
+`hex_edge::quads_overlaps(q)` finds every pair of faces in one place: in one plane (within 2 mm, closer
+than a depth buffer tells apart) and sharing area.  Each pair is either **back to back** (two pieces
+touching, each drawing the face between them) or **over each other** (a piece reaching into another).
+A composition is correct when it answers none.  The game's census (`TW_OVERLAPS=1 ./house.sh <house>`)
+lists them by what the two faces are.
+
+## What breaks it today
+
+Measured 2026-12-04 with the census: house 8 of Orbury 256 pairs (32 kinds), house 4 224 (16), the
+second house 503 (34).  Every kind comes from one of two mechanisms.
+
+**1. Every routine draws its pieces closed, and puts them flush against their neighbours** (back to
+back) — physically fine, things touch, but the faces between them are drawn:
+
+| Touching | Where |
+|---|---|
+| a frame and the opening's reveals (the largest: 105 pairs in the second house) | `feature_quads` boxes against `wall_quads` reveals |
+| a frame's own members: posts, head, sill rail, bars, sills | `feature_quads`, each member a closed box |
+| a frame or a stair or a ladder standing on a floor | every detail on every slab |
+| two pieces of one wall meeting end to end; footings likewise | `shell_wall_quads` called per height range and per wall |
+| a wall's top under a ceiling, under the roof's underside | the shell and the slabs / the roof |
+| inner walls against each other, against the outer wall, against a footing | the plan's walls |
+| a leaf against its frame, two leaves against each other, a leaf on the floor | moving pieces with no play |
+
+**2. Two producers both claim a place** (over each other) — physically impossible; a cut is missing:
+
+| Reaching into | The cut owed |
+|---|---|
+| a floor slab over the walls' footing and top (it runs to the walls' middle line) | the slab stops at the walls' inner faces |
+| the attic floor over the outer walls' tops | the same |
+| a floor's edge over a footing's face | the same |
+| a gable's roof over the main roof | the main roof's gap reaches under all of the gable's roof |
+| inner walls crossing at a junction | one cut back to the other's face |
+
+Under both: a piece is a set of FACES, so nothing knows it is a solid that touches or enters another.
+Each routine would have to know its neighbours to leave their shared faces out — N sites, each silent
+when it forgets.  That is why the count is in the hundreds, and why each new detail would add more.
+
+## The primitives
+
+### P1 — a piece is a solid
+
+A routine places SOLIDS, not faces: a box, a beam (a box whose top and bottom slope: `beam_add`), a
+prism (a profile drawn along a line: a rail, a coping, a gutter, a moulding), a wall (a prism with its
+openings cut).  Every face of a solid carries what it is (part, material) and the frame its picture is
+laid in (P6), so a face cut into pieces keeps one picture across them.  A solid is closed: each of its
+faces bounds it against something.
+
+### P2 — one step composes solids into faces
+
+`compose` turns every solid of a building into the faces that are drawn — the one place that knows
+about neighbours, so no routine has to:
+
+- a face lying back to back on another solid's face loses the area they share, and so does that one
+  (the general form of what `quads_overlaps` measures: per plane, a face less the faces against it —
+  convex pieces less convex pieces, answered as convex pieces);
+- a face lying over another solid's face, facing the same way, is a piece reaching into another: an
+  error, reported with the two producers, and not drawn over — the cure is P3 at the producer;
+- see-through faces (glass) take nothing away from what is behind them.
+
+`quads_overlaps(compose(...))` is empty by construction, and every library's test of a composition
+asserts it.  A second check follows from P1: two convex solids that intersect (not only touch) are in
+one place even where no faces lie in one plane (a baluster running up into its rail) — a separating-
+axis test over the solids, which faces alone cannot answer.
+
+### P3 — where pieces are meant to meet, one is cut to the other
+
+Who gives way is decided once, as a table, not by each routine: a wall runs through from its footing
+to its top and a floor stops at its inner face; a roof stands on a wall's top; a gable's roof is cut
+from the roof it stands on; an inner wall stops at the face of the wall it meets.  The cut routines that
+exist do the cutting — `wall_quads` cuts openings from a wall, `hex_roof` cuts gaps from a roof,
+`slab_quads` cuts holes from a floor — given the outline of what they give way to.
+
+### P4 — a moving piece is a shape on a pose, with play
+
+A leaf, a gate, a shutter, a hatch: its SHAPE is solids in its own frame — any shape, a plain leaf, an
+arched one, a glazed one, a gate of bars — and its POSE is `hex_body`'s rig (a hinge, a turn, its
+hand).  `hex_walk` moves the pose and meets the piece's line; drawing places the shape at the pose.
+It keeps `LEAF_PLAY` (a few millimetres) from its frame, the floor and a second leaf, so the static
+pieces round it compose once, whatever its pose.  The coach doors' arched leaves are this with their
+shape the game's — today they need a list of tops and a picture frame threaded through the game's
+drawing (tile-world-game `leaves_draw`), which P4 removes.
+
+### P5 — an opening is a profile
+
+An opening is its span along the wall, its sill line and its head line, each a polyline along the
+span: a square head, a segmental arch (`feature_set_arch`), a round or a pointed head are generators
+of one.  `wall_quads` cuts any profile (its bands already run between every bend of a head, as the arch
+showed), and whatever stands in the opening — a frame, leaves, glass, a stone ring over it — is fitted
+to the same profile (`feature_head`).
+
+### P6 — what a detail is given and gives back
+
+- **Given:** its own parameters, named per kind, in place of the fixed `Placed` fields — today
+  `pd_d` is a depth, a gable's overhang, an arch's rise, or (in the game) the number of the window an
+  arch stands over, and a detail has two materials at most.
+- **Gives back:** solids (P1) and moving pieces (P4) to compose, cuts (P3), anchors, and one list of
+  what a walk meets — lines, ladders, moving pieces — in place of a channel per kind
+  (`do_guards`, the game's own ladder and leaf gathering).
+- **Parts** are registered once across the libraries (today `hex_edge` takes 1–9 and `hex_draw`
+  20–25 by hand).
+
+## Order of work
+
+Each step keeps every house's shots byte-identical except where the census said a face was drawn
+twice, and the census of every house at zero for what the step covers.
+
+1. **The guard** — `quads_overlaps` and the census.  *Done (PR #71).*
+2. **P3 for the over-each-other kinds** — the slabs to the walls' inner faces, the gable's roof cut,
+   the inner walls' junctions.  Small, at the producers; the census's second table goes to zero.
+3. **P1 + P2** — solids and `compose`, `hex_edge` first (box, beam, prism, wall), the details moved
+   onto them one kind at a time; the census's first table goes to zero.
+4. **P4** — moving pieces as shape on pose with play; the leaves first, then the fence's gate.
+5. **P5** — opening profiles; the leaded transom windows are its first user.
+6. **P6** — per-kind parameters and one walk list, when the next kind needs a third material or a new
+   walk channel; a visible change for anyone who places details (`hex_draw::Placed`).
