@@ -1766,35 +1766,140 @@ pub fn stations_along(path: const vector<(float, float, float)>, pitch: float, e
 
 // --- A tile as a solid ---
 
-/// The solid pixels of a picture `px` (row by row, its top row first): every one but those of colour
-/// `clear` (a scene's picture marks its clear pixels with one colour: `scene3d::NONE`).
-pub fn tile_mask(px: const vector<integer>, clear: integer) -> vector<boolean> {
-  [for p in px { p != clear }]
+/// How much of each pixel of a picture `px` (row by row, its top row first) is solid: 1 for every one
+/// but those of colour `clear`, 0 for those (a scene's picture marks its clear pixels with one colour:
+/// `scene3d::NONE`).
+pub fn tile_cover(px: const vector<i32>, clear: integer) -> vector<float> {
+  [for p in px { if (p as integer) == clear { 0.0 } else { 1.0 } }]
 }
 
-// @FR-HE-Tile: a tile's solid pixels are its shape; what is clear is open
-/// A tile as a solid, standing upright in `fr`: its pixels `solid`, `cols` a row, row by row from its
-/// top (`tile_mask` reads a picture's), across `size` — (wide along the frame's way, high, thick) —
-/// from the frame's point along its way and up, half its thickness each side of the way.  Each solid
-/// pixel is pushed through the thickness, so what is clear is open: the front (to the frame's right)
-/// and the back are its solid pixels gathered into rectangles, the sides wherever a solid pixel meets
-/// a clear one or the tile's edge — closed, faced out, nothing in one place.  The tile's picture is
-/// laid over it (`quads_lay`), 0 to 1 across and up its front; a side shows the pixels it is the edge
-/// of, their row or column drawn through the thickness.  Answers how many faces it added.
-pub fn tile_add(q: Quads, fr: const Frame, solid: const vector<boolean>, cols: integer,
+/// How much of each pixel is solid from its alpha, 0 (clear) to 255 (solid): a drawing with soft,
+/// anti-aliased edges gives its outline's slopes and curves (`tile_add`).
+pub fn tile_cover_alpha(alpha: const vector<integer>) -> vector<float> {
+  [for a in alpha { (if a < 0 { 0.0 } else if a > 255 { 1.0 } else { (a as float) / 255.0 ?? 0.0 }) }]
+}
+
+// A pixel covered more than this is whole, less than this empty: half a step of an 8-bit alpha.
+const COVER_WHOLE = 0.998;
+const COVER_NONE = 0.002;
+
+// A pixel's solid part in its own square — across 0 .. 1 to the right, down 0 .. 1 — and the way
+// (across, down) its cut faces out of it; a whole pixel's the square, an empty one's nothing.
+struct TilePiece {
+  tp: vector<(float, float)>,
+  tp_whole: boolean,
+  tp_out: (float, float),
+}
+
+// The polygon p cut to where (x - 0.5) a + (y - 0.5) b >= s.
+fn cut_square(p: const vector<(float, float)>, a: float, b: float, s: float) -> vector<(float, float)> {
+  out: vector<(float, float)> = [];
+  n = len(p);
+  for k in 0..n {
+    e0 = p[k]!;
+    e1 = p[(k + 1) % n ?? 0]!;
+    s0 = (e0.0 - 0.5) * a + (e0.1 - 0.5) * b - s;
+    s1 = (e1.0 - 0.5) * a + (e1.1 - 0.5) * b - s;
+    if s0 >= 0.0 { out += [e0]; }
+    if (s0 > 0.0 && s1 < 0.0) || (s0 < 0.0 && s1 > 0.0) {
+      f = s0 / (s0 - s1) ?? 0.0;
+      out += [(e0.0 + (e1.0 - e0.0) * f, e0.1 + (e1.1 - e0.1) * f)];
+    }
+  }
+  out
+}
+
+fn flat_area2(p: const vector<(float, float)>) -> float {
+  a = 0.0;
+  n = len(p);
+  for k in 0..n {
+    e0 = p[k]!;
+    e1 = p[(k + 1) % n ?? 0]!;
+    a += e0.0 * e1.1 - e1.0 * e0.1;
+  }
+  if a < 0.0 { 0.0 - a * 0.5 } else { a * 0.5 }
+}
+
+// Pixel (i, j)'s solid part: whole, empty, or — covered in part — the square cut by a straight line
+// square to the way its cover rises across its neighbours (Sobel's, the tile's edge pixels standing
+// for what lies past it), so the parts of an anti-aliased edge's pixels line up into its slope, and
+// moved until the part's area is its cover.  A part pixel whose cover rises no way is cut level, its
+// part at its foot.
+fn tile_piece(cover: const vector<float>, cols: integer, rows: integer, i: integer, j: integer) -> TilePiece {
+  c = cover[j * cols + i] ?? 0.0;
+  sq = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+  if c >= COVER_WHOLE { return TilePiece { tp: sq, tp_whole: true, tp_out: (0.0, 0.0) }; }
+  if c <= COVER_NONE { return TilePiece { tp: [], tp_whole: false, tp_out: (0.0, 0.0) }; }
+  at = fn(x: integer, y: integer) -> float {
+    cover[(if y < 0 { 0 } else if y >= rows { rows - 1 } else { y }) * cols + (if x < 0 { 0 } else if x >= cols { cols - 1 } else { x })] ?? 0.0
+  };
+  gx = at(i + 1, j - 1) + 2.0 * at(i + 1, j) + at(i + 1, j + 1) - at(i - 1, j - 1) - 2.0 * at(i - 1, j) - at(i - 1, j + 1);
+  gy = at(i - 1, j + 1) + 2.0 * at(i, j + 1) + at(i + 1, j + 1) - at(i - 1, j - 1) - 2.0 * at(i, j - 1) - at(i + 1, j - 1);
+  gl = sqrt(gx * gx + gy * gy) ?? 0.0;
+  a = if gl > 0.000001 { gx / gl ?? 0.0 } else { 0.0 };
+  b = if gl > 0.000001 { gy / gl ?? 1.0 } else { 1.0 };
+  // the line's place: the part's area falls from 1 to 0 as it moves across the square
+  lo = -0.75;
+  hi = 0.75;
+  for _ in 0..48 {
+    mid = (lo + hi) * 0.5;
+    if flat_area2(cut_square(sq, a, b, mid)) > c { lo = mid; } else { hi = mid; }
+  }
+  TilePiece { tp: cut_square(sq, a, b, (lo + hi) * 0.5), tp_whole: false, tp_out: (0.0 - a, 0.0 - b) }
+}
+
+// Where a pixel's part lies along one side of its square — 0 its left (x 0), 1 its right, 2 its top
+// (y 0), 3 its foot — as (from, to) along it; (1, 0) for nowhere.
+fn piece_span(pc: const TilePiece, side: integer) -> (float, float) {
+  lo = 1.0;
+  hi = 0.0;
+  for e in pc.tp {
+    on = if side == 0 { e.0 < 0.000001 } else if side == 1 { e.0 > 0.999999 } else if side == 2 { e.1 < 0.000001 } else { e.1 > 0.999999 };
+    if !on { continue; }
+    v = if side < 2 { e.1 } else { e.0 };
+    if v < lo { lo = v; }
+    if v > hi { hi = v; }
+  }
+  if hi - lo < 0.000001 { (1.0, 0.0) } else { (lo, hi) }
+}
+
+// What of `own` the neighbour's `nb` does not cover: none, one or two stretches.
+fn span_less(own: (float, float), nb: (float, float)) -> vector<(float, float)> {
+  if own.1 - own.0 < 0.000001 { return []; }
+  if nb.1 - nb.0 < 0.000001 || nb.0 >= own.1 || nb.1 <= own.0 { return [own]; }
+  out: vector<(float, float)> = [];
+  if nb.0 - own.0 > 0.000001 { out += [(own.0, nb.0)]; }
+  if own.1 - nb.1 > 0.000001 { out += [(nb.1, own.1)]; }
+  out
+}
+
+// @FR-HE-Tile: a tile's solid pixels are its shape; what is clear is open, a part-covered pixel cut
+/// A tile as a solid, standing upright in `fr`: its pixels' cover (`cover`, 0 clear to 1 solid, `cols`
+/// a row, row by row from its top; `tile_cover` reads a picture's, `tile_cover_alpha` an image's alpha),
+/// any number of them, across `size` — (wide along the frame's way, high, thick) — from the frame's
+/// point along its way and up, half its thickness each side of the way.  Each pixel's solid part is
+/// pushed through the thickness, so what is clear is open: a whole pixel is its square, as drawn, so
+/// hard pixel art keeps its steps; a pixel covered in part is cut by a straight line across it, so an
+/// anti-aliased edge becomes the slope or the curve it draws.  The front (to the frame's right) and the
+/// back are the whole pixels gathered into rectangles and each part pixel's part; the sides are
+/// wherever a part meets what is clear, those on one line one face — closed, faced out, nothing in one
+/// place, as much inside as the pixels' cover.  The tile's picture is laid over it (`quads_lay`), 0 to
+/// 1 across and up its front; a side shows the pixels it is the edge of.  Answers how many faces it
+/// added.
+pub fn tile_add(q: Quads, fr: const Frame, cover: const vector<float>, cols: integer,
                 size: (float, float, float), mat: integer, part: integer) -> integer {
   (w, h, d) = size;
-  n = len(solid);
+  n = len(cover);
   if cols < 1 || n < cols || w <= 0.0 || h <= 0.0 || d <= 0.0 { return 0; }
   rows = n / cols ?? 0;
   pw = w / (cols as float) ?? 0.0;
   ph = h / (rows as float) ?? 0.0;
   hd = d * 0.5;
-  at = fn(i: integer, j: integer) -> boolean { i >= 0 && j >= 0 && i < cols && j < rows && (solid[j * cols + i] ?? false) };
+  pieces: vector<TilePiece> = [for k in 0..rows * cols { tile_piece(cover, cols, rows, k % cols ?? 0, k / cols ?? 0) }];
   from = q.qd_n;
-  // the front and the back: the solid pixels in rectangles, each as wide as its row runs and as deep
-  // as the rows under it run as wide
-  open: vector<boolean> = [for k in 0..rows * cols { solid[k] ?? false }];
+  // the front and the back: the whole pixels in rectangles, each as wide as its row runs and as deep
+  // as the rows under it run as wide; each part pixel's part on its own
+  open: vector<boolean> = [for pc in pieces { pc.tp_whole }];
   for j in 0..rows {
     i = 0;
     while i < cols {
@@ -1820,39 +1925,144 @@ pub fn tile_add(q: Quads, fr: const Frame, solid: const vector<boolean>, cols: i
       i = i1;
     }
   }
+  for k in 0..len(pieces) {
+    pc = pieces[k]!;
+    if pc.tp_whole || len(pc.tp) < 3 { continue; }
+    pi = (k % cols ?? 0) as float;
+    pj = (k / cols ?? 0) as float;
+    for sd in [-1.0, 1.0] {
+      face_add(q, [for e in pc.tp { frame_at(fr, (pi + e.0) * pw, sd * hd, h - (pj + e.1) * ph) }], frame_way(fr, 0.0, sd, 0.0), mat, part);
+    }
+  }
   quads_lay(q, from, frame_at(fr, 0.0, 0.0, 0.0), frame_way(fr, w, 0.0, 0.0), (0.0, 0.0, h));
-  // the sides: along each row the runs of its pixels with no solid one over them (a top) or under them
-  // (a bottom), down each column the runs with none left of them or right of them; each side's picture
-  // moved half a pixel into the pixels it is the edge of, so it shows them and not their clear neighbours
+  none = TilePiece { tp: [], tp_whole: false, tp_out: (0.0, 0.0) };
+  pc_at = fn(i: integer, j: integer) -> TilePiece { if i < 0 || j < 0 || i >= cols || j >= rows { none } else { pieces[j * cols + i] ?? none } };
+  // the sides on the pixels' edges: along each row what of its pixels' tops no part over them covers
+  // (and of their feet, under), down each column what of their left and right sides no part beside
+  // them covers; one face a run, its picture moved half a pixel into the pixels it is the edge of
   for j in 0..rows {
     for e in [-1, 1] {
-      i = 0;
-      while i < cols {
-        if !at(i, j) || at(i, j + e) { i += 1; continue; }
-        i1 = i;
-        while i1 < cols && at(i1, j) && !at(i1, j + e) { i1 += 1; }
-        z = h - ((if e < 0 { j } else { j + 1 }) as float) * ph;
-        tile_side(q, fr, ((i as float) * pw, z), ((i1 as float) * pw, z), hd, (0.0, 0.0, 0.0 - (e as float)),
-                  (0.0, (0.0 - (e as float)) * ph * 0.5), (w, h), mat, part);
-        i = i1;
+      run = (0.0, -1.0);
+      for i in 0..cols {
+        for sp in span_less(piece_span(pc_at(i, j), if e < 0 { 2 } else { 3 }), piece_span(pc_at(i, j + e), if e < 0 { 3 } else { 2 })) {
+          a = (i as float) + sp.0;
+          b = (i as float) + sp.1;
+          if run.1 >= run.0 && a - run.1 < 0.000001 { run = (run.0, b); continue; }
+          if run.1 >= run.0 { tile_row_side(q, fr, run, j, e, (pw, ph), hd, (w, h), mat, part); }
+          run = (a, b);
+        }
       }
+      if run.1 >= run.0 { tile_row_side(q, fr, run, j, e, (pw, ph), hd, (w, h), mat, part); }
     }
   }
   for i in 0..cols {
     for e in [-1, 1] {
-      j = 0;
-      while j < rows {
-        if !at(i, j) || at(i + e, j) { j += 1; continue; }
-        j1 = j;
-        while j1 < rows && at(i, j1) && !at(i + e, j1) { j1 += 1; }
-        x = ((if e < 0 { i } else { i + 1 }) as float) * pw;
-        tile_side(q, fr, (x, h - (j1 as float) * ph), (x, h - (j as float) * ph), hd, frame_way(fr, e as float, 0.0, 0.0),
-                  ((e as float) * pw * 0.5, 0.0), (w, h), mat, part);
-        j = j1;
+      run = (0.0, -1.0);
+      for j in 0..rows {
+        for sp in span_less(piece_span(pc_at(i, j), if e < 0 { 0 } else { 1 }), piece_span(pc_at(i + e, j), if e < 0 { 1 } else { 0 })) {
+          a = (j as float) + sp.0;
+          b = (j as float) + sp.1;
+          if run.1 >= run.0 && a - run.1 < 0.000001 { run = (run.0, b); continue; }
+          if run.1 >= run.0 { tile_col_side(q, fr, run, i, e, (pw, ph), hd, (w, h), mat, part); }
+          run = (a, b);
+        }
+      }
+      if run.1 >= run.0 { tile_col_side(q, fr, run, i, e, (pw, ph), hd, (w, h), mat, part); }
+    }
+  }
+  // the cuts: each part pixel's line, in the tile's pixels (across, down), from a to b with its part on
+  // the right of the way; a cut that carries on another's line from where that one ends is one face
+  // with it, so a straight slope is one face however many pixels it crosses
+  cuts: vector<(float, float, float, float, float, float)> = [];
+  cut_at: vector<integer> = [for _ in 0..rows * cols { -1 }];
+  for k in 0..len(pieces) {
+    pc = pieces[k]!;
+    if pc.tp_whole || len(pc.tp) < 3 { continue; }
+    pi = (k % cols ?? 0) as float;
+    pj = (k / cols ?? 0) as float;
+    (ox, oy) = pc.tp_out;
+    m = len(pc.tp);
+    for c in 0..m {
+      e0 = pc.tp[c]!;
+      e1 = pc.tp[(c + 1) % m ?? 0]!;
+      // the cut: the one edge not on the square's sides
+      if (e0.0 < 0.000001 && e1.0 < 0.000001) || (e0.0 > 0.999999 && e1.0 > 0.999999)
+         || (e0.1 < 0.000001 && e1.1 < 0.000001) || (e0.1 > 0.999999 && e1.1 > 0.999999) { continue; }
+      // from a to b with the part on the right: the way (-oy, ox) turned from its outward way
+      tx = 0.0 - oy;
+      ty = ox;
+      fw = (e1.0 - e0.0) * tx + (e1.1 - e0.1) * ty >= 0.0;
+      a = if fw { e0 } else { e1 };
+      b = if fw { e1 } else { e0 };
+      cut_at[k] = len(cuts);
+      cuts += [(pi + a.0, pj + a.1, pi + b.0, pj + b.1, ox, oy)];
+    }
+  }
+  // each cut's next on its line: in a pixel round its end, starting where it ends, facing its way
+  next: vector<integer> = [for _ in 0..len(cuts) { -1 }];
+  has_prev: vector<boolean> = [for _ in 0..len(cuts) { false }];
+  for k in 0..len(cuts) {
+    ct = cuts[k]!;
+    ci = floor((ct.0 + ct.2) * 0.5) as integer;
+    cj = floor((ct.1 + ct.3) * 0.5) as integer;
+    for dj in -1..2 {
+      for di in -1..2 {
+        if (di == 0 && dj == 0) || ci + di < 0 || cj + dj < 0 || ci + di >= cols || cj + dj >= rows { continue; }
+        o = cut_at[(cj + dj) * cols + ci + di] ?? -1;
+        if o < 0 || next[k] >= 0 { continue; }
+        oc = cuts[o]!;
+        if oc.0 - ct.2 > 0.000001 || ct.2 - oc.0 > 0.000001 || oc.1 - ct.3 > 0.000001 || ct.3 - oc.1 > 0.000001 { continue; }
+        if oc.4 * ct.4 + oc.5 * ct.5 < 0.9999999 { continue; }
+        // on one line: the other's end on this one's line
+        if ((oc.2 - ct.0) * ct.4 + (oc.3 - ct.1) * ct.5) > 0.000001 || ((oc.2 - ct.0) * ct.4 + (oc.3 - ct.1) * ct.5) < -0.000001 { continue; }
+        next[k] = o;
+        has_prev[o] = true;
       }
     }
   }
+  done: vector<boolean> = [for _ in 0..len(cuts) { false }];
+  for start in 0..len(cuts) {
+    if has_prev[start] ?? false { continue; }
+    k = start;
+    first = cuts[start]!;
+    last = first;
+    while k >= 0 && !(done[k] ?? true) {
+      done[k] = true;
+      last = cuts[k]!;
+      k = next[k] ?? -1;
+    }
+    tile_cut_side(q, fr, (first.0, first.1), (last.2, last.3), (first.4, first.5), (pw, ph), hd, (w, h), mat, part);
+  }
+  // a line of cuts closed on itself: each that is left on its own
+  for k in 0..len(cuts) {
+    if done[k] ?? true { continue; }
+    ct = cuts[k]!;
+    tile_cut_side(q, fr, (ct.0, ct.1), (ct.2, ct.3), (ct.4, ct.5), (pw, ph), hd, (w, h), mat, part);
+  }
   q.qd_n - from
+}
+
+// A side of a tile along row j's top (`e` -1) or foot (1), over `run` (pixels across).
+fn tile_row_side(q: Quads, fr: const Frame, run: (float, float), j: integer, e: integer, px: (float, float), hd: float,
+                 wh: (float, float), mat: integer, part: integer) {
+  z = wh.1 - ((if e < 0 { j } else { j + 1 }) as float) * px.1;
+  tile_side(q, fr, (run.0 * px.0, z), (run.1 * px.0, z), hd, frame_way(fr, 0.0, 0.0, 0.0 - (e as float)),
+            (0.0, (0.0 - (e as float)) * px.1 * 0.5), wh, mat, part);
+}
+
+// A side of a tile down column i's left (`e` -1) or right (1), over `run` (pixels down).
+fn tile_col_side(q: Quads, fr: const Frame, run: (float, float), i: integer, e: integer, px: (float, float), hd: float,
+                 wh: (float, float), mat: integer, part: integer) {
+  x = ((if e < 0 { i } else { i + 1 }) as float) * px.0;
+  tile_side(q, fr, (x, wh.1 - run.1 * px.1), (x, wh.1 - run.0 * px.1), hd, frame_way(fr, e as float, 0.0, 0.0),
+            ((e as float) * px.0 * 0.5, 0.0), wh, mat, part);
+}
+
+// A side of a tile along a cut from a to b (pixels across, down), facing `o` (across, down).
+fn tile_cut_side(q: Quads, fr: const Frame, a: (float, float), b: (float, float), o: (float, float), px: (float, float), hd: float,
+                 wh: (float, float), mat: integer, part: integer) {
+  tile_side(q, fr, (a.0 * px.0, wh.1 - a.1 * px.1), (b.0 * px.0, wh.1 - b.1 * px.1), hd,
+            frame_way(fr, o.0 / px.0 ?? 0.0, 0.0, 0.0 - o.1 / px.1 ?? 0.0), (o.0 * px.0 * 0.5, 0.0 - o.1 * px.1 * 0.5), wh, mat, part);
 }
 
 // A side of a tile in `fr`: from (a.0 along, a.1 up) to (b.0, b.1) through the thickness (-hd .. hd),

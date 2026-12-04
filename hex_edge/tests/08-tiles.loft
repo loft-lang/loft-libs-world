@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// A tile as a solid (`tile_add`, @FR-HE-Tile): its solid pixels pushed through its thickness, what is
-// clear left open — a closed solid, faced out, nothing in one place — with the tile's picture laid
-// over it and each side showing the pixels it is the edge of.  Every expected value is worked out by
-// hand from the fixture beside it.
+// A tile as a solid (`tile_add`, @FR-HE-Tile): each pixel's solid part pushed through its thickness —
+// a whole pixel its square, so hard pixel art keeps its steps; a pixel covered in part cut by a
+// straight line, so an anti-aliased edge becomes its slope or its curve — closed, faced out, nothing
+// in one place, as much inside as its pixels' cover, at any number of pixels and any size.  Every
+// expected value is worked out by hand from the fixture beside it.
 use hex_edge::*;
 
 const EPS = 0.00001;
@@ -15,49 +16,62 @@ fn corner(q: const Quads, k: integer, c: integer) -> (float, float, float) {
   (q.qd_xyz[k * 12 + c * 3] ?? 0.0, q.qd_xyz[k * 12 + c * 3 + 1] ?? 0.0, q.qd_xyz[k * 12 + c * 3 + 2] ?? 0.0)
 }
 
-// What the faces enclose, by the divergence theorem: a third of each face's area times its normal's
-// reach from the origin (a quad by Newell's, which a triangle's corner twice leaves right).  The
-// volume only for a closed solid faced out.
+// Face k's normal by Newell's: twice its area long, the way it faces.
+fn normal(q: const Quads, k: integer) -> (float, float, float) {
+  nx = 0.0; ny = 0.0; nz = 0.0;
+  for c in 0..4 {
+    a = corner(q, k, c);
+    b = corner(q, k, (c + 1) % 4 ?? 0);
+    nx += (a.1 - b.1) * (a.2 + b.2);
+    ny += (a.2 - b.2) * (a.0 + b.0);
+    nz += (a.0 - b.0) * (a.1 + b.1);
+  }
+  (nx, ny, nz)
+}
+
+// What the faces enclose, by the divergence theorem: the volume only for a closed solid faced out.
 fn volume(q: const Quads) -> float {
   v = 0.0;
   for k in 0..q.qd_n {
-    nx = 0.0; ny = 0.0; nz = 0.0;
-    for c in 0..4 {
-      a = corner(q, k, c);
-      b = corner(q, k, (c + 1) % 4 ?? 0);
-      nx += (a.1 - b.1) * (a.2 + b.2);
-      ny += (a.2 - b.2) * (a.0 + b.0);
-      nz += (a.0 - b.0) * (a.1 + b.1);
-    }
+    n = normal(q, k);
     p = corner(q, k, 0);
-    v += (nx * p.0 + ny * p.1 + nz * p.2) / 6.0;
+    v += (n.0 * p.0 + n.1 * p.1 + n.2 * p.2) / 6.0;
   }
   v
 }
 
 // A ladder four pixels a side, its top row first: rails in the outer columns, rungs in rows 1 and 3.
-fn ladder() -> vector<boolean> {
-  x = true;
-  o = false;
-  [x, o, o, x,
-   x, x, x, x,
-   x, o, o, x,
-   x, x, x, x]
+fn ladder() -> vector<float> {
+  [1.0, 0.0, 0.0, 1.0,
+   1.0, 1.0, 1.0, 1.0,
+   1.0, 0.0, 0.0, 1.0,
+   1.0, 1.0, 1.0, 1.0]
 }
 
-fn test_a_picture_s_clear_colour_is_open() {
-  m = tile_mask([63519, 5, 0, 63519], 63519);
-  assert(len(m) == 4 && !(m[0] ?? true) && (m[1] ?? false) && (m[2] ?? false) && !(m[3] ?? true), "clear, solid, solid, clear: {m}");
+// The same drawing `k` times as many pixels a side, each pixel a k by k block.
+fn finer(c: const vector<float>, cols: integer, k: integer) -> vector<float> {
+  rows = len(c) / cols ?? 0;
+  [for p in 0..rows * cols * k * k { c[((p / (cols * k) ?? 0) / k ?? 0) * cols + ((p % (cols * k) ?? 0) / k ?? 0)] ?? 0.0 }]
+}
+
+fn whole() -> Frame { frame_new(0.0, 0.0, 0.0, 1.0, 0.0) }
+
+fn test_a_picture_s_clear_colour_and_an_image_s_alpha_are_its_cover() {
+  px: vector<i32> = [63519, 5, 0, 63519];
+  m = tile_cover(px, 63519);
+  assert(len(m) == 4 && near(m[0] ?? 9.0, 0.0) && near(m[1] ?? 9.0, 1.0) && near(m[2] ?? 9.0, 1.0) && near(m[3] ?? 9.0, 0.0), "clear, solid, solid, clear: {m}");
+  a = tile_cover_alpha([0, 255, 51, 300]);
+  assert(near(a[0] ?? 9.0, 0.0) && near(a[1] ?? 9.0, 1.0) && near(a[2] ?? 9.0, 0.2) && near(a[3] ?? 9.0, 1.0), "0, 1, 0.2, 1: {a}");
 }
 
 fn test_a_whole_tile_is_a_box_and_a_clear_one_nothing() {
   q = quads_new();
-  whole: vector<boolean> = [for _ in 0..256 { true }];
+  full: vector<float> = [for _ in 0..256 { 1.0 }];
   // 16 pixels a side, 1.5 by 1.5 by 0.1: one rectangle a side, four sides; 0.225 inside
-  assert(tile_add(q, frame_new(0.0, 0.0, 0.0, 1.0, 0.0), whole, 16, (1.5, 1.5, 0.1), 1, PART_FACE) == 6, "a box: {q.qd_n}");
+  assert(tile_add(q, whole(), full, 16, (1.5, 1.5, 0.1), 1, PART_FACE) == 6, "a box: {q.qd_n}");
   assert(near(volume(q), 0.225), "0.225 inside: {volume(q)}");
-  clear: vector<boolean> = [for _ in 0..256 { false }];
-  assert(tile_add(q, frame_new(0.0, 0.0, 0.0, 1.0, 0.0), clear, 16, (1.5, 1.5, 0.1), 1, PART_FACE) == 0, "nothing");
+  clear: vector<float> = [for _ in 0..256 { 0.0 }];
+  assert(tile_add(q, whole(), clear, 16, (1.5, 1.5, 0.1), 1, PART_FACE) == 0, "nothing");
 }
 
 fn test_a_ladder_tile_is_its_rails_and_rungs() {
@@ -67,22 +81,20 @@ fn test_a_ladder_tile_is_its_rails_and_rungs() {
   // rail's twice, beside the gaps (3), on the right as many (3): 8 + 12 = 20 faces, 12 pixels of
   // 0.125 m² through 0.1, 0.15 inside, nothing in one place
   q = quads_new();
-  assert(tile_add(q, frame_new(0.0, 0.0, 0.0, 1.0, 0.0), ladder(), 4, (1.0, 2.0, 0.1), 1, PART_FACE) == 20, "20 faces: {q.qd_n}");
+  assert(tile_add(q, whole(), ladder(), 4, (1.0, 2.0, 0.1), 1, PART_FACE) == 20, "20 faces: {q.qd_n}");
   assert(near(volume(q), 0.15), "0.15 inside: {volume(q)}");
   assert(len(quads_overlaps(q)) == 0, "nothing in one place");
-  // its front faces south (the frame's right), 0.05 off the way: the four rectangles, 1.5 m² together
+  // its front faces south (the frame's right), 0.05 off the way: the four rectangles, 1.5 m² together,
+  // the picture over it across x and up z / 2
   south = 0.0;
   for k in 0..q.qd_n {
-    if near(corner(q, k, 0).1, -0.05) && near(corner(q, k, 1).1, -0.05) && near(corner(q, k, 2).1, -0.05) {
-      lo = 9.0; hi = -9.0; bo = 9.0; to = -9.0;
-      for c in 0..4 {
-        e = corner(q, k, c);
-        if e.0 < lo { lo = e.0; } if e.0 > hi { hi = e.0; } if e.2 < bo { bo = e.2; } if e.2 > to { to = e.2; }
-        // the picture over the front: across x, up z / 2
-        f = quad_picture(q, k)[c] ?? (9.0, 9.0);
-        assert(near(f.0, e.0) && near(f.1, e.2 / 2.0), "the front's picture at ({e.0}, {e.2}): ({f.0}, {f.1})");
-      }
-      south += (hi - lo) * (to - bo);
+    n = normal(q, k);
+    if n.1 > -0.000001 || !near(corner(q, k, 0).1, -0.05) { continue; }
+    south -= n.1 * 0.5;
+    for c in 0..4 {
+      e = corner(q, k, c);
+      f = quad_picture(q, k)[c] ?? (9.0, 9.0);
+      assert(near(f.0, e.0) && near(f.1, e.2 / 2.0), "the front's picture at ({e.0}, {e.2}): ({f.0}, {f.1})");
     }
   }
   assert(near(south, 1.5), "the front 1.5 m²: {south}");
@@ -93,7 +105,7 @@ fn test_each_side_shows_the_pixels_it_is_the_edge_of() {
   // bounds.  The left rail's right side, by the gaps, at x 0.25: its picture 0.125 across (the rail's
   // column, not the gap's at 0.25 .. 0.5); the upper rung's top at z 1.5: 0.625 up (row 1's middle)
   q = quads_new();
-  _n = tile_add(q, frame_new(0.0, 0.0, 0.0, 1.0, 0.0), ladder(), 4, (1.0, 2.0, 0.1), 1, PART_FACE);
+  _n = tile_add(q, whole(), ladder(), 4, (1.0, 2.0, 0.1), 1, PART_FACE);
   m = ladder();
   by_gap = 0;
   rung_top = 0;
@@ -104,7 +116,7 @@ fn test_each_side_shows_the_pixels_it_is_the_edge_of() {
     for c in 0..4 { u += (p[c] ?? (0.0, 0.0)).0 * 0.25; v += (p[c] ?? (0.0, 0.0)).1 * 0.25; }
     col = floor(u * 4.0) as integer;
     row = floor((1.0 - v) * 4.0) as integer;
-    assert(m[row * 4 + col] ?? false, "face {k}'s middle shows pixel ({col}, {row}), solid: ({u}, {v})");
+    assert((m[row * 4 + col] ?? 0.0) > 0.5, "face {k}'s middle shows pixel ({col}, {row}), solid: ({u}, {v})");
     a = corner(q, k, 0);
     b = corner(q, k, 2);
     if near(a.0, 0.25) && near(b.0, 0.25) && a.2 > 1.0 && b.2 > 1.0 {
@@ -134,13 +146,137 @@ fn test_a_tile_stands_in_its_frame() {
   }
   assert(near(lo.0, 4.95) && near(hi.0, 5.05) && near(lo.1, 0.0) && near(hi.1, 1.0) && near(lo.2, 1.0) && near(hi.2, 3.0),
          "x 4.95 .. 5.05, y 0 .. 1, z 1 .. 3: ({lo.0}, {lo.1}, {lo.2}) ({hi.0}, {hi.1}, {hi.2})");
-  assert(near(volume(q), 0.15), "still 0.15 inside: {volume(q)}");
+}
+
+fn test_a_finer_drawing_of_one_shape_is_the_same_solid_and_a_tile_scales() {
+  // the ladder drawn four times as fine (16 pixels a side, each of its pixels a block of 16): the same
+  // rectangles and sides, 20 faces, 0.15 inside
+  q = quads_new();
+  assert(tile_add(q, whole(), finer(ladder(), 4, 4), 16, (1.0, 2.0, 0.1), 1, PART_FACE) == 20, "the same 20 faces: {q.qd_n}");
+  assert(near(volume(q), 0.15), "0.15 inside: {volume(q)}");
+  // and twice as large every way: 2 by 4 by 0.2, eight times as much inside, 1.2
+  big = quads_new();
+  _n = tile_add(big, whole(), ladder(), 4, (2.0, 4.0, 0.2), 1, PART_FACE);
+  assert(near(volume(big), 1.2), "1.2 inside: {volume(big)}");
+  // a finer drawing draws what a coarse one cannot: a notch of one fine pixel (0.0625 by 0.125) in the
+  // top of the left rail, its row 0 column 1 cleared: 0.15 less 0.0625 * 0.125 * 0.1
+  notch = finer(ladder(), 4, 4);
+  notch[1] = 0.0;
+  n2 = quads_new();
+  _m = tile_add(n2, whole(), notch, 16, (1.0, 2.0, 0.1), 1, PART_FACE);
+  assert(near(volume(n2), 0.15 - 0.0625 * 0.125 * 0.1), "the notch taken out: {volume(n2)}");
+  assert(n2.qd_n > 20, "it takes more faces: {n2.qd_n}");
+}
+
+fn test_hard_pixels_keep_their_steps() {
+  // a stepped gable, 8 pixels a side, 1 by 1: two pixels at its top, widening by one each side every
+  // two rows — 2 + 2 + 4 + 4 + 6 + 6 + 8 + 8 = 40 pixels of 1/64 m² through 0.1: 0.0625 inside; drawn
+  // with no soft pixels, every face is square to the tile: no slope
+  r = [3, 3, 2, 2, 1, 1, 0, 0];
+  c: vector<float> = [for p in 0..64 { if (p % 8 ?? 0) >= (r[p / 8 ?? 0] ?? 0) && (p % 8 ?? 0) < 8 - (r[p / 8 ?? 0] ?? 0) { 1.0 } else { 0.0 } }];
+  q = quads_new();
+  _n = tile_add(q, whole(), c, 8, (1.0, 1.0, 0.1), 1, PART_FACE);
+  assert(near(volume(q), 0.0625), "0.0625 inside: {volume(q)}");
+  assert(len(quads_overlaps(q)) == 0, "nothing in one place");
+  for k in 0..q.qd_n {
+    n = normal(q, k);
+    axes = (if n.0 * n.0 > 0.0000001 { 1 } else { 0 }) + (if n.1 * n.1 > 0.0000001 { 1 } else { 0 }) + (if n.2 * n.2 > 0.0000001 { 1 } else { 0 });
+    assert(axes == 1, "face {k} square to the tile: ({n.0}, {n.1}, {n.2})");
+  }
+}
+
+fn test_a_soft_pixel_moves_the_edge_inside_it() {
+  // 4 by 4, 1 by 1: columns 0 and 1 solid, column 2 a quarter covered (an edge drawn soft), column 3
+  // clear: the right side stands a quarter pixel into column 2, at 2.25 / 4 = 0.5625, the whole height,
+  // one face; inside 2.25 * 4 pixels of 1/16 m² through 0.1, 0.05625.  The front: the two whole
+  // columns one rectangle, each soft pixel its part (8 faces front and back), sides top, foot, left
+  // and that right: 14 faces
+  row = [1.0, 1.0, 0.25, 0.0];
+  c: vector<float> = [for p in 0..16 { row[p % 4 ?? 0] ?? 0.0 }];
+  q = quads_new();
+  assert(tile_add(q, whole(), c, 4, (1.0, 1.0, 0.1), 1, PART_FACE) == 14, "14 faces: {q.qd_n}");
+  assert(near(volume(q), 0.05625), "0.05625 inside: {volume(q)}");
+  east = 0;
+  for k in 0..q.qd_n {
+    n = normal(q, k);
+    if n.0 > 0.000001 {
+      east += 1;
+      for cc in 0..4 { assert(near(corner(q, k, cc).0, 0.5625), "the right side at 0.5625: {corner(q, k, cc).0}"); }
+      assert(near(n.0 * 0.5, 0.1), "the whole height through 0.1: {n.0 * 0.5}");
+    }
+  }
+  assert(east == 1, "one face east: {east}");
+}
+
+fn test_soft_pixels_along_a_diagonal_are_one_slope() {
+  // 4 by 4, 1 by 1: a slope rising from the foot's left corner to the top's right corner, drawn soft —
+  // the pixels under it whole, those it crosses corner to corner half covered (a pixel's column and
+  // row, from the top, adding up to 3).  Inside the triangle, 0.5 m² through 0.1: 0.05; its slope one
+  // face, facing up and west ((-1, 0, 1) / sqrt 2), sqrt 2 long: 0.1414214 m²
+  c: vector<float> = [for p in 0..16 { if (p % 4 ?? 0) + (p / 4 ?? 0) >= 4 { 1.0 } else if (p % 4 ?? 0) + (p / 4 ?? 0) == 3 { 0.5 } else { 0.0 } }];
+  q = quads_new();
+  _n = tile_add(q, whole(), c, 4, (1.0, 1.0, 0.1), 1, PART_FACE);
+  assert(near(volume(q), 0.05), "0.05 inside: {volume(q)}");
+  assert(len(quads_overlaps(q)) == 0, "nothing in one place");
+  slopes = 0;
+  for k in 0..q.qd_n {
+    n = normal(q, k);
+    if n.0 < -0.000001 && n.2 > 0.000001 {
+      slopes += 1;
+      assert(near(n.0 * 0.5, -0.1) && near(n.2 * 0.5, 0.1), "facing up and west, 0.1414214 m²: ({n.0}, {n.2})");
+    }
+  }
+  assert(slopes == 1, "one slope: {slopes}");
+}
+
+fn test_soft_pixels_round_a_curve_follow_it() {
+  // a quarter of a disc, radius 7.5 pixels about the foot's left corner, in a tile 8 pixels a side,
+  // 8 by 8 metres (a pixel a metre), each pixel covered as much as 8 x 8 points of it lie inside —
+  // anti-aliased as a drawing program draws it.  Inside: its pixels' cover in square metres through
+  // 0.1; every side not on the tile's edge has its middle within 0.2 of the circle
+  rr = 7.5;
+  c: vector<float> = [];
+  for p in 0..64 {
+    i = (p % 8 ?? 0) as float;
+    j = (p / 8 ?? 0) as float;
+    inside = 0;
+    for s in 0..64 {
+      x = i + ((s % 8 ?? 0) as float + 0.5) / 8.0;
+      y = 8.0 - (j + ((s / 8 ?? 0) as float + 0.5) / 8.0);
+      if x * x + y * y < rr * rr { inside += 1; }
+    }
+    c += [(inside as float) / 64.0];
+  }
+  total = 0.0;
+  for v in c { total += v; }
+  q = quads_new();
+  _n = tile_add(q, whole(), c, 8, (8.0, 8.0, 0.1), 1, PART_FACE);
+  assert(near(volume(q), total * 0.1), "as much inside as its cover: {volume(q)} against {total * 0.1}");
+  assert(len(quads_overlaps(q)) == 0, "nothing in one place");
+  round = 0;
+  for k in 0..q.qd_n {
+    n = normal(q, k);
+    if n.1 * n.1 > 0.0000001 { continue; }
+    mx = 0.0;
+    mz = 0.0;
+    for cc in 0..4 { mx += corner(q, k, cc).0 * 0.25; mz += corner(q, k, cc).2 * 0.25; }
+    if mx < 0.001 || mz < 0.001 { continue; }
+    off = (sqrt(mx * mx + mz * mz) ?? 0.0) - rr;
+    assert(off < 0.2 && off > -0.2, "side {k}'s middle ({mx}, {mz}) {off} off the circle");
+    round += 1;
+  }
+  assert(round > 4, "its round side in many faces: {round}");
 }
 
 fn main() {
-  test_a_picture_s_clear_colour_is_open();
+  test_a_picture_s_clear_colour_and_an_image_s_alpha_are_its_cover();
   test_a_whole_tile_is_a_box_and_a_clear_one_nothing();
   test_a_ladder_tile_is_its_rails_and_rungs();
   test_each_side_shows_the_pixels_it_is_the_edge_of();
   test_a_tile_stands_in_its_frame();
+  test_a_finer_drawing_of_one_shape_is_the_same_solid_and_a_tile_scales();
+  test_hard_pixels_keep_their_steps();
+  test_a_soft_pixel_moves_the_edge_inside_it();
+  test_soft_pixels_along_a_diagonal_are_one_slope();
+  test_soft_pixels_round_a_curve_follow_it();
 }
