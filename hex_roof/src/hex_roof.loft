@@ -1042,15 +1042,22 @@ fn gable_measures(t: const Track, peak: float, slope: float, d: const RoofDetail
   (eaves, top, pitch, back)
 }
 
-// Whether (px, py) lies in a gable detail's own footprint in front of its wall: the gap in the main
-// roof's eaves, as wide as the gable's roof.
-fn in_gable_gap(d: const RoofDetails, i: integer, px: float, py: float) -> boolean {
+// Whether (px, py) lies in a gable detail's own footprint: the gap in the main roof.  In front of its
+// wall, its eaves' gap, as wide as the gable's roof; behind it, what the gable stands over — from the
+// wall's top at its sides back along its valleys to its ridge's end — which its slopes cover from
+// above and its front wall closes, so the main roof there would only be an edge in the wall's plane.
+fn in_gable_gap(d: const RoofDetails, i: integer, slope: float, px: float, py: float) -> boolean {
   nx = d.rd_nx[i] ?? 0.0;
   ny = d.rd_ny[i] ?? 0.0;
   out = (px - (d.rd_x[i] ?? 0.0)) * nx + (py - (d.rd_y[i] ?? 0.0)) * ny;
   along = (px - (d.rd_x[i] ?? 0.0)) * (0.0 - ny) + (py - (d.rd_y[i] ?? 0.0)) * nx;
-  reach = (d.rd_width[i] ?? 0.0) * 0.5 + (d.rd_over[i] ?? 0.0);
-  out > 0.0 && along > 0.0 - reach && along < reach
+  half = (d.rd_width[i] ?? 0.0) * 0.5;
+  reach = half + (d.rd_over[i] ?? 0.0);
+  if out > 0.0 { return along > 0.0 - reach && along < reach; }
+  back = (d.rd_height[i] ?? 0.0) / slope ?? 0.0;
+  if back <= 0.0 || out <= 0.0 - back { return false; }
+  wide = half * (1.0 + out / back);
+  along > 0.0 - wide && along < wide
 }
 
 /// The faces of the roof `roof_ridge` draws with track `t`, `peak` high on its ridges and falling
@@ -1100,9 +1107,21 @@ pub fn roof_ridge_faces(t: const Track, peak: float, slope: float, xs: const vec
     dny = details.rd_ny[i] ?? 0.0;
     dx = details.rd_x[i] ?? 0.0;
     dy = details.rd_y[i] ?? 0.0;
-    reach = (details.rd_width[i] ?? 0.0) * 0.5 + (details.rd_over[i] ?? 0.0);
+    half = (details.rd_width[i] ?? 0.0) * 0.5;
+    reach = half + (details.rd_over[i] ?? 0.0);
     along0 = dx * (0.0 - dny) + dy * dnx;
     la += [dnx, 0.0 - dny, 0.0 - dny]; lb += [dny, dnx, dnx]; lc += [dnx * dx + dny * dy, along0 - reach, along0 + reach];
+    // and its valleys: from the wall's top at either side to its ridge's back end
+    back = (details.rd_height[i] ?? 0.0) / slope ?? 0.0;
+    if back > 0.0 {
+      for e in [-1.0, 1.0] {
+        vx = dx + (0.0 - dny) * e * half;
+        vy = dy + dnx * e * half;
+        ux = (dx - dnx * back) - vx;
+        uy = (dy - dny * back) - vy;
+        la += [0.0 - uy]; lb += [ux]; lc += [(0.0 - uy) * vx + ux * vy];
+      }
+    }
   }
   // the outline in convex pieces, each cut by every line
   pieces = poly_ears(xs, ys);
@@ -1128,7 +1147,7 @@ pub fn roof_ridge_faces(t: const Track, peak: float, slope: float, xs: const vec
       my += (pc.py[k] ?? 0.0) / (n as float) ?? 0.0;
     }
     gap = false;
-    for i in 0..details.rd_n { if (details.rd_kind[i] ?? 0) == DETAIL_GABLE && in_gable_gap(details, i, mx, my) { gap = true; } }
+    for i in 0..details.rd_n { if (details.rd_kind[i] ?? 0) == DETAIL_GABLE && in_gable_gap(details, i, slope, mx, my) { gap = true; } }
     if gap { continue; }
     best = -1;
     bd = 1000000.0;

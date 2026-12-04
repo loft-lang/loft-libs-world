@@ -78,9 +78,11 @@ fn test_a_gable_takes_its_shape_from_the_roof_and_the_wall_round_it() {
 fn test_the_main_roof_has_a_gap_in_its_eaves_as_wide_as_the_gable() {
   plain = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375]);
   with = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375], gable());
-  // the south slope 8.75 x 2.375 = 20.78125; less the gap, 2.25 wide (the gable's roof) and 0.375 deep
+  // the south slope 8.75 x 2.375 = 20.78125; less the gap: in front of the wall 2.25 wide (the gable's
+  // roof) and 0.375 deep, 0.84375; behind it what the gable stands over, from the wall's top at its
+  // sides (x 0.25 .. 1.75) back to its ridge's end (1, -0.5): 1.5 wide, 1.5 deep, 1.125
   assert(near(area_of(plain, 0, -1), 20.78125), "the south slope without the gable: 20.78125, got {area_of(plain, 0, -1)}");
-  assert(near(area_of(with, 0, -1), 20.78125 - 0.84375), "with it, less its gap: 19.9375, got {area_of(with, 0, -1)}");
+  assert(near(area_of(with, 0, -1), 20.78125 - 0.84375 - 1.125), "with it, less its gap: 18.8125, got {area_of(with, 0, -1)}");
   assert(near(area_of(with, 0, 1), 20.78125), "the north slope untouched");
 }
 
@@ -103,12 +105,12 @@ fn test_the_wall_under_it_rises_to_its_peak() {
 }
 
 fn test_any_number_of_gables_each_with_its_own_gap() {
-  // a second gable on the north wall (y = 2, outward (0, 1)) at x = -2: its own gap, 0.84375 off the
-  // north slope too; its peak again 4.75, its ridge back to (-2, 0.5)
+  // a second gable on the north wall (y = 2, outward (0, 1)) at x = -2: its own gap, 0.84375 + 1.125
+  // off the north slope too; its peak again 4.75, its ridge back to (-2, 0.5)
   d = gable();
   _ = roof_detail_add(d, DETAIL_GABLE, -2.0, 2.0, 0.0, 1.0, 1.5, 0.75, 0.375);
   r = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375], d);
-  assert(near(area_of(r, 0, -1), 19.9375) && near(area_of(r, 0, 1), 19.9375), "each slope less its own gable's gap");
+  assert(near(area_of(r, 0, -1), 18.8125) && near(area_of(r, 0, 1), 18.8125), "each slope less its own gable's gap");
   assert(has_corner(r, -2.0, 2.375, 4.75) && has_corner(r, -2.0, 0.5, 4.75), "the north gable's ridge at 4.75 back to (-2, 0.5)");
   assert(has_corner(r, 1.0, -0.5, 4.75), "the south one as before");
 }
@@ -118,9 +120,35 @@ fn test_a_detail_s_faces_can_be_asked_for_alone() {
   // detail's own are its four faces (two slopes in front of the wall, two valleys behind)
   r = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375], gable(), false);
   for f in 0..len(r.rfc_n) { assert((r.rfc_seg[f] ?? -1) >= 0, "no detail's face in the roof asked without them"); }
-  assert(near(area_of(r, 0, -1), 19.9375), "the gap is still cut");
+  assert(near(area_of(r, 0, -1), 18.8125), "the gap is still cut");
   g = roof_detail_faces(house(), 5.0, 0.5, gable(), 0);
   assert(len(g.rfc_n) == 4 && has_corner(g, 1.0, -0.5, 4.75), "the gable's four faces, its ridge back to (1, -0.5)");
+}
+
+fn test_the_wall_closes_the_roof_under_its_gable() {
+  // with a thickness 0.2: the main roof meets the gable's slopes along its valleys, so no band stands
+  // in the wall's plane (y = -2) between the gable's sides (x 0.25 .. 1.75), where the wall runs on up
+  // into the gable; either side of them, over the gable's own eaves, the main roof's edge still has its
+  // band (x -0.125 .. 0.25 and 1.75 .. 2.125, where the eaves' gap runs on past the gable)
+  th = roof_thickness_faces(roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375], gable()), 0.2);
+  inside = 0.0;
+  beside = 0.0;
+  for f in 0..len(th.rfc_n) {
+    if (th.rfc_seg[f] ?? 0) != ROOF_EDGE { continue; }
+    a = start(th, f);
+    if !near(th.rfc_xyz[a + 1] ?? 0.0, -2.0) || !near(th.rfc_xyz[a + 4] ?? 0.0, -2.0) { continue; }
+    x0 = th.rfc_xyz[a] ?? 0.0;
+    x1 = th.rfc_xyz[a + 3] ?? 0.0;
+    lo = if x0 < x1 { x0 } else { x1 };
+    hi = if x0 < x1 { x1 } else { x0 };
+    // the part of it between the gable's sides, and the part beside them
+    m0 = if lo > 0.25 { lo } else { 0.25 };
+    m1 = if hi < 1.75 { hi } else { 1.75 };
+    if m1 > m0 + EPS { inside += m1 - m0; }
+    beside += hi - lo - (if m1 > m0 { m1 - m0 } else { 0.0 });
+  }
+  assert(near(inside, 0.0), "no band in the wall's plane between the gable's sides, got {inside} long");
+  assert(near(beside, 0.75), "the main roof's edge beside them banded, 2 x 0.375, got {beside}");
 }
 
 fn main() {
@@ -129,4 +157,5 @@ fn main() {
   test_the_wall_under_it_rises_to_its_peak();
   test_any_number_of_gables_each_with_its_own_gap();
   test_a_detail_s_faces_can_be_asked_for_alone();
+  test_the_wall_closes_the_roof_under_its_gable();
 }
