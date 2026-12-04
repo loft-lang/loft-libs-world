@@ -171,6 +171,63 @@ pub fn details_add(kinds: const vector<DetailKind>, ctx: const DetailCtx, under:
   }
 }
 
+// @FR-HD-Check: a detail keeps within its reach, draws faces with area, and nothing twice in one place
+/// What the placed details break, each kind checked as the composition would run it — every detail's
+/// cuts, then every detail's faces — and each detail's faces then on their own: a line a fault, none
+/// when every detail keeps the rules.  A face with a corner further on the plan from its detail's point
+/// than its kind's reach (a change there would not build it again); a face of no area; two of its
+/// faces in one place once its own faces are composed (a piece of it reaching into another, which
+/// `hex_edge::quads_compose` cannot take away).  A game checks its own kinds with it, as the library
+/// checks its.
+pub fn details_check(kinds: const vector<DetailKind>, ctx: DetailCtx, under: fn(float, float) -> Surface, ds: const vector<Placed>) -> vector<text> {
+  out = detail_out_new();
+  details_cut(kinds, ctx, under, ds, out);
+  details_add(kinds, ctx, under, ds, out);
+  q = out.do_quads;
+  faults: vector<text> = [];
+  for i in 0..len(ds) {
+    p = ds[i]!;
+    k = kinds[p.pd_kind] ?? continue;
+    from = out.do_quad_from[i] ?? 0;
+    to = if i + 1 < len(ds) { out.do_quad_from[i + 1] ?? q.qd_n } else { q.qd_n };
+    mine = hex_edge::quads_new();
+    far = 0.0;
+    flat = 0;
+    for f in from..to {
+      for c in 0..4 {
+        dx = (q.qd_xyz[f * 12 + c * 3] ?? 0.0) - p.pd_x;
+        dy = (q.qd_xyz[f * 12 + c * 3 + 1] ?? 0.0) - p.pd_y;
+        d = sqrt(dx * dx + dy * dy) ?? 0.0;
+        if d > far { far = d; }
+      }
+      // twice its area, by Newell's over its corners
+      nx = 0.0; ny = 0.0; nz = 0.0;
+      for c in 0..4 {
+        a = f * 12 + c * 3;
+        b = f * 12 + ((c + 1) % 4 ?? 0) * 3;
+        ax = q.qd_xyz[a] ?? 0.0; ay = q.qd_xyz[a + 1] ?? 0.0; az = q.qd_xyz[a + 2] ?? 0.0;
+        bx = q.qd_xyz[b] ?? 0.0; by = q.qd_xyz[b + 1] ?? 0.0; bz = q.qd_xyz[b + 2] ?? 0.0;
+        nx += (ay - by) * (az + bz);
+        ny += (az - bz) * (ax + bx);
+        nz += (ax - bx) * (ay + by);
+      }
+      if nx * nx + ny * ny + nz * nz < 0.0000000001 { flat += 1; }
+      mine.qd_xyz += [for v in 0..12 { q.qd_xyz[f * 12 + v] ?? 0.0 }];
+      mine.qd_mat += [q.qd_mat[f] ?? 0];
+      mine.qd_part += [q.qd_part[f] ?? 0];
+      mine.qd_n = mine.qd_n + 1;
+    }
+    name = "detail {i} ({k.dk_name})";
+    if far > k.dk_reach + 0.000001 { faults += ["{name}: a face reaches {far:.3} from its point, past its reach {k.dk_reach:.3}"]; }
+    if flat > 0 { faults += ["{name}: {flat} faces of no area"]; }
+    cm = hex_edge::quads_compose(mine);
+    for o in hex_edge::quads_overlaps(cm) {
+      faults += ["{name}: two faces in one place over {o.ov_area:.4} m² (parts {cm.qd_part[o.ov_a] ?? 0} and {cm.qd_part[o.ov_b] ?? 0})"];
+    }
+  }
+  faults
+}
+
 // --- the library's own kinds ---
 
 // A door's or a window's opening on its wall: its feature, its head offered as an anchor.
@@ -207,16 +264,10 @@ fn gable_cut(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const 
   out.do_roof_detail[i] = r;
 }
 
-// A roof's face (any number of corners, counter-clockwise from above) as quads: a fan, a triangle a
-// quad with its last corner twice.
-fn roof_face_quads(q: hex_edge::Quads, pts: const vector<float>, mat: integer, part: integer) {
-  n = len(pts) / 3;
-  for k in 1..n - 1 {
-    a = (pts[0] ?? 0.0, pts[1] ?? 0.0, pts[2] ?? 0.0);
-    b = (pts[k * 3] ?? 0.0, pts[k * 3 + 1] ?? 0.0, pts[k * 3 + 2] ?? 0.0);
-    cc = (pts[k * 3 + 3] ?? 0.0, pts[k * 3 + 4] ?? 0.0, pts[k * 3 + 5] ?? 0.0);
-    hex_edge::quad_add(q, a, b, cc, cc, (0.0, 0.0, 1.0), mat, part);
-  }
+// A face given as `hex_roof` gives one — x, y, z a corner — as `hex_edge::face_add` lays it, facing
+// `out` ((0, 0, 0): the side its corners turn counter-clockwise seen from).
+fn flat_face(q: hex_edge::Quads, pts: const vector<float>, out: (float, float, float), mat: integer, part: integer) {
+  hex_edge::face_add(q, [for k in 0..len(pts) / 3 { (pts[k * 3] ?? 0.0, pts[k * 3 + 1] ?? 0.0, pts[k * 3 + 2] ?? 0.0) }], out, mat, part);
 }
 
 /// A coped gable's stone top: how high its coping stands over the wall's top, how far it stands out of
@@ -232,7 +283,7 @@ fn gable_add(c: const DetailCtx, _under: fn(float, float) -> Surface, p: const P
   at = 0;
   for f in 0..len(rf.rfc_n) {
     n = rf.rfc_n[f] ?? 0;
-    roof_face_quads(out.do_quads, [for k in 0..n * 3 { rf.rfc_xyz[at + k] ?? 0.0 }], p.pd_mat, PART_DETAIL_ROOF);
+    flat_face(out.do_quads, [for k in 0..n * 3 { rf.rfc_xyz[at + k] ?? 0.0 }], (0.0, 0.0, 1.0), p.pd_mat, PART_DETAIL_ROOF);
     at += n * 3;
   }
   if p.pd_mat2 > 0 { gable_coping(c, p, out.do_quads); }
@@ -368,27 +419,6 @@ fn stair_cut(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const 
   out.do_holes.rfc_side += [1];
 }
 
-// A face of any number of corners as quads, a fan, each turned the way the face's corners run (its
-// normal by Newell's): a thickness's undersides and bands, which face down and out.
-fn face_quads(q: hex_edge::Quads, pts: const vector<float>, mat: integer, part: integer) {
-  n = len(pts) / 3;
-  nx = 0.0; ny = 0.0; nz = 0.0;
-  for k in 0..n {
-    j = (k + 1) % n ?? 0;
-    x0 = pts[k * 3] ?? 0.0; y0 = pts[k * 3 + 1] ?? 0.0; z0 = pts[k * 3 + 2] ?? 0.0;
-    x1 = pts[j * 3] ?? 0.0; y1 = pts[j * 3 + 1] ?? 0.0; z1 = pts[j * 3 + 2] ?? 0.0;
-    nx += (y0 - y1) * (z0 + z1);
-    ny += (z0 - z1) * (x0 + x1);
-    nz += (x0 - x1) * (y0 + y1);
-  }
-  for k in 1..n - 1 {
-    a = (pts[0] ?? 0.0, pts[1] ?? 0.0, pts[2] ?? 0.0);
-    b = (pts[k * 3] ?? 0.0, pts[k * 3 + 1] ?? 0.0, pts[k * 3 + 2] ?? 0.0);
-    cc = (pts[k * 3 + 3] ?? 0.0, pts[k * 3 + 4] ?? 0.0, pts[k * 3 + 5] ?? 0.0);
-    hex_edge::quad_add(q, a, b, cc, cc, (nx, ny, nz), mat, part);
-  }
-}
-
 // Its steps, the slab under them, and its guard: a balustrade along the well and down its steps.
 fn stair_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const Placed, _i: integer, out: DetailOut) {
   (n, r, g) = stair_steps(p.pd_h, p.pd_d);
@@ -429,7 +459,7 @@ fn stair_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const 
     at = 0;
     for f in 0..len(th.rfc_n) {
       m = th.rfc_n[f] ?? 0;
-      face_quads(q, [for v in 0..m * 3 { th.rfc_xyz[at + v] ?? 0.0 }], p.pd_mat2, PART_ITEM_UNDER);
+      flat_face(q, [for v in 0..m * 3 { th.rfc_xyz[at + v] ?? 0.0 }], (0.0, 0.0, 0.0), p.pd_mat2, PART_ITEM_UNDER);
       at += m * 3;
     }
   }

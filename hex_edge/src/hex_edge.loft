@@ -1432,11 +1432,13 @@ fn in_triangle(p: (float, float), a: (float, float), b: (float, float), c: (floa
 }
 
 /// A flat polygon — its corners in order, either way round, any shape that does not cross itself —
-/// into `q`, facing `out`: a convex one a fan of quads (two triangles to a quad), any other cut ear by
-/// ear into triangles (each a quad with its last corner twice).  A corner on the straight line between
-/// its neighbours, or on the one before it, is left out.
+/// into `q`, facing `out` — or, `out` (0, 0, 0), the side its corners turn counter-clockwise seen
+/// from: a convex one a fan of quads (two triangles to a quad), any other cut ear by ear into
+/// triangles (each a quad with its last corner twice).  A corner on the straight line between its
+/// neighbours, or on the one before it, is left out, and a polygon of no area draws nothing.
 pub fn face_add(q: Quads, pts: const vector<(float, float, float)>, out: (float, float, float), mat: integer, part: integer) {
   (nx, ny, nz) = newell(pts);
+  way = if out.0 == 0.0 && out.1 == 0.0 && out.2 == 0.0 { (nx, ny, nz) } else { out };
   ax = if nx < 0.0 { 0.0 - nx } else { nx };
   ay = if ny < 0.0 { 0.0 - ny } else { ny };
   az = if nz < 0.0 { 0.0 - nz } else { nz };
@@ -1478,8 +1480,8 @@ pub fn face_add(q: Quads, pts: const vector<(float, float, float)>, out: (float,
   if convex {
     k = 1;
     while k + 1 < m {
-      if k + 2 < m { quad_add(q, corner(0), corner(k), corner(k + 1), corner(k + 2), out, mat, part); }
-      else { quad_add(q, corner(0), corner(k), corner(k + 1), corner(k + 1), out, mat, part); }
+      if k + 2 < m { quad_add(q, corner(0), corner(k), corner(k + 1), corner(k + 2), way, mat, part); }
+      else { quad_add(q, corner(0), corner(k), corner(k + 1), corner(k + 1), way, mat, part); }
       k += 2;
     }
     return;
@@ -1508,11 +1510,11 @@ pub fn face_add(q: Quads, pts: const vector<(float, float, float)>, out: (float,
     ib = ix[found] ?? 0;
     ic = ix[(found + 1) % m ?? 0] ?? 0;
     pc = pts[ic] ?? (0.0, 0.0, 0.0);
-    quad_add(q, pts[ia] ?? pc, pts[ib] ?? pc, pc, pc, out, mat, part);
+    quad_add(q, pts[ia] ?? pc, pts[ib] ?? pc, pc, pc, way, mat, part);
     ix.remove(found);
   }
   pc = corner(2);
-  quad_add(q, corner(0), corner(1), pc, pc, out, mat, part);
+  quad_add(q, corner(0), corner(1), pc, pc, way, mat, part);
 }
 
 /// A run in frame `fr`: a section — a polygon in (`a` across, to the left of the way; `b` up), either

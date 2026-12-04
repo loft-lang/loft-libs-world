@@ -97,8 +97,9 @@ fn test_a_gable_cuts_the_roof_and_adds_its_slopes_and_valleys() {
   details_cut(kinds(), c, roof_under, ds, out);
   assert(out.do_roof.rd_n == 1 && (out.do_roof_detail[0] ?? -1) == 0, "one gap cut in the roof");
   details_add(kinds(), c, roof_under, ds, out);
-  // its four faces as quads: each slope in front of the wall two triangles, each valley one — 6
-  assert(out.do_quads.qd_n == 6, "a gable adds 6 faces, got {out.do_quads.qd_n}");
+  // its four faces as quads (`hex_edge::face_add`): each slope in front of the wall, four corners,
+  // one quad; each valley a triangle — 4
+  assert(out.do_quads.qd_n == 4, "a gable adds 4 faces, got {out.do_quads.qd_n}");
   assert(has_corner(out.do_quads, 1.0, -0.5, 4.75) && has_corner(out.do_quads, 1.0, -2.375, 4.75), "its ridge at 4.75 from in front of the wall back to (1, -0.5)");
 }
 

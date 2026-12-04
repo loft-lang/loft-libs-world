@@ -165,72 +165,11 @@ pub fn shell_roof_tops(sf: const hex_edge::Surfaces, sh: const Shell, i: integer
 
 // --- floors ---
 
-// The polygon cut into triangles by its ears (a few corners, not crossing itself): three corner
-// numbers a triangle.
-fn ears(xs: const vector<float>, ys: const vector<float>) -> vector<integer> {
-  idx: vector<integer> = [for i in 0..len(xs) { i }];
-  area = 0.0;
-  for i in 0..len(xs) {
-    j = (i + 1) % len(xs) ?? 0;
-    area += (xs[i] ?? 0.0) * (ys[j] ?? 0.0) - (xs[j] ?? 0.0) * (ys[i] ?? 0.0);
-  }
-  turn = if area > 0.0 { 1.0 } else { -1.0 };
-  out: vector<integer> = [];
-  guard = 0;
-  while len(idx) > 3 && guard < 1000 {
-    guard += 1;
-    n = len(idx);
-    cut = -1;
-    for k in 0..n {
-      if cut >= 0 { break; }
-      a = idx[(k + n - 1) % n ?? 0] ?? 0;
-      b = idx[k] ?? 0;
-      c = idx[(k + 1) % n ?? 0] ?? 0;
-      ax = xs[a] ?? 0.0; ay = ys[a] ?? 0.0;
-      bx = xs[b] ?? 0.0; by = ys[b] ?? 0.0;
-      cx = xs[c] ?? 0.0; cy = ys[c] ?? 0.0;
-      if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) * turn <= 0.0 { continue; }
-      clear = true;
-      for m in idx {
-        if m == a || m == b || m == c { continue; }
-        px = xs[m] ?? 0.0; py = ys[m] ?? 0.0;
-        d1 = ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) * turn;
-        d2 = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * turn;
-        d3 = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * turn;
-        if d1 >= 0.0 && d2 >= 0.0 && d3 >= 0.0 { clear = false; }
-      }
-      if clear { cut = k; }
-    }
-    if cut < 0 { cut = 0; }
-    out += [idx[(cut + n - 1) % n ?? 0] ?? 0, idx[cut] ?? 0, idx[(cut + 1) % n ?? 0] ?? 0];
-    idx = [for k in 0..n if k != cut { idx[k]! }];
-  }
-  if len(idx) == 3 { out += [idx[0], idx[1], idx[2]]; }
-  out
-}
-
-/// A face of any number of corners (xs, ys, zs) as quads of material `mat`, part `part`: four
-/// corners one quad, so a picture is laid on it a tile at a time like a wall's; more, its ears, each
-/// a quad with its last corner twice.  Its corners turn as given.
+/// A face of any number of corners (xs, ys, zs) as quads of material `mat`, part `part`, facing the
+/// side its corners turn counter-clockwise seen from (`hex_edge::face_add`): four corners of a convex
+/// face one quad, so a picture is laid on it a tile at a time like a wall's.
 pub fn polygon_quads(q: hex_edge::Quads, xs: const vector<float>, ys: const vector<float>, zs: const vector<float>, mat: integer, part: integer) {
-  if len(xs) == 4 {
-    for k in 0..4 { q.qd_xyz += [xs[k] ?? 0.0, ys[k] ?? 0.0, zs[k] ?? 0.0]; }
-    q.qd_mat += [mat];
-    q.qd_part += [part];
-    q.qd_n += 1;
-    return;
-  }
-  t = ears(xs, ys);
-  for k in 0..len(t) / 3 {
-    a = t[k * 3] ?? 0;
-    b = t[k * 3 + 1] ?? 0;
-    c = t[k * 3 + 2] ?? 0;
-    q.qd_xyz += [xs[a] ?? 0.0, ys[a] ?? 0.0, zs[a] ?? 0.0, xs[b] ?? 0.0, ys[b] ?? 0.0, zs[b] ?? 0.0,
-                 xs[c] ?? 0.0, ys[c] ?? 0.0, zs[c] ?? 0.0, xs[c] ?? 0.0, ys[c] ?? 0.0, zs[c] ?? 0.0];
-    q.qd_mat += [mat];
-    q.qd_part += [part];
-    q.qd_n += 1;
-  }
+  hex_edge::face_add(q, [for k in 0..len(xs) { (xs[k] ?? 0.0, ys[k] ?? 0.0, zs[k] ?? 0.0) }], (0.0, 0.0, 0.0), mat, part);
 }
 
 /// `hex_roof`'s faces as quads (`polygon_quads`), part `part`: its own faces of `mat`, a
