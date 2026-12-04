@@ -58,6 +58,16 @@ its middle lies on another face's edge, so faces cut at different places along o
 between them; given the roof's faces with its details' (`roof_ridge_faces`), a valley closes nothing
 either.  Worked by hand in `tests/06-thickness.loft`.
 
+## A floor, a stair's slope: a plane less its holes
+
+`roof_plane_faces(fit, xs, ys, holes)` answers a plane's faces over an outline less every hole lying on
+it — a floor with a stair's well and a hatch cut from it, a stair's slope, a roof of a single pitch.
+`holes` are convex faces with their corners at the height of the plane they open (`hex_draw`'s details
+answer them, `DetailOut.do_holes`); a hole at another height is another plane's.  The outline is cut
+by every hole edge's line, so the faces meet edge to edge and `roof_thickness_faces` makes a slab of
+them, closed round the outline and every hole and nowhere between two faces.  A convex outline with no
+hole answers itself, one face.  Worked by hand in `tests/07-plane.loft`.
+
 ## A roof's architectural details
 
 As a door or a window is placed on a wall and its shape follows from the wall round it, a roof's detail
