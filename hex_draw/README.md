@@ -39,8 +39,8 @@ edits another's mesh; it reads another only through the anchors in the context â
 door's `"head"`.  The surface under a point is the caller's routine, an argument of the composition passed
 to every kind's routines, so it may capture the caller's ground and roofs, and an item adheres to
 the ground, a roof or a floor alike.  The library's own kinds are `door_kind`, `window_kind`,
-`gable_kind`, `chimney_kind` and `stair_kind`; worked by hand, with a kind a game writes, in
-`tests/04-details.loft` and `tests/05-stair.loft`.
+`gable_kind`, `chimney_kind`, `stair_kind` and `ladder_kind`; worked by hand, with a kind a game writes,
+in `tests/04-details.loft`, `tests/05-stair.loft` and `tests/06-ladder.loft`.
 
 A stair (`stair_kind`) goes down through a floor: it cuts its well from that floor, and draws its steps,
 the slab under them, a guard along its open side and a rail across the well's far end.  Its steps are
@@ -48,3 +48,8 @@ whole (`stair_steps`: as near `STAIR_RISE` as whole steps come, adding up to its
 exactly), and every step's front edge lies on one slope from the floor at its top to the floor at its
 foot.  That slope is where a walk stands (`stair_height_at`): never under a step's top and at most a
 rise over it, so a first-person walk glides down the steps it sees.
+
+A ladder (`ladder_kind`) goes up through the floor over it, standing flat against a wall: it cuts that
+floor's hatch, and draws its two rails (standing `LADDER_RAIL` over the hatch to hold on by), its rungs
+`LADDER_RUNG` apart, and a rail round the hatch's open sides.  Its rails and rungs are
+`PART_ITEM_CLIMB`: a walk passes them (`hex_walk::walk_stretches` is told to) and climbs instead.
