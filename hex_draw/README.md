@@ -59,7 +59,10 @@ another, its foot and its top each a straight line, so it stands level by a floo
 along a stair.  It has a post at either end or both (`posts`), a handrail whose top is its top, a
 rail on its foot, and upright balusters between them, evenly spaced at most `BAL_PITCH` apart — and
 nothing over its top line.  Its sizes are the `BAL_*` constants; worked by hand in
-`tests/08-balustrade.loft`.
+`tests/08-balustrade.loft`.  A walk meets it as its line, as it would a wall, not baluster by baluster
+(their corners push a body walking into them sideways along them): its faces are `PART_ITEM_GUARD`,
+which `hex_walk::walk_stretches` is told to pass, and it answers its line (`Guard`) — a stair's and a
+ladder's are in `DetailOut.do_guards`, for the caller to stop a walk at.
 
 ## A building's shell
 
