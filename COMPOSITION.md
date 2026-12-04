@@ -181,6 +181,10 @@ What every kind repeats today (the library's nine kinds and the game's four):
 - **a face** (`face_add`) — any flat polygon, a hollow one too (a moulding's section closing its run).
 - **stations** (`stations_along`) — points evenly spaced along a path, as near a pitch apart as a whole
   number of them comes: balusters, posts, dentils, crenels, the cames of leaded glass.
+- **a tile** (`tile_add`) — a drawing pushed through a thickness, what is clear in it open: a ladder,
+  a railing, a gate, a gable's outline (a stepped one in hard pixels, a neck or bell gable's curves
+  drawn soft), a wall with its windows.  Any number of pixels, any size, so a game's own art shapes
+  its buildings and a designer with a pixel editor makes a new kind without writing code.
 
 **The check** (`hex_draw::details_check`) — one call runs a kind, the library's or a game's, on a placed
 detail and answers what it breaks: a face reaching past the kind's reach, a face of no area, and faces
