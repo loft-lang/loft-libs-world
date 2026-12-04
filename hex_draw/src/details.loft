@@ -268,3 +268,135 @@ fn chimney_add(_c: const DetailCtx, under: fn(float, float) -> Surface, p: const
 /// square, `pd_w` a side, its sides square to (`pd_nx`, `pd_ny`), each side down to the surface under
 /// its corners so its foot follows the slope, its top `pd_h` over the highest of them (`pd_mat`).
 pub fn chimney_kind() -> DetailKind { DetailKind { dk_name: "chimney", dk_reach: 1.0, dk_cut: cuts_nothing, dk_add: chimney_add } }
+
+// --- a stair ---
+
+/// A stair's rise aimed at (its steps come as near it as whole steps do), the thickness of its slab
+/// under its steps, its guard's thickness, and how high its guard and the rail across its well's far
+/// end stand over the floor it goes down from.
+pub const STAIR_RISE = 0.18;
+pub const STAIR_WAIST = 0.15;
+pub const STAIR_GUARD = 0.1;
+pub const STAIR_RAIL = 0.9;
+/// The part of an item's underside: a stair's slab under its steps, and that slab's edges.
+pub const PART_ITEM_UNDER = 23;
+
+// @FR-HD-Stair: whole steps add up to the drop and the run, every step's front edge on the walk's slope
+/// A stair's steps for a drop `h` over a run `d`: how many — the drop in rises as near `STAIR_RISE` as
+/// whole steps come, one at least — and each one's rise and going, so that together they make the drop
+/// and the run exactly.
+pub fn stair_steps(h: float, d: float) -> (integer, float, float) {
+  n = round(h / STAIR_RISE) as integer ?? 1;
+  if n < 1 { n = 1; }
+  (n, h / (n as float) ?? h, d / (n as float) ?? d)
+}
+
+// A point of stair p: `t` down it, `s` to its left (its guard's side), at height z.
+fn stair_point(p: const Placed, t: float, s: float, z: float) -> (float, float, float) {
+  (p.pd_x + p.pd_nx * t - p.pd_ny * s, p.pd_y + p.pd_ny * t + p.pd_nx * s, z)
+}
+
+// @FR-HD-Stair
+/// Where a walk on stair p stands at (x, y): whether (x, y) is on it (between its top and its foot,
+/// between its right side and its guard), and the height there — the slope through its steps' front
+/// edges, from the floor at its top to the floor at its foot.  Never under a step's top and at most a
+/// rise over it, so a walk glides down the steps a stair shows.
+pub fn stair_height_at(p: const Placed, x: float, y: float) -> (boolean, float) {
+  t = (x - p.pd_x) * p.pd_nx + (y - p.pd_y) * p.pd_ny;
+  s = (y - p.pd_y) * p.pd_nx - (x - p.pd_x) * p.pd_ny;
+  hw = p.pd_w * 0.5;
+  if t < 0.0 || t > p.pd_d || s < 0.0 - hw || s > hw - STAIR_GUARD { return (false, 0.0); }
+  (true, p.pd_z - p.pd_h * t / p.pd_d ?? p.pd_z)
+}
+
+// Its well: the floor at `pd_z` opened over its whole run and width.
+fn stair_cut(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const Placed, _i: integer, out: DetailOut) {
+  hw = p.pd_w * 0.5;
+  out.do_holes.rfc_n += [4];
+  for c in [(0.0, 0.0 - hw), (p.pd_d, 0.0 - hw), (p.pd_d, hw), (0.0, hw)] {
+    pt = stair_point(p, c.0, c.1, p.pd_z);
+    out.do_holes.rfc_xyz += [pt.0, pt.1, pt.2];
+  }
+  out.do_holes.rfc_seg += [0];
+  out.do_holes.rfc_side += [1];
+}
+
+// A face of any number of corners as quads, a fan, each turned the way the face's corners run (its
+// normal by Newell's): a thickness's undersides and bands, which face down and out.
+fn face_quads(q: hex_edge::Quads, pts: const vector<float>, mat: integer, part: integer) {
+  n = len(pts) / 3;
+  nx = 0.0; ny = 0.0; nz = 0.0;
+  for k in 0..n {
+    j = (k + 1) % n ?? 0;
+    x0 = pts[k * 3] ?? 0.0; y0 = pts[k * 3 + 1] ?? 0.0; z0 = pts[k * 3 + 2] ?? 0.0;
+    x1 = pts[j * 3] ?? 0.0; y1 = pts[j * 3 + 1] ?? 0.0; z1 = pts[j * 3 + 2] ?? 0.0;
+    nx += (y0 - y1) * (z0 + z1);
+    ny += (z0 - z1) * (x0 + x1);
+    nz += (x0 - x1) * (y0 + y1);
+  }
+  for k in 1..n - 1 {
+    a = (pts[0] ?? 0.0, pts[1] ?? 0.0, pts[2] ?? 0.0);
+    b = (pts[k * 3] ?? 0.0, pts[k * 3 + 1] ?? 0.0, pts[k * 3 + 2] ?? 0.0);
+    cc = (pts[k * 3 + 3] ?? 0.0, pts[k * 3 + 4] ?? 0.0, pts[k * 3 + 5] ?? 0.0);
+    hex_edge::quad_add(q, a, b, cc, cc, (nx, ny, nz), mat, part);
+  }
+}
+
+// Its steps, the slab under them, its guard and the rail across its well's far end.
+fn stair_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const Placed, _i: integer, out: DetailOut) {
+  (n, r, g) = stair_steps(p.pd_h, p.pd_d);
+  hw = p.pd_w * 0.5;
+  s0 = 0.0 - hw;
+  s1 = hw - STAIR_GUARD;
+  q = out.do_quads;
+  falls = (p.pd_nx, p.pd_ny, 0.0);
+  // step i: its riser at t0 from the step over it down to its tread, its tread from t0 to t1 — the
+  // first's riser is the edge of the floor the well is cut from, the last's tread the floor at the foot
+  for i in 0..n {
+    t0 = (i as float) * g;
+    t1 = t0 + g;
+    zt = p.pd_z - ((i + 1) as float) * r;
+    if i > 0 {
+      hex_edge::quad_add(q, stair_point(p, t0, s0, zt), stair_point(p, t0, s1, zt), stair_point(p, t0, s1, zt + r),
+                         stair_point(p, t0, s0, zt + r), falls, p.pd_mat, PART_ITEM_SIDE);
+    }
+    if i < n - 1 {
+      hex_edge::quad_add(q, stair_point(p, t0, s0, zt), stair_point(p, t1, s0, zt), stair_point(p, t1, s1, zt),
+                         stair_point(p, t0, s1, zt), (0.0, 0.0, 1.0), p.pd_mat, PART_ITEM_TOP);
+    }
+  }
+  // the slab: its top through the steps' inner corners, from the first riser's foot to the last's,
+  // `STAIR_WAIST` thick under it (`hex_roof`'s plane and thickness); its top is the steps' and not drawn
+  if n > 1 {
+    k = r / g ?? 0.0;
+    fit = hex_roof::RoofFit { rf_kind: hex_roof::ROOF_PLANE, rf_x: 0.0 - k * p.pd_nx, rf_y: 0.0 - k * p.pd_ny,
+                              rf_z: p.pd_z - r + k * (p.pd_x * p.pd_nx + p.pd_y * p.pd_ny), rf_slope: 0.0, rf_res: 0.0 };
+    xs: vector<float> = [];
+    ys: vector<float> = [];
+    for c in [(0.0, s0), ((n - 1) as float * g, s0), ((n - 1) as float * g, s1), (0.0, s1)] {
+      pt = stair_point(p, c.0, c.1, 0.0);
+      xs += [pt.0];
+      ys += [pt.1];
+    }
+    th = hex_roof::roof_thickness_faces(hex_roof::roof_plane_faces(fit, xs, ys), STAIR_WAIST);
+    at = 0;
+    for f in 0..len(th.rfc_n) {
+      m = th.rfc_n[f] ?? 0;
+      face_quads(q, [for v in 0..m * 3 { th.rfc_xyz[at + v] ?? 0.0 }], p.pd_mat2, PART_ITEM_UNDER);
+      at += m * 3;
+    }
+  }
+  // its guard along its left side, from the floor at its foot to a rail's height over its top; a rail
+  // across the well's far end (`box_add`'s across runs to the right of its along: the left is its negative)
+  hex_edge::box_add(q, p.pd_x, p.pd_y, p.pd_nx, p.pd_ny, 0.0, p.pd_d, 0.0 - hw, STAIR_GUARD - hw,
+                    p.pd_z - p.pd_h, p.pd_z + STAIR_RAIL, p.pd_mat2, PART_ITEM_SIDE);
+  hex_edge::box_add(q, p.pd_x, p.pd_y, p.pd_nx, p.pd_ny, p.pd_d - STAIR_GUARD, p.pd_d, STAIR_GUARD - hw, hw,
+                    p.pd_z - STAIR_WAIST, p.pd_z + STAIR_RAIL, p.pd_mat2, PART_ITEM_SIDE);
+}
+
+/// A stair down through a floor (`ON_GROUND`): placed at the middle of its top end (`pd_x`, `pd_y`) in
+/// the floor at `pd_z`, going down along (`pd_nx`, `pd_ny`) `pd_h` over `pd_d`, `pd_w` wide, its right
+/// side against a wall.  It cuts its well from that floor (`do_holes`); it adds its steps (`stair_steps`,
+/// `pd_mat`), the slab under them, a guard along its left side and a rail across the well's far end
+/// (`pd_mat2`).  A walk on it stands where `stair_height_at` says.
+pub fn stair_kind() -> DetailKind { DetailKind { dk_name: "stair", dk_reach: 4.0, dk_cut: stair_cut, dk_add: stair_add } }
