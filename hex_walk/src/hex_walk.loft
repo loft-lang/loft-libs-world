@@ -14,15 +14,16 @@
 // one, how close a hand reaches, how fast a leaf swings.  A game changes a field; the routines stay.
 //
 // THE FRAME.  Plan coordinates: x east, y north, z up, in metres; a way is a unit vector on the plan,
-// a body's yaw degrees from north towards the east.  A wall is a `Stretch`: a line on the plan from
-// one height to another (`walk_stretches` takes them from `hex_edge` faces).  The ground and floors
+// a body's yaw degrees from north towards the east.  A wall is a `Stretch`: a line or an arc on the
+// plan from one height to another (`walk_stretches` takes them from `hex_edge` faces — an arc where
+// the face was drawn flat for one, so a round wall is met round, not in its drawn pieces).  The ground and floors
 // under a point are the caller's: a routine `floor(x, y, from)` answering the height feet stand at
 // there, with them at `from` before (so a storey above or a cellar below is told apart).
 //
 // THE RULES, each a test in `tests/`:
 //   - A body is a circle of `wk_radius` on the plan; a stretch stops it when it spans the body's
 //     height (from `wk_step_up` over its feet up to `wk_height`), and pushes it out square from its
-//     line, or round its end.
+//     line or arc, or round its end (@FR-HW-Arc).
 //   - A walk is swept in steps no longer than `wk_sub`, the body pushed out after each, so no wall is
 //     stepped through between two looks at it.  A step up higher than `wk_step_up` ends the walk.
 //   - A walk stopped within `wk_ahead` but free with a sidestep of at most `wk_nudge` eases that way,
@@ -37,7 +38,8 @@ use hex_body;
 use hex_edge;
 
 /// A wall as a walking body meets it: a line on the plan from (sr_ax, sr_ay) to (sr_bx, sr_by), from
-/// height sr_z0 up to sr_z1.
+/// height sr_z0 up to sr_z1 — or, with a radius `sr_r` over 0, the arc of the circle of that radius
+/// round (sr_cx, sr_cy) from the first end anticlockwise to the second, both on it.
 pub struct Stretch {
   pub sr_ax: float,
   pub sr_ay: float,
@@ -45,6 +47,50 @@ pub struct Stretch {
   pub sr_by: float,
   pub sr_z0: float,
   pub sr_z1: float,
+  pub sr_cx: float = 0.0,
+  pub sr_cy: float = 0.0,
+  pub sr_r: float = 0.0,
+}
+
+// @FR-HW-Arc: an arc stretch is met at its nearest point, as a line is
+/// The point of stretch k nearest (px, py) on the plan: on its line, or its arc, or at its nearer end.
+pub fn stretch_near(k: const Stretch, px: float, py: float) -> (float, float) {
+  if k.sr_r > 0.0 {
+    dx = px - k.sr_cx;
+    dy = py - k.sr_cy;
+    d = sqrt(dx * dx + dy * dy) ?? 0.0;
+    // the turn from the first end to the point and to the second end, anticlockwise, in 0 .. 2π
+    ta = atan2(k.sr_ay - k.sr_cy, k.sr_ax - k.sr_cx);
+    tb = arc_turn(atan2(k.sr_by - k.sr_cy, k.sr_bx - k.sr_cx) - ta);
+    tp = arc_turn(atan2(dy, dx) - ta);
+    if d > 0.000001 && tp <= tb { return (k.sr_cx + dx / d * k.sr_r ?? k.sr_ax, k.sr_cy + dy / d * k.sr_r ?? k.sr_ay); }
+    ea = (px - k.sr_ax) * (px - k.sr_ax) + (py - k.sr_ay) * (py - k.sr_ay);
+    eb = (px - k.sr_bx) * (px - k.sr_bx) + (py - k.sr_by) * (py - k.sr_by);
+    return if ea <= eb { (k.sr_ax, k.sr_ay) } else { (k.sr_bx, k.sr_by) };
+  }
+  dx = k.sr_bx - k.sr_ax;
+  dy = k.sr_by - k.sr_ay;
+  l2 = dx * dx + dy * dy;
+  s = ((px - k.sr_ax) * dx + (py - k.sr_ay) * dy) / l2 ?? 0.0;
+  if s < 0.0 { s = 0.0; }
+  if s > 1.0 { s = 1.0; }
+  (k.sr_ax + dx * s, k.sr_ay + dy * s)
+}
+
+// An angle brought into 0 .. 2π.
+fn arc_turn(a: float) -> float {
+  t = a;
+  for _ in 0..3 {
+    if t < 0.0 { t += 2.0 * PI; }
+    if t >= 2.0 * PI { t -= 2.0 * PI; }
+  }
+  t
+}
+
+/// How far (px, py) lies from stretch k on the plan.
+pub fn stretch_dist(k: const Stretch, px: float, py: float) -> float {
+  (nx, ny) = stretch_near(k, px, py);
+  sqrt((px - nx) * (px - nx) + (py - ny) * (py - ny)) ?? 0.0
 }
 
 /// How a body walks — every measure a player feels.  `walker_new` answers the tile-world house
@@ -78,8 +124,9 @@ pub fn walker_new() -> Walker {
 // --- Walls ---
 
 /// The stretches of `q`'s faces from face `from` on: each face standing at least 0.3 high, as the
-/// line between its two corners furthest apart on the plan, from its lowest corner to its highest.  A
-/// face whose part is in `passes` (a wall's top, glass, a ladder's rungs) stops nothing.
+/// line between its two corners furthest apart on the plan, from its lowest corner to its highest — or,
+/// for a face drawn flat for a circle (`hex_edge::quad_bend`), the arc of that circle between those
+/// corners.  A face whose part is in `passes` (a wall's top, glass, a ladder's rungs) stops nothing.
 pub fn walk_stretches(q: const hex_edge::Quads, from: integer, passes: const vector<integer>) -> vector<Stretch> {
   out: vector<Stretch> = [];
   for i in from..q.qd_n {
@@ -110,7 +157,12 @@ pub fn walk_stretches(q: const hex_edge::Quads, from: integer, passes: const vec
       }
     }
     if best < 0.0001 { continue; }
-    out += [Stretch { sr_ax: ax, sr_ay: ay, sr_bx: bx, sr_by: by, sr_z0: lo, sr_z1: hi }];
+    (cx, cy, r) = hex_edge::quad_bend(q, i);
+    // on a circle, its two ends anticlockwise: the second the first's turn on by less than a half turn
+    if r > 0.0 && (ax - cx) * (by - cy) - (ay - cy) * (bx - cx) < 0.0 {
+      (ax, ay, bx, by) = (bx, by, ax, ay);
+    }
+    out += [Stretch { sr_ax: ax, sr_ay: ay, sr_bx: bx, sr_by: by, sr_z0: lo, sr_z1: hi, sr_cx: cx, sr_cy: cy, sr_r: r }];
   }
   out
 }
@@ -291,23 +343,25 @@ pub fn walk_floor(w: const Walker, fl: const Floors, x: float, y: float, from: f
   if found { best } else if any { low } else { from }
 }
 
-/// The body at (px, py), its feet at `feet`, pushed out of stretch k: `wk_radius` from its line,
-/// square from it or round its end.  A stretch that does not span the body's height stops nothing.
+/// The body at (px, py), its feet at `feet`, pushed out of stretch k: `wk_radius` from its line or
+/// arc, square from it or round its end.  A stretch that does not span the body's height stops nothing.
 pub fn walk_push_from(w: const Walker, k: const Stretch, px: float, py: float, feet: float) -> (float, float) {
   if k.sr_z1 <= feet + w.wk_step_up || k.sr_z0 >= feet + w.wk_height { return (px, py); }
-  dx = k.sr_bx - k.sr_ax;
-  dy = k.sr_by - k.sr_ay;
-  l2 = dx * dx + dy * dy;
-  s = ((px - k.sr_ax) * dx + (py - k.sr_ay) * dy) / l2 ?? 0.0;
-  if s < 0.0 { s = 0.0; }
-  if s > 1.0 { s = 1.0; }
-  ex = px - (k.sr_ax + dx * s);
-  ey = py - (k.sr_ay + dy * s);
+  (nx, ny) = stretch_near(k, px, py);
+  ex = px - nx;
+  ey = py - ny;
   dl = sqrt(ex * ex + ey * ey) ?? 0.0;
   if dl >= w.wk_radius { return (px, py); }
   if dl < 0.00001 {
-    // on the line: out along its normal
-    ll = sqrt(l2) ?? 1.0;
+    // on it: out to the right of the way from its first end to its second — an arc's outside
+    if k.sr_r > 0.0 {
+      ox = nx - k.sr_cx;
+      oy = ny - k.sr_cy;
+      return (nx + ox / k.sr_r * w.wk_radius ?? nx, ny + oy / k.sr_r * w.wk_radius ?? ny);
+    }
+    dx = k.sr_bx - k.sr_ax;
+    dy = k.sr_by - k.sr_ay;
+    ll = sqrt(dx * dx + dy * dy) ?? 1.0;
     return (px + dy / ll * w.wk_radius ?? 0.0, py - dx / ll * w.wk_radius ?? 0.0);
   }
   (px + ex / dl * (w.wk_radius - dl) ?? 0.0, py + ey / dl * (w.wk_radius - dl) ?? 0.0)
@@ -338,7 +392,7 @@ pub fn walk_fits(w: const Walker, ks: const vector<Stretch>, x: float, y: float,
 /// stops it.  Only the walls the look can reach are looked at.
 pub fn walk_ease(w: const Walker, walls: const vector<Stretch>, x: float, y: float, feet: float, wx: float, wy: float) -> (float, float) {
   reach = 2.0 * w.wk_ahead + w.wk_nudge + w.wk_radius + 0.05;
-  ks: vector<Stretch> = [for k in walls if hex_body::seg_dist(k.sr_ax, k.sr_ay, k.sr_bx, k.sr_by, x, y) < reach { k }];
+  ks: vector<Stretch> = [for k in walls if stretch_dist(k, x, y) < reach { k }];
   stop = -1.0;
   for i in 1..9 {
     a = w.wk_ahead * (i as float) / 8.0;

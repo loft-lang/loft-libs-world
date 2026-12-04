@@ -266,16 +266,20 @@ pub fn edge_point(qa: integer, ra: integer, qb: integer, rb: integer) -> (float,
 // THE RULE: the surface whose geometry is NEAREST the edge's contact point wins; ties
 // break to the LOWER surface id. Both halves matter — nearest is what a ball should
 // actually bounce off, and the tie-break is what makes it deterministic.
+// Surfaces measured in another unit than the lattice's — a game's metres — say how long the
+// lattice's unit is in theirs (`unit`: tile-world's cells 1.5 m apart make it 0.866).
 // Example: @HXE-006
-pub fn edge_block_arb(e: EdgeSet, sf: Surfaces, qa: integer, ra: integer,
-                      qb: integer, rb: integer, surf: integer, mat: integer) {
+pub fn edge_block_arb(e: EdgeSet, sf: const Surfaces, qa: integer, ra: integer,
+                      qb: integer, rb: integer, surf: integer, mat: integer, unit: float = 1.0) {
   cur = edge_surf(e, qa, ra, qb, rb);
   if cur == 0 {
     edge_set_both(e, qa, ra, qb, rb, surf, mat);
     return;
   }
   // The distances are compared in whole 1/1024ths, so a tie is a tie at either float width.
-  (px, py) = edge_point(qa, ra, qb, rb);
+  (ex, ey) = edge_point(qa, ra, qb, rb);
+  px = ex * unit;
+  py = ey * unit;
   dcur = q1024(surf_distance(sf, cur, px, py));
   dnew = q1024(surf_distance(sf, surf, px, py));
   if dnew < dcur || (dnew == dcur && surf < cur) {
@@ -483,10 +487,14 @@ pub fn surf_param(s: const Surfaces, id: integer, px: float, py: float) -> float
 
 // Apply every feature to the edge layer: an edge whose contact point falls inside a
 // feature's interval takes that feature's material.  The SURFACE is untouched — which is
-// why the body never fragments and the matcher still sees one wall.
+// why the body never fragments and the matcher still sees one wall.  With `unit` the
+// surfaces' measure is another than the lattice's (`edge_block_arb`); with `foot` only the
+// features whose sill stands no higher are applied — the edge layer is one level's plan, and
+// a doorway a storey up is no way through at the ground.
 // Example: @HXE-008
 pub fn apply_features(e: EdgeSet, sf: Surfaces, f: Features,
-                      q0: integer, r0: integer, w: integer, h: integer) -> integer {
+                      q0: integer, r0: integer, w: integer, h: integer,
+                      unit: float = 1.0, foot: float = 1000000.0) -> integer {
   hits = 0;
   for r in r0..r0 + h {
     for q in q0..q0 + w {
@@ -495,11 +503,11 @@ pub fn apply_features(e: EdgeSet, sf: Surfaces, f: Features,
         nr = nb_r(q, r, d);
         sid = edge_surf(e, q, r, nq, nr);
         if sid > 0 {
-          (px, py) = edge_point(q, r, nq, nr);
+          (ex, ey) = edge_point(q, r, nq, nr);
           // the parameter and the interval in whole 1/1024ths, the ends counted in
-          t = q1024(surf_param(sf, sid, px, py));
+          t = q1024(surf_param(sf, sid, ex * unit, ey * unit));
           for i in 0..f.fe_n {
-            if (f.fe_surf[i] ?? -1) == sid {
+            if (f.fe_surf[i] ?? -1) == sid && (f.fe_z0[i] ?? 0.0) <= foot {
               lo = q1024(f.fe_s0[i] ?? 0.0);
               hi = q1024(f.fe_s1[i] ?? 0.0);
               if t >= lo && t <= hi {
@@ -789,6 +797,60 @@ pub fn edges_halfplane_surf(e: EdgeSet, q0: integer, r0: integer, w: integer, h:
   }
 }
 
+// @FR-HE-Edges-Surface: a wall on the plan blocks every edge whose cells lie either side of it
+/// Wall `surf` on the edge layer, from `s0` to `s1` along it (`surf_param`'s measure; on an arc a
+/// range up to a turn long, which may start before -πr): every edge of e's window between two cells
+/// whose centres lie either side of the surface — of its line, or in and out of its circle — where
+/// the edge's middle lies within the range, claimed by `edge_block_arb` with material `mat`, the
+/// nearest surface winning where walls meet.  `unit` is the lattice's unit in the surfaces' measure
+/// (tile-world's cells 1.5 m apart: 0.866).  One edge thick, as `edges_halfplane_surf` is, so a
+/// tower's ring is closed and a curtain stops at its towers.  Answers how many edges it claimed.
+pub fn edges_surface(e: EdgeSet, sf: const Surfaces, surf: integer, s0: float, s1: float, mat: integer,
+                     unit: float = 1.0) -> integer {
+  if surf <= 0 || surf >= sf.sf_n { return 0; }
+  kind = sf.sf_kind[surf] ?? 0;
+  a = sf.sf_a[surf] ?? 0.0;
+  b = sf.sf_b[surf] ?? 0.0;
+  c = sf.sf_c[surf] ?? 0.0;
+  turn = 2.0 * PI * c;
+  n = 0;
+  q0 = edgeset_q0(e);
+  r0 = edgeset_r0(e);
+  for r in r0..r0 + edgeset_h(e) {
+    for q in q0..q0 + edgeset_w(e) {
+      sa = surface_side(kind, a, b, c, (lattice_k(q, r) as float) * 0.8660254037844386 * unit,
+                        (lattice_m(q, r) as float) * 0.5 * unit);
+      for d in 0..6 {
+        nq = nb_q(q, r, d);
+        nr = nb_r(q, r, d);
+        if nr < r0 || nr >= r0 + edgeset_h(e) || nq < q0 || nq >= q0 + edgeset_w(e) { continue; }
+        sb = surface_side(kind, a, b, c, (lattice_k(nq, nr) as float) * 0.8660254037844386 * unit,
+                          (lattice_m(nq, nr) as float) * 0.5 * unit);
+        if !(sa < 0 && sb >= 0) { continue; }
+        (ex, ey) = edge_point(q, r, nq, nr);
+        t = surf_param(sf, surf, ex * unit, ey * unit);
+        if kind == 2 {
+          for _ in 0..3 {
+            if t < s0 { t += turn; }
+            if t >= s0 + turn { t -= turn; }
+          }
+        }
+        if q1024(t) < q1024(s0) || q1024(t) > q1024(s1) { continue; }
+        edge_block_arb(e, sf, q, r, nq, nr, surf, mat, unit);
+        n += 1;
+      }
+    }
+  }
+  n
+}
+
+// Which side of a surface a point lies, in whole 1/1024ths: of a line (its normal's side +), of a
+// circle (outside +); a point on it counts on the + side.
+fn surface_side(kind: integer, a: float, b: float, c: float, x: float, y: float) -> integer {
+  if kind == 1 { return q1024(a * x + b * y - c); }
+  q1024((sqrt((x - a) * (x - a) + (y - b) * (y - b)) ?? 0.0) - c)
+}
+
 // Back-compat: a halfplane wall with no surface recorded.
 // Example: @HXE-009
 pub fn edges_halfplane(e: EdgeSet, q0: integer, r0: integer, w: integer, h: integer,
@@ -930,8 +992,9 @@ pub const SILL_RISE   = 0.01;
 
 /// Quads, one after another: twelve numbers a quad in `qd_xyz` (its corners' x, y and z),
 /// its material and its part (`PART_*`).  Each face's picture lies in a frame (`quad_picture`): its
-/// plane's own, unless a piece laid its own picture over it (`quads_lay`).  A face is added by
-/// `quad_add`, or copied with its picture by `quad_copy`.
+/// plane's own, unless a piece laid its own picture over it (`quads_lay`).  A face drawn flat for a
+/// curve knows the circle it stands for (`quad_bend`).  A face is added by `quad_add`, or copied with
+/// its picture and its circle by `quad_copy`.
 pub struct Quads {
   pub qd_xyz:  vector<float>,
   pub qd_mat:  vector<integer>,
@@ -942,6 +1005,9 @@ pub struct Quads {
   // the pictures pieces laid, nine numbers each: one picture's corner, its width and its height as
   // vectors
   qd_pic:      vector<float>,
+  // the circle face i is drawn flat for, three numbers a face from 3 i: its centre's x and y and its
+  // radius, the radius 0 (or past the end) for a face that is flat
+  qd_bend:     vector<float>,
 }
 
 /// No quads yet.
@@ -951,7 +1017,8 @@ pub fn quads_new() -> Quads {
   p: vector<integer> = [];
   l: vector<integer> = [];
   f: vector<float> = [];
-  Quads { qd_xyz: x, qd_mat: m, qd_part: p, qd_n: 0, qd_lay: l, qd_pic: f }
+  b: vector<float> = [];
+  Quads { qd_xyz: x, qd_mat: m, qd_part: p, qd_n: 0, qd_lay: l, qd_pic: f, qd_bend: b }
 }
 
 /// The faces of `q` from `from` on are one piece's, which carries its own picture wherever it stands
@@ -978,13 +1045,40 @@ fn lay_like(q: Quads, j: integer, from: const Quads, i: integer) {
   lay_at(q, j, m);
 }
 
-/// Face `i` of `from` added to `q` as it is: its corners, its material and part, and its picture.
+/// Face `i` of `from` added to `q` as it is: its corners, its material and part, its picture and the
+/// circle it is drawn for.
 pub fn quad_copy(q: Quads, from: const Quads, i: integer) {
   q.qd_xyz += [for c in 0..12 { from.qd_xyz[i * 12 + c] ?? 0.0 }];
   q.qd_mat += [from.qd_mat[i] ?? 0];
   q.qd_part += [from.qd_part[i] ?? 0];
   q.qd_n = q.qd_n + 1;
   lay_like(q, q.qd_n - 1, from, i);
+  bend_like(q, q.qd_n - 1, from, i);
+}
+
+// Face i of q is drawn flat for the circle round (cx, cy) of radius r.
+fn bend_at(q: Quads, i: integer, cx: float, cy: float, r: float) {
+  while len(q.qd_bend) < 3 * i + 3 { q.qd_bend += [0.0]; }
+  q.qd_bend[3 * i] = cx;
+  q.qd_bend[3 * i + 1] = cy;
+  q.qd_bend[3 * i + 2] = r;
+}
+
+// Face j of q is drawn for the circle face i of `from` is, if it is drawn for one.
+fn bend_like(q: Quads, j: integer, from: const Quads, i: integer) {
+  r = from.qd_bend[3 * i + 2] ?? 0.0;
+  if r > 0.0 { bend_at(q, j, from.qd_bend[3 * i] ?? 0.0, from.qd_bend[3 * i + 1] ?? 0.0, r); }
+}
+
+// @FR-HE-Bend: a face drawn flat for a curve knows the circle it stands for
+/// The circle face `i` is drawn flat for — its centre (x, y) and its radius — or a radius of 0 for a
+/// face that is flat.  A wall on an arc (`wall_quads`) draws each face of its sides flat between two
+/// points of the arc's circle and says so: what meets the wall rather than looks at it (a walking
+/// body) meets the circle, not the flat pieces.
+pub fn quad_bend(q: const Quads, i: integer) -> (float, float, float) {
+  r = q.qd_bend[3 * i + 2] ?? 0.0;
+  if r <= 0.0 { return (0.0, 0.0, 0.0); }
+  (q.qd_bend[3 * i] ?? 0.0, q.qd_bend[3 * i + 1] ?? 0.0, r)
 }
 
 // @FR-HE-Picture: every face lies in one frame, a piece's own or its plane's fixed to the world
@@ -1379,6 +1473,7 @@ pub fn quads_compose(q: const Quads, clear: const vector<integer> = [PART_GLASS]
         d3 = if j + 2 < len(v) { lift(v[j + 2]!) } else { c3 };
         quad_add(out, a3, b3, c3, d3, facing, m, pt);
         lay_like(out, out.qd_n - 1, q, i);
+        bend_like(out, out.qd_n - 1, q, i);
         j += 2;
       }
     }
@@ -2245,9 +2340,9 @@ fn strip_up(q: Quads, g: const WallLine, a: float, b: float, n: float, zb: (floa
 /// straight between them: a wall rising under a roof's gable end, or over a door to a gable's peak
 /// (tile-world-game LIBRARY_MOVE.md, Move 1 step 1g); the caller gives the roof's heights.
 /// On an arc its + side is the outside, `surf_param` measures from -πr to πr (an opening does not
-/// cross that seam), each face is flat between the angles a whole number of turns / ARC_PIECES, its
-/// openings' sides are square to the arc (radial), and a wall all the way round (both sides from -πr
-/// to πr) is closed: it has no ends.
+/// cross that seam), each face is flat between the angles a whole number of turns / ARC_PIECES and
+/// says which circle it is drawn for (`quad_bend`), its openings' sides are square to the arc
+/// (radial), and a wall all the way round (both sides from -πr to πr) is closed: it has no ends.
 /// Answers how many quads were added.
 pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer, out0: float, out1: float,
                   in0: float, in1: float, z0: float, z1: float, thick: float, mat: integer,
@@ -2271,6 +2366,7 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
   // top less every opening across the band, lowest first — so a window over a door is cut as the door is
   for side in [1.0, -1.0] {
     n = h * side;
+    side_from = q.qd_n;
     l = if side > 0.0 { out0 } else { in0 };
     r = if side > 0.0 { out1 } else { in1 };
     edges: vector<float> = wl_cuts(g, l, r);
@@ -2318,6 +2414,10 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
       if len(across) == 0 || za < top_at(tops, a, z1) || zb < top_at(tops, b, z1) {
         strip_up(q, g, a, b, n, (za, zb), tops, z1, side, mat);
       }
+    }
+    // @FR-HE-Bend: on an arc, every face of this side is drawn for the circle `n` off the arc's
+    if g.wl_arc {
+      for i in side_from..q.qd_n { bend_at(q, i, g.wl_ox, g.wl_oy, g.wl_r + n); }
     }
   }
   // its top, cut where it bends and where an arc's pieces end (each side running on to its own end),
