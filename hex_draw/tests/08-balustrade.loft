@@ -3,7 +3,7 @@
 //
 // A balustrade (`balustrade_quads`, @FR-HD-Balustrade): posts, a handrail on top, a rail at its foot
 // and upright balusters with gaps between them — seen through, and nothing of it over its top line,
-// level or raked.  Every expected value is worked out by hand from the fixture beside it.
+// level or raked; a walk meets its line (`Guard`) in place of its faces.  Every expected value is worked out by hand from the fixture beside it.
 use hex_draw::*;
 use hex_edge;
 
@@ -14,7 +14,7 @@ fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
 // A level one along +x from (0, 0) to (1, 0), its foot at 0 and its top at 1.
 fn level(posts: integer) -> hex_edge::Quads {
   q = hex_edge::quads_new();
-  balustrade_quads(q, (0.0, 0.0, 0.0, 1.0), (1.0, 0.0, 0.0, 1.0), 8, 9, posts);
+  _ = balustrade_quads(q, (0.0, 0.0, 0.0, 1.0), (1.0, 0.0, 0.0, 1.0), 8, posts);
   q
 }
 
@@ -33,10 +33,10 @@ fn x_span(q: const hex_edge::Quads) -> (float, float) {
 fn test_a_level_one_is_posts_rails_and_balusters_with_gaps() {
   // posts 0.07 square at both ends (x -0.035 .. 0.035 and 0.965 .. 1.035); between them 0.93 open:
   // round(0.93 / 0.12) = 8 balusters, their middles 0.11625 apart from 0.093125; with the two rails
-  // twelve boxes, 72 faces, of material 8 and part 9
+  // twelve boxes, 72 faces, of material 8 and the part a walk passes
   q = level(3);
   assert(q.qd_n == 72, "twelve boxes: {q.qd_n} faces");
-  for i in 0..q.qd_n { assert((q.qd_mat[i] ?? 0) == 8 && (q.qd_part[i] ?? 0) == 9, "material 8, part 9"); }
+  for i in 0..q.qd_n { assert((q.qd_mat[i] ?? 0) == 8 && (q.qd_part[i] ?? 0) == PART_ITEM_GUARD, "material 8, PART_ITEM_GUARD"); }
   // a baluster's top is a face 0.04 square, flat at the handrail's middle (1 - 0.025)
   tops: vector<float> = [];
   for i in 0..q.qd_n {
@@ -79,7 +79,7 @@ fn test_a_raked_one_has_nothing_over_its_top_line() {
   // corner between the foot's line and the top's, z = 1 - x / 2 and 2 - x / 2 where it stands; the
   // highest the first post's far corner, on the top line 0.035 before its start (2.0175)
   q = hex_edge::quads_new();
-  balustrade_quads(q, (0.0, 0.0, 1.0, 2.0), (2.0, 0.0, 0.0, 1.0), 8, 9);
+  g = balustrade_quads(q, (0.0, 0.0, 1.0, 2.0), (2.0, 0.0, 0.0, 1.0), 8);
   hi = -9.0;
   for v in 0..q.qd_n * 4 {
     x = q.qd_xyz[v * 3] ?? 0.0;
@@ -88,12 +88,15 @@ fn test_a_raked_one_has_nothing_over_its_top_line() {
     if z > hi { hi = z; }
   }
   assert(near(hi, 2.0175), "its highest on the top line at -0.035: {hi}");
+  // a walk meets its line, (0, 0) to (2, 0), from its foot's lowest (0) to its top's highest (2)
+  assert(near(g.gd_ax, 0.0) && near(g.gd_ay, 0.0) && near(g.gd_bx, 2.0) && near(g.gd_by, 0.0) && near(g.gd_z0, 0.0) && near(g.gd_z1, 2.0),
+         "its line (0, 0) .. (2, 0), 0 .. 2: ({g.gd_ax}, {g.gd_ay}) .. ({g.gd_bx}, {g.gd_by}), {g.gd_z0} .. {g.gd_z1}");
 }
 
 fn test_one_without_length_adds_nothing() {
   q = hex_edge::quads_new();
-  balustrade_quads(q, (1.0, 1.0, 0.0, 1.0), (1.0, 1.0, 0.0, 1.0), 8, 9);
-  assert(q.qd_n == 0, "nothing: {q.qd_n}");
+  g = balustrade_quads(q, (1.0, 1.0, 0.0, 1.0), (1.0, 1.0, 0.0, 1.0), 8);
+  assert(q.qd_n == 0 && near(g.gd_z1, 1.0), "nothing drawn, its line a point: {q.qd_n}");
 }
 
 fn main() {

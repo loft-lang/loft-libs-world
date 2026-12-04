@@ -102,7 +102,8 @@ pub struct DetailCtx {
 /// Where details write: the faces they add, the wall openings they cut (a host's `hex_edge` features),
 /// the roof's gaps they cut (its `hex_roof` details), the floors' openings they cut (a stair's well, a
 /// hatch: each a convex face at the height of the floor it opens, which the caller cuts from that floor
-/// with `hex_roof::roof_plane_faces`), the anchors they offer; and, a placed detail at a
+/// with `hex_roof::roof_plane_faces`), the anchors they offer, the lines a walk meets in place of the
+/// balustrades they add (`balustrade_quads`: a caller stops a walk at each); and, a placed detail at a
 /// time, its feature and its roof detail (-1 for none) and the first of its faces (they run to the next
 /// detail's first, the last to `do_quads.qd_n`) — so a caller lays its pictures, or names what it points
 /// at, a detail at a time.
@@ -115,6 +116,7 @@ pub struct DetailOut {
   pub do_feature: vector<integer>,
   pub do_roof_detail: vector<integer>,
   pub do_quad_from: vector<integer>,
+  pub do_guards: vector<Guard>,
 }
 
 /// A kind of detail: its name, how far its routines read round it (so a change builds again only the
@@ -131,7 +133,7 @@ pub struct DetailKind {
 pub fn detail_out_new() -> DetailOut {
   DetailOut { do_quads: hex_edge::quads_new(), do_features: hex_edge::features_new(), do_roof: hex_roof::roof_details_new(),
               do_holes: hex_roof::RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] },
-              do_anchors: [], do_feature: [], do_roof_detail: [], do_quad_from: [] }
+              do_anchors: [], do_feature: [], do_roof_detail: [], do_quad_from: [], do_guards: [] }
 }
 
 /// A placed detail.
@@ -402,8 +404,8 @@ fn stair_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const 
   eb = stair_point(p, e, sg, 0.0);
   ef = stair_point(p, e, sg - hp, 0.0);
   ec = stair_point(p, e, hp - hw, 0.0);
-  balustrade_quads(q, (ea.0, ea.1, p.pd_z, top), (eb.0, eb.1, p.pd_z, top), p.pd_mat2, PART_ITEM_SIDE);
-  balustrade_quads(q, (ef.0, ef.1, p.pd_z, top), (ec.0, ec.1, p.pd_z, top), p.pd_mat2, PART_ITEM_SIDE, 2);
+  out.do_guards += [balustrade_quads(q, (ea.0, ea.1, p.pd_z, top), (eb.0, eb.1, p.pd_z, top), p.pd_mat2)];
+  out.do_guards += [balustrade_quads(q, (ef.0, ef.1, p.pd_z, top), (ec.0, ec.1, p.pd_z, top), p.pd_mat2, 2)];
   foot = fn(t: float) -> float {
     z = p.pd_z - r - k * t - STAIR_WAIST;
     if z < p.pd_z - p.pd_h { p.pd_z - p.pd_h } else { z }
@@ -426,15 +428,15 @@ fn stair_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const 
     pa = stair_point(p, t0, sg, 0.0);
     pb = stair_point(p, t1, sg, 0.0);
     posts = (if j == 0 { 1 } else { 0 }) + (if j == len(cuts) - 2 { 2 } else { 0 });
-    balustrade_quads(q, (pa.0, pa.1, foot(t0), rake(t0)), (pb.0, pb.1, foot(t1), rake(t1)), p.pd_mat2, PART_ITEM_SIDE, posts);
+    out.do_guards += [balustrade_quads(q, (pa.0, pa.1, foot(t0), rake(t0)), (pb.0, pb.1, foot(t1), rake(t1)), p.pd_mat2, posts)];
   }
 }
 
 /// A stair down through a floor (`ON_GROUND`): placed at the middle of its top end (`pd_x`, `pd_y`) in
 /// the floor at `pd_z`, going down along (`pd_nx`, `pd_ny`) `pd_h` over `pd_d`, `pd_w` wide, its right
 /// side against a wall.  It cuts its well from that floor (`do_holes`); it adds its steps (`stair_steps`,
-/// `pd_mat`), the slab under them, and a balustrade (`balustrade_quads`, `pd_mat2`) along the well's
-/// left side and far end and raked down its steps.  A walk on it stands where `stair_height_at` says.
+/// `pd_mat`), the slab under them, and a balustrade (`balustrade_quads`, `pd_mat2`, its lines in
+/// `do_guards`) along the well's left side and far end and raked down its steps.  A walk on it stands where `stair_height_at` says.
 pub fn stair_kind() -> DetailKind { DetailKind { dk_name: "stair", dk_reach: 4.0, dk_cut: stair_cut, dk_add: stair_add } }
 
 // --- a ladder ---
@@ -485,11 +487,11 @@ fn ladder_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const
   for sd in [-1.0, 1.0] {
     w = stair_point(p, hp, sd * ho, 0.0);
     f = stair_point(p, far, sd * ho, 0.0);
-    balustrade_quads(q, (w.0, w.1, top, rail), (f.0, f.1, top, rail), p.pd_mat2, PART_ITEM_SIDE);
+    out.do_guards += [balustrade_quads(q, (w.0, w.1, top, rail), (f.0, f.1, top, rail), p.pd_mat2)];
   }
   f0 = stair_point(p, far, hp - ho, 0.0);
   f1 = stair_point(p, far, ho - hp, 0.0);
-  balustrade_quads(q, (f0.0, f0.1, top, rail), (f1.0, f1.1, top, rail), p.pd_mat2, PART_ITEM_SIDE, 0);
+  out.do_guards += [balustrade_quads(q, (f0.0, f0.1, top, rail), (f1.0, f1.1, top, rail), p.pd_mat2, 0)];
 }
 
 // @FR-HD-Ladder: a ladder climbs to the floor over it through the hatch it cuts
@@ -498,5 +500,5 @@ fn ladder_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const
 /// the wall faces, `pd_w` wide, up `pd_h` to the floor over it.  It cuts that floor's hatch, from the
 /// wall `pd_d` out and `LADDER_HATCH` along it (`do_holes`); it adds its two rails, standing
 /// `LADDER_RAIL` over the hatch to hold on by, its rungs (`pd_mat`, part `PART_ITEM_CLIMB`), and a
-/// balustrade round the hatch's three open sides (`pd_mat2`).
+/// balustrade round the hatch's three open sides (`pd_mat2`, its lines in `do_guards`).
 pub fn ladder_kind() -> DetailKind { DetailKind { dk_name: "ladder", dk_reach: 2.0, dk_cut: ladder_cut, dk_add: ladder_add } }

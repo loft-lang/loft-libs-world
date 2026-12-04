@@ -79,7 +79,7 @@ fn test_a_balustrade_runs_round_the_hatch_s_open_sides() {
   n = 0;
   lo_x = 9.0; hi_x = 0.0; hi_y = 0.0; lo_z = 9.0; hi_z = 0.0;
   for i in 0..q.qd_n {
-    if (q.qd_part[i] ?? 0) != PART_ITEM_SIDE { continue; }
+    if (q.qd_part[i] ?? 0) != PART_ITEM_GUARD { continue; }
     n += 1;
     assert((q.qd_mat[i] ?? 0) == 8, "the balustrade of pd_mat2");
     for c in 0..4 {
@@ -96,6 +96,17 @@ fn test_a_balustrade_runs_round_the_hatch_s_open_sides() {
   }
   assert(n == 168 && near(lo_x, 0.0) && near(hi_x, 0.77) && near(hi_y, 0.57) && near(lo_z, 2.4) && near(hi_z, 3.3),
          "28 boxes from 0 to 0.77, |y| 0.57, 2.4 .. 3.3: {n}, {lo_x} .. {hi_x}, {hi_y}, {lo_z} .. {hi_z}");
+  // a walk meets three lines from 2.4 to 3.3: along each side, x 0.035 .. 0.735 at |y| 0.535, and across
+  // the far end at x 0.735 between the corner posts' inner faces, |y| 0.5
+  g = built().do_guards;
+  assert(len(g) == 3, "three lines: {len(g)}");
+  for k in 0..3 {
+    l = g[k]!;
+    assert(near(l.gd_z0, 2.4) && near(l.gd_z1, 3.3), "line {k} 2.4 .. 3.3");
+    side = near(l.gd_ax, 0.035) && near(l.gd_bx, 0.735) && near(l.gd_ay, l.gd_by) && near(l.gd_ay * l.gd_ay, 0.535 * 0.535);
+    far = near(l.gd_ax, 0.735) && near(l.gd_bx, 0.735) && near(l.gd_ay + l.gd_by, 0.0) && near(l.gd_ay * l.gd_ay, 0.25);
+    assert(if k < 2 { side } else { far }, "line {k}: ({l.gd_ax}, {l.gd_ay}) .. ({l.gd_bx}, {l.gd_by})");
+  }
 }
 
 fn main() {

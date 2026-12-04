@@ -6,7 +6,26 @@
 // and its top each a straight line too, so it stands level beside a floor's edge or rakes along a
 // stair (owner, 2026-12-04: "that would just be a fence which you can see through", and nothing
 // sticking out over its top).  A stair's guard and a hatch's rail are balustrades.
+//
+// A walk meets a balustrade as its line, from its foot to its top, as it would meet a wall there: not
+// as its posts and balusters one by one, whose corners would push a body walking into it sideways
+// along it.  So its faces are a part a walk passes (`PART_ITEM_GUARD`), and it answers its line.
 use hex_edge;
+
+/// The part of a balustrade's faces: a walk passes them (`hex_walk::walk_stretches` is told to) and
+/// meets the balustrade's line (`Guard`) instead.
+pub const PART_ITEM_GUARD = 25;
+
+/// A balustrade's line as a walk meets it: from (`gd_ax`, `gd_ay`) to (`gd_bx`, `gd_by`) on the plan,
+/// from the lowest of its foot to the highest of its top.  A wall to a walk (`hex_walk::Stretch`).
+pub struct Guard {
+  pub gd_ax: float,
+  pub gd_ay: float,
+  pub gd_bx: float,
+  pub gd_by: float,
+  pub gd_z0: float,
+  pub gd_z1: float,
+}
 
 /// A post's side, the handrail's width and height, the foot rail's width and height, a baluster's
 /// side, and the most between two balusters' middles (they come evenly spaced, as near this as a
@@ -47,17 +66,20 @@ fn beam(q: hex_edge::Quads, ax: float, ay: float, ux: float, uy: float, t: (floa
 
 // @FR-HD-Balustrade: a balustrade is seen through, and nothing of it stands over its top
 /// A balustrade from `a` to `b` — each (x, y, foot, top): on the plan, and the height of its foot and
-/// of its top there — of material `mat`, part `part`: a post `BAL_POST` square at `a` (`posts` 1),
+/// of its top there — of material `mat`, part `PART_ITEM_GUARD`: a post `BAL_POST` square at `a` (`posts` 1),
 /// at `b` (2), both (3) or neither (0), from the foot to the top; a handrail `BAL_HAND` wide whose top
 /// is the top; a rail `BAL_BASE` wide on the foot; between them upright balusters `BAL_SIDE` square,
 /// evenly spaced at most `BAL_PITCH` apart between the posts, each from the foot rail's middle to the
-/// handrail's.  Nothing stands over the top line, so a hand runs along it.
+/// handrail's.  Nothing stands over the top line, so a hand runs along it.  Answers its line, which a
+/// walk meets in place of its faces.
 pub fn balustrade_quads(q: hex_edge::Quads, a: (float, float, float, float), b: (float, float, float, float),
-                        mat: integer, part: integer, posts: integer = 3) {
+                        mat: integer, posts: integer = 3) -> Guard {
   (ax, ay, af, at) = a;
   (bx, by, bf, bt) = b;
+  line = Guard { gd_ax: ax, gd_ay: ay, gd_bx: bx, gd_by: by, gd_z0: if af < bf { af } else { bf }, gd_z1: if at > bt { at } else { bt } };
+  part = PART_ITEM_GUARD;
   l = sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)) ?? 0.0;
-  if l < 0.001 { return; }
+  if l < 0.001 { return line; }
   ux = (bx - ax) / l ?? 1.0;
   uy = (by - ay) / l ?? 0.0;
   foot = fn(t: float) -> float { af + (bf - af) * t / l ?? af };
@@ -76,7 +98,7 @@ pub fn balustrade_quads(q: hex_edge::Quads, a: (float, float, float, float), b: 
   // the balusters, evenly spaced between the posts
   open = t1 - t0;
   n = round(open / BAL_PITCH) as integer ?? 0;
-  if n < 1 { return; }
+  if n < 1 { return line; }
   hs = BAL_SIDE * 0.5;
   for i in 0..n {
     c = t0 + ((i as float) + 0.5) * open / (n as float) ?? 0.0;
@@ -84,4 +106,5 @@ pub fn balustrade_quads(q: hex_edge::Quads, a: (float, float, float, float), b: 
     hi = top(c) - BAL_HAND_HIGH * 0.5;
     if hi > lo { hex_edge::box_add(q, ax, ay, ux, uy, c - hs, c + hs, 0.0 - hs, hs, lo, hi, mat, part); }
   }
+  line
 }
