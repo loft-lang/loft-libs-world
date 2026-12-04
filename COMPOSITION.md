@@ -249,6 +249,11 @@ grep -n "^ *\(pub \)\?const [A-Z_0-9]* = -\?[0-9]*\.[0-9]" \
 It reads the files kinds live in; `COVER_WHOLE` and `COVER_NONE` are thresholds of an operator, not
 sizes of a shape.  A kind's own file joins the list when it is written.
 
+**A coded shape leaves only when its form is locked in** (owner): the libraries' coded kinds stay
+until the form that replaces each is built, tested and fixed as data, so the list shrinks one form at
+a time and nothing is taken away before its replacement draws the same thing.  `ARC_PIECES` is an
+operator's resolution, not a shape: it is not on the list.
+
 **At the scale of a hex** the same holds one level up: crawler's stencils (STENCILS.md, FORMS.md)
 write cell data only and one routine derives geometry and pictures from it; a cell names a kind, and
 below a hex the kind's pictures and engine shapes carry the shape.  Crawler's PROPS.md generators are
