@@ -16,5 +16,5 @@ width32 = true   # its tests pass in a 32-bit program (loft --width 32); the lib
 entry = "src/hex_walk.loft"
 
 [dependencies]
-hex_body = ">=0.3.7"
+hex_body = ">=0.3.8"
 hex_edge = ">=0.2.10"
