@@ -1,6 +1,6 @@
 [package]
 name        = "hex_walk"
-version     = "0.1.0"
+version     = "0.1.1"
 loft        = ">=2026.10.0"
 repository  = "loft-libs-world"
 description = "A body walking through a built world: walls, steps, doorways it eases into, door leaves it pushes and pulls, ladders, and a head that turns before the body."

@@ -22,6 +22,10 @@ routines stay.
 - **`walk_step`** — one frame's walk: a ladder climbed, else the ease, the walk swept in short steps,
   the leaves it walks into pushed, the body pushed out of every wall; the floor under a point is the
   caller's routine `floor(x, y, from)`.
+- **`walk_floors`** / **`floor_heights`** / **`walk_floor`** — the floors from `hex_edge` faces: every
+  face facing up (no steeper than 45°) is stood on, whatever it is — a floor, a wall's top, a doorway's
+  sill, a step's tread — and nothing else, so no level is declared beside what is drawn; faces a hair
+  apart (`FLOOR_SEAM`) are one floor; the feet take the highest a step up reaches, else the lowest.
 - **`walk_ease`** — the doorway ease on its own: a stop within `wk_ahead` that a sidestep of at most
   `wk_nudge` frees, passage and not notch; a wall square across the way has none.
 - **`walk_pull`** / **`leaves_swing`** — a pull sends the leaf in hand towards the body; every leaf
@@ -36,5 +40,6 @@ routines stay.
 The frame is the plan's: x east, y north, z up, metres; yaw in degrees from north towards the east.
 
 Every rule is a test with its expected values worked by hand: `tests/01-walk.loft` (walls, steps,
-the doorway ease) and `tests/02-doors-ladders-head.loft` (push, pull, swing, ladder, head, an arched leaf's picture).  A guide:
+the doorway ease), `tests/02-doors-ladders-head.loft` (push, pull, swing, ladder, head, an arched
+leaf's picture) and `tests/03-floors.loft` (the floors drawn faces make).  A guide:
 [docs/01-getting-started.loft](docs/01-getting-started.loft).
