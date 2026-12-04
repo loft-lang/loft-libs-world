@@ -187,6 +187,34 @@ fn test_the_head_settles_straight_ahead_as_the_body_moves() {
   assert(near(c.bd_head, 0.0), "straight ahead at once: {c.bd_head}");
 }
 
+fn test_an_arched_leaf_is_drawn_in_slices_and_its_picture_turns_with_it() {
+  // a leaf hinged at the origin along +x, 1 wide, 0.05 thick, its top 2 at the hinge, 2.4 at its
+  // middle and 2.2 at its free edge: two slices, 12 faces less the two between them, 10.  Its
+  // picture is laid from the hinge's foot, 1 along the leaf and 2.4 up: shut, a corner (x, y, z)
+  // lies at (x, z / 2.4); a quarter turn open the leaf runs north, and a corner at (y, z / 2.4)
+  l = leaf_of((0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 2.4), 0.05, 7, 1.0, hex_edge::LEAF_PLAY, [0.0, 2.0, 0.5, 2.4, 1.0, 2.2]);
+  for open in [false, true] {
+    if open { leaf_set(l, LEAF_OPEN); }
+    q = hex_edge::quads_new();
+    _s = leaves_quads([l], q);
+    assert(q.qd_n == 10, "two slices, the faces between them gone: {q.qd_n}");
+    crown = 0;
+    for i in 0..q.qd_n {
+      p = hex_edge::quad_picture(q, i);
+      for c in 0..4 {
+        x = q.qd_xyz[i * 12 + c * 3] ?? 0.0;
+        y = q.qd_xyz[i * 12 + c * 3 + 1] ?? 0.0;
+        z = q.qd_xyz[i * 12 + c * 3 + 2] ?? 0.0;
+        f = p[c] ?? (9.0, 9.0);
+        along = if open { y } else { x };
+        assert(near(f.0, along) && near(f.1, z / 2.4), "open {open}, face {i}: ({x}, {y}, {z}) at ({f.0}, {f.1})");
+        if near(f.0, 0.5) && near(f.1, 1.0) { crown += 1; }
+      }
+    }
+    assert(crown > 0, "its crown is the picture's top: open {open}");
+  }
+}
+
 fn main() {
   test_a_leaf_walked_into_from_behind_swings_open_and_from_in_front_stops_the_body();
   test_a_pull_swings_the_leaf_towards_the_body_and_it_stops_against_it();
@@ -195,4 +223,5 @@ fn main() {
   test_walking_into_a_ladder_climbs_it_and_away_from_it_climbs_down();
   test_the_head_turns_the_body_once_it_has_turned_as_far_as_a_neck_goes();
   test_the_head_settles_straight_ahead_as_the_body_moves();
+  test_an_arched_leaf_is_drawn_in_slices_and_its_picture_turns_with_it();
 }

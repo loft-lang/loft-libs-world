@@ -199,6 +199,8 @@ pub const LEAF_OPEN = 0.25;
 /// far post and shut back along the wall towards the first.  It is drawn `lf_play` clear of its frame
 /// and of a second leaf (`hex_edge::LEAF_PLAY`), and a walk meets it over that play too: a body cannot
 /// pass a gap of millimetres, and meeting two leaves' ends apart would push it sideways off them.
+/// Its top runs along `lf_top`: (distance from its hinge, height) pairs from its hinge to its free
+/// edge, `lf_z1` its highest — a square leaf's top is level, an arched leaf's follows its arch.
 pub struct Leaf {
   pub lf_rig:   hex_body::Rig,
   pub lf_hx:    float,
@@ -213,19 +215,21 @@ pub struct Leaf {
   pub lf_to:    float,
   pub lf_hand:  float,
   pub lf_play:  float,
+  pub lf_top:   vector<float>,
 }
 
 /// A door's leaf as `hex_edge::feature_leaf` answers it — (hinge x, hinge y, the wall's unit way x and y,
 /// width, z0, z1) — `thick` thick, of material `mat`, shut; turning anticlockwise (`hand` 1) or, its
-/// mirror, clockwise (-1); `play` clear of what is round it at either end.
+/// mirror, clockwise (-1); `play` clear of what is round it at either end; its top along `top`, the
+/// (distance from its hinge, height) pairs of an arched leaf's, or level at z1 when none are given.
 pub fn leaf_of(fl: (float, float, float, float, float, float, float), thick: float, mat: integer, hand: float = 1.0,
-               play: float = hex_edge::LEAF_PLAY) -> Leaf {
+               play: float = hex_edge::LEAF_PLAY, top: vector<float> = []) -> Leaf {
   (hx, hy, ux, uy, width, z0, z1) = fl;
   dir = uy.atan2(ux) / (2.0 * PI) ?? 0.0;
   rig = hex_body::rig_bone(hex_body::rig_bone(hex_body::rig_new(), -1, 0.0, 0.0, 0.0, dir, dir), 0, 0.0, 0.0, width, 0.0, LEAF_OPEN);
   Leaf { lf_rig: rig, lf_hx: hx, lf_hy: hy, lf_dir: dir, lf_width: width, lf_z0: z0, lf_z1: z1,
          lf_thick: thick, lf_mat: mat, lf_value: 0.0, lf_to: 0.0, lf_hand: if hand < 0.0 { -1.0 } else { 1.0 },
-         lf_play: play }
+         lf_play: play, lf_top: if len(top) >= 4 { top } else { [0.0, z1, width, z1] } }
 }
 
 /// The leaf stood `v` turns open, and left there (its joint's limits keep `v` in them).
@@ -264,18 +268,27 @@ pub fn leaves_stretches(ls: const vector<Leaf>) -> vector<Stretch> {
   [for l in ls { leaf_stretch(l, l.lf_value) }]
 }
 
-/// Every leaf where it stands as a box into `q` (as `hex_edge::feature_quads` draws one, part
-/// `PART_LEAF`), and the stretches the walk meets.
+/// Every leaf where it stands into `q`, part `PART_LEAF`: a slice between each two points of its top,
+/// its thickness to the right of its way (the left for a mirrored leaf), the slices composed so the
+/// faces between them are not drawn, and one picture laid over the whole leaf (`hex_edge::quads_lay`)
+/// from its hinge's foot to its free edge and its highest top, which turns with it.  Answers the
+/// stretches the walk meets.
 pub fn leaves_quads(ls: const vector<Leaf>, q: hex_edge::Quads) -> vector<Stretch> {
   for l in ls {
     (x0, y0, x1, y1) = leaf_ends(l, l.lf_value);
     lx = (x1 - x0) / l.lf_width ?? 1.0;
     ly = (y1 - y0) / l.lf_width ?? 0.0;
-    if l.lf_hand < 0.0 {
-      hex_edge::box_add(q, x0, y0, lx, ly, 0.0, l.lf_width, 0.0 - l.lf_thick, 0.0, l.lf_z0, l.lf_z1, l.lf_mat, hex_edge::PART_LEAF);
-    } else {
-      hex_edge::box_add(q, x0, y0, lx, ly, 0.0, l.lf_width, 0.0, l.lf_thick, l.lf_z0, l.lf_z1, l.lf_mat, hex_edge::PART_LEAF);
+    n = if l.lf_hand < 0.0 { (0.0 - l.lf_thick, 0.0) } else { (0.0, l.lf_thick) };
+    t = l.lf_top;
+    sl = hex_edge::quads_new();
+    for j in 0..len(t) / 2 - 1 {
+      hex_edge::beam_add(sl, x0, y0, lx, ly, (t[j * 2] ?? 0.0, t[j * 2 + 2] ?? 0.0), n,
+                         (l.lf_z0, t[j * 2 + 1] ?? l.lf_z1), (l.lf_z0, t[j * 2 + 3] ?? l.lf_z1), l.lf_mat, hex_edge::PART_LEAF);
     }
+    sl = hex_edge::quads_compose(sl);
+    from = q.qd_n;
+    for f in 0..sl.qd_n { hex_edge::quad_copy(q, sl, f); }
+    hex_edge::quads_lay(q, from, (x0, y0, l.lf_z0), (x1 - x0, y1 - y0, 0.0), (0.0, 0.0, l.lf_z1 - l.lf_z0));
   }
   leaves_stretches(ls)
 }

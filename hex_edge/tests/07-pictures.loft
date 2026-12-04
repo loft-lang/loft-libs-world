@@ -52,7 +52,13 @@ fn test_a_level_and_a_sloping_face_s_picture() {
   quad_add(q, (0.0, 0.0, 5.0), (2.0, 0.0, 5.0), (2.0, 2.0, 4.0), (0.0, 2.0, 4.0), (0.0, 1.0, 2.0), 1, PART_TOP);
   // a triangle (its last corner twice), level, facing up
   quad_add(q, (4.0, 0.0, 0.0), (6.0, 0.0, 0.0), (4.0, 2.0, 0.0), (4.0, 2.0, 0.0), (0.0, 0.0, 1.0), 1, PART_TOP);
+  // a floor whose east edge stands a ten-millionth over its west edge (a composed piece's corners
+  // can): level all the same, across x, up y — across is not the way a hair's tilt turns it
+  quad_add(q, (0.0, 0.0, 0.0), (2.0, 0.0, 0.0000001), (2.0, 3.0, 0.0000001), (0.0, 3.0, 0.0), (0.0, 0.0, 1.0), 1, PART_TOP);
   for c in 0..4 {
+    e = corner(q, 4, c);
+    f = quad_picture(q, 4)[c] ?? (9.0, 9.0);
+    assert(near(f.0, e.0) && near(f.1, e.1), "a hair off level: across x, up y:{pics(q, 4)}");
     e = corner(q, 0, c);
     f = quad_picture(q, 0)[c] ?? (9.0, 9.0);
     assert(near(f.0, e.0) && near(f.1, e.1), "the floor: across x, up y:{pics(q, 0)}");
