@@ -1363,6 +1363,313 @@ pub fn arch_add(q: Quads, ox: float, oy: float, ux: float, uy: float, a: float, 
   }
 }
 
+// --- The vocabulary a detail is built from (COMPOSITION.md § Hundreds of kinds) ---
+//
+// A detail's routine places these and nothing else: a frame, and in it runs (a section along a path),
+// prisms (a plan from its foot up to its top), faces (any flat polygon) and stations (points spaced
+// along a path).  Each closes its own solid, so `quads_compose` can take away what touches.
+
+/// A detail's own frame: its origin (`fr_x`, `fr_y`, `fr_z`) and its way on the plan (`fr_ux`, `fr_uy`,
+/// a unit).  A point in it is (x, y, z): `x` along its way, `y` to the left of it, `z` up — the world's
+/// axes turned and moved, so `frame_new(0, 0, 0, 1, 0)` is the world itself.  (`box_add`, `beam_add`
+/// and `arch_add` take theirs the older way, `n` to the right.)
+pub struct Frame {
+  pub fr_x: float,
+  pub fr_y: float,
+  pub fr_z: float,
+  pub fr_ux: float,
+  pub fr_uy: float,
+}
+
+/// A frame at (x, y, z), its way (ux, uy) made a unit — (1, 0) if it has no length.
+pub fn frame_new(x: float, y: float, z: float, ux: float, uy: float) -> Frame {
+  l = sqrt(ux * ux + uy * uy) ?? 0.0;
+  if l < 0.000001 { return Frame { fr_x: x, fr_y: y, fr_z: z, fr_ux: 1.0, fr_uy: 0.0 }; }
+  Frame { fr_x: x, fr_y: y, fr_z: z, fr_ux: ux / l ?? 1.0, fr_uy: uy / l ?? 0.0 }
+}
+
+/// The world's point of the frame's point (x, y, z).
+pub fn frame_at(fr: const Frame, x: float, y: float, z: float) -> (float, float, float) {
+  (fr.fr_x + fr.fr_ux * x - fr.fr_uy * y, fr.fr_y + fr.fr_uy * x + fr.fr_ux * y, fr.fr_z + z)
+}
+
+/// The world's way of the frame's way (dx, dy, dz).
+pub fn frame_way(fr: const Frame, dx: float, dy: float, dz: float) -> (float, float, float) {
+  (fr.fr_ux * dx - fr.fr_uy * dy, fr.fr_uy * dx + fr.fr_ux * dy, dz)
+}
+
+/// A frame in a frame: at its point (x, y, z), its way (ux, uy) in it — a porch's post in the porch's.
+pub fn frame_in(fr: const Frame, x: float, y: float, z: float, ux: float, uy: float) -> Frame {
+  o = frame_at(fr, x, y, z);
+  w = frame_way(fr, ux, uy, 0.0);
+  frame_new(o.0, o.1, o.2, w.0, w.1)
+}
+
+// A polygon's normal by Newell's: its length twice the polygon's area.
+fn newell(pts: const vector<(float, float, float)>) -> (float, float, float) {
+  nx = 0.0;
+  ny = 0.0;
+  nz = 0.0;
+  n = len(pts);
+  for k in 0..n {
+    a = pts[k] ?? (0.0, 0.0, 0.0);
+    b = pts[(k + 1) % n ?? 0] ?? a;
+    nx += (a.1 - b.1) * (a.2 + b.2);
+    ny += (a.2 - b.2) * (a.0 + b.0);
+    nz += (a.0 - b.0) * (a.1 + b.1);
+  }
+  (nx, ny, nz)
+}
+
+// The turn at b, from a to c, on a flat polygon's plane: positive turning left.
+fn flat_turn(a: (float, float), b: (float, float), c: (float, float)) -> float {
+  (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0)
+}
+
+// Whether p lies inside the triangle a, b, c (turning left), its edges included.
+fn in_triangle(p: (float, float), a: (float, float), b: (float, float), c: (float, float)) -> boolean {
+  flat_turn(a, b, p) >= 0.0 && flat_turn(b, c, p) >= 0.0 && flat_turn(c, a, p) >= 0.0
+}
+
+/// A flat polygon — its corners in order, either way round, any shape that does not cross itself —
+/// into `q`, facing `out`: a convex one a fan of quads (two triangles to a quad), any other cut ear by
+/// ear into triangles (each a quad with its last corner twice).  A corner on the straight line between
+/// its neighbours, or on the one before it, is left out.
+pub fn face_add(q: Quads, pts: const vector<(float, float, float)>, out: (float, float, float), mat: integer, part: integer) {
+  (nx, ny, nz) = newell(pts);
+  ax = if nx < 0.0 { 0.0 - nx } else { nx };
+  ay = if ny < 0.0 { 0.0 - ny } else { ny };
+  az = if nz < 0.0 { 0.0 - nz } else { nz };
+  if ax + ay + az < 0.0000001 { return; }
+  // on the plane of the two axes it is least square to, turning the way its normal says
+  sg = if az >= ax && az >= ay { nz } else if ay >= ax { ny } else { nx };
+  flat: vector<(float, float)> = [];
+  for p in pts {
+    f = if az >= ax && az >= ay { (p.0, p.1) } else if ay >= ax { (p.2, p.0) } else { (p.1, p.2) };
+    flat += [if sg < 0.0 { (f.0, 0.0 - f.1) } else { f }];
+  }
+  // its corners less those that do not turn
+  ix: vector<integer> = [for k in 0..len(pts) { k }];
+  cut = true;
+  while cut && len(ix) >= 3 {
+    cut = false;
+    m = len(ix);
+    for k in 0..m {
+      a = flat[ix[(k + m - 1) % m ?? 0] ?? 0] ?? (0.0, 0.0);
+      b = flat[ix[k] ?? 0] ?? a;
+      c = flat[ix[(k + 1) % m ?? 0] ?? 0] ?? a;
+      dx = b.0 - a.0;
+      dy = b.1 - a.1;
+      t = flat_turn(a, b, c);
+      if (t < 0.0000001 && t > -0.0000001) || dx * dx + dy * dy < 0.0000000001 {
+        ix.remove(k);
+        cut = true;
+        break;
+      }
+    }
+  }
+  m = len(ix);
+  if m < 3 { return; }
+  convex = true;
+  for k in 0..m {
+    if flat_turn(flat[ix[(k + m - 1) % m ?? 0] ?? 0] ?? (0.0, 0.0), flat[ix[k] ?? 0] ?? (0.0, 0.0), flat[ix[(k + 1) % m ?? 0] ?? 0] ?? (0.0, 0.0)) < 0.0 { convex = false; }
+  }
+  corner = fn(k: integer) -> (float, float, float) { pts[ix[k] ?? 0] ?? (0.0, 0.0, 0.0) };
+  if convex {
+    k = 1;
+    while k + 1 < m {
+      if k + 2 < m { quad_add(q, corner(0), corner(k), corner(k + 1), corner(k + 2), out, mat, part); }
+      else { quad_add(q, corner(0), corner(k), corner(k + 1), corner(k + 1), out, mat, part); }
+      k += 2;
+    }
+    return;
+  }
+  // ear by ear: a corner turning left with no other corner in its triangle
+  while len(ix) > 3 {
+    m = len(ix);
+    found = -1;
+    for k in 0..m {
+      ia = ix[(k + m - 1) % m ?? 0] ?? 0;
+      ib = ix[k] ?? 0;
+      ic = ix[(k + 1) % m ?? 0] ?? 0;
+      a = flat[ia] ?? (0.0, 0.0);
+      b = flat[ib] ?? a;
+      c = flat[ic] ?? a;
+      if flat_turn(a, b, c) <= 0.0 { continue; }
+      clear = true;
+      for j in ix {
+        if j == ia || j == ib || j == ic { continue; }
+        if in_triangle(flat[j] ?? a, a, b, c) { clear = false; break; }
+      }
+      if clear { found = k; break; }
+    }
+    if found < 0 { return; }
+    ia = ix[(found + m - 1) % m ?? 0] ?? 0;
+    ib = ix[found] ?? 0;
+    ic = ix[(found + 1) % m ?? 0] ?? 0;
+    pc = pts[ic] ?? (0.0, 0.0, 0.0);
+    quad_add(q, pts[ia] ?? pc, pts[ib] ?? pc, pc, pc, out, mat, part);
+    ix.remove(found);
+  }
+  pc = corner(2);
+  quad_add(q, corner(0), corner(1), pc, pc, out, mat, part);
+}
+
+/// A run in frame `fr`: a section — a polygon in (`a` across, to the left of the way; `b` up), either
+/// way round, any shape that does not cross itself — carried along `path` (the frame's points), every
+/// section upright, square to the path on the plan where it runs straight and mitred where it turns,
+/// so the run keeps its section's width either side of a turn: a box, a rail, a sill, a coping, a
+/// cornice, a gutter, a member along an arch.  Its sides and, unless the path is `closed` (a string
+/// course round a building), its two ends: `mat`, `part`.  A step of the path that does not move on
+/// the plan takes the way of its neighbour; a path that never moves on the plan draws nothing (that is
+/// a prism).
+pub fn run_add(q: Quads, fr: const Frame, path: const vector<(float, float, float)>, section: const vector<(float, float)>,
+               mat: integer, part: integer, closed: boolean = false) {
+  n = len(path);
+  m = len(section);
+  if n < 2 || m < 3 { return; }
+  area = 0.0;
+  for j in 0..m {
+    a = section[j] ?? (0.0, 0.0);
+    b = section[(j + 1) % m ?? 0] ?? a;
+    area += a.0 * b.1 - b.0 * a.1;
+  }
+  sg = if area < 0.0 { -1.0 } else { 1.0 };
+  // each step's way on the plan, a unit; (0, 0) for a step that does not move, then its neighbour's
+  steps = if closed { n } else { n - 1 };
+  ways: vector<(float, float)> = [];
+  for i in 0..steps {
+    pa = path[i] ?? (0.0, 0.0, 0.0);
+    pb = path[(i + 1) % n ?? 0] ?? pa;
+    dx = pb.0 - pa.0;
+    dy = pb.1 - pa.1;
+    l = sqrt(dx * dx + dy * dy) ?? 0.0;
+    ways += [if l < 0.000001 { (0.0, 0.0) } else { (dx / l ?? 0.0, dy / l ?? 0.0) }];
+  }
+  for i in 1..steps { w = ways[i] ?? (0.0, 0.0); if w.0 == 0.0 && w.1 == 0.0 { ways[i] = ways[i - 1] ?? w; } }
+  for i in 0..steps - 1 {
+    k = steps - 2 - i;
+    w = ways[k] ?? (0.0, 0.0);
+    if w.0 == 0.0 && w.1 == 0.0 { ways[k] = ways[k + 1] ?? w; }
+  }
+  w0 = ways[0] ?? (0.0, 0.0);
+  if w0.0 == 0.0 && w0.1 == 0.0 { return; }
+  // each station's across: the mitre of the left of the way in and of the way out, as long as keeps
+  // the section's width square to both (held in at a turn sharper than about 156 degrees)
+  cs: vector<(float, float, float)> = [];
+  for i in 0..n {
+    win = if i > 0 { ways[i - 1] ?? w0 } else if closed { ways[steps - 1] ?? w0 } else { w0 };
+    wout = if i < steps { ways[i] ?? w0 } else { ways[steps - 1] ?? w0 };
+    mx = 0.0 - win.1 - wout.1;
+    my = win.0 + wout.0;
+    ml = sqrt(mx * mx + my * my) ?? 0.0;
+    if ml < 0.000001 { mx = 0.0 - win.1; my = win.0; ml = 1.0; }
+    mx = mx / ml ?? 0.0;
+    my = my / ml ?? 0.0;
+    c = mx * (0.0 - win.1) + my * win.0;
+    if c < 0.2 { c = 0.2; }
+    p = path[i] ?? (0.0, 0.0, 0.0);
+    for s in section {
+      cs += [frame_at(fr, p.0 + mx * s.0 / c ?? 0.0, p.1 + my * s.0 / c ?? 0.0, p.2 + s.1)];
+    }
+  }
+  for i in 0..steps {
+    i2 = (i + 1) % n ?? 0;
+    w = ways[i] ?? w0;
+    for j in 0..m {
+      j2 = (j + 1) % m ?? 0;
+      a = section[j] ?? (0.0, 0.0);
+      b = section[j2] ?? a;
+      // the section's edge faces (db, -da) out when the section runs counter-clockwise
+      oa = sg * (b.1 - a.1);
+      ob = sg * (a.0 - b.0);
+      out = frame_way(fr, 0.0 - w.1 * oa, w.0 * oa, ob);
+      c0 = cs[i * m + j] ?? (0.0, 0.0, 0.0);
+      quad_add(q, c0, cs[i2 * m + j] ?? c0, cs[i2 * m + j2] ?? c0, cs[i * m + j2] ?? c0, out, mat, part);
+    }
+  }
+  if !closed {
+    we = ways[steps - 1] ?? w0;
+    face_add(q, [for j in 0..m { cs[j] ?? (0.0, 0.0, 0.0) }], frame_way(fr, 0.0 - w0.0, 0.0 - w0.1, 0.0), mat, part);
+    face_add(q, [for j in 0..m { cs[(n - 1) * m + j] ?? (0.0, 0.0, 0.0) }], frame_way(fr, we.0, we.1, 0.0), mat, part);
+  }
+}
+
+/// A prism in frame `fr`: the polygon `plan` (the frame's (x, y), either way round, any shape that does
+/// not cross itself) from its foot up to its top — `foot` and `top` one height for every corner, or one
+/// a corner, each of them flat: a post, a pillar, a column, a chimney whose foot follows a roof.  Its
+/// sides `part`; its top `top_part` and its foot `foot_part`, each `part` when -1 and not drawn when 0
+/// (a foot standing in what it is cut into).
+pub fn prism_add(q: Quads, fr: const Frame, plan: const vector<(float, float)>, foot: const vector<float>, top: const vector<float>,
+                 mat: integer, part: integer, top_part: integer = -1, foot_part: integer = -1) {
+  m = len(plan);
+  if m < 3 || len(foot) < 1 || len(top) < 1 { return; }
+  area = 0.0;
+  for k in 0..m {
+    a = plan[k] ?? (0.0, 0.0);
+    b = plan[(k + 1) % m ?? 0] ?? a;
+    area += a.0 * b.1 - b.0 * a.1;
+  }
+  sg = if area < 0.0 { -1.0 } else { 1.0 };
+  f0 = foot[0] ?? 0.0;
+  t0 = top[0] ?? 0.0;
+  lo: vector<(float, float, float)> = [];
+  hi: vector<(float, float, float)> = [];
+  for k in 0..m {
+    p = plan[k] ?? (0.0, 0.0);
+    lo += [frame_at(fr, p.0, p.1, if len(foot) == 1 { f0 } else { foot[k] ?? f0 })];
+    hi += [frame_at(fr, p.0, p.1, if len(top) == 1 { t0 } else { top[k] ?? t0 })];
+  }
+  for k in 0..m {
+    k2 = (k + 1) % m ?? 0;
+    a = plan[k] ?? (0.0, 0.0);
+    b = plan[k2] ?? a;
+    out = frame_way(fr, sg * (b.1 - a.1), sg * (a.0 - b.0), 0.0);
+    c0 = lo[k] ?? (0.0, 0.0, 0.0);
+    quad_add(q, c0, lo[k2] ?? c0, hi[k2] ?? c0, hi[k] ?? c0, out, mat, part);
+  }
+  tp = if top_part < 0 { part } else { top_part };
+  fp = if foot_part < 0 { part } else { foot_part };
+  if tp > 0 { face_add(q, hi, (0.0, 0.0, 1.0), mat, tp); }
+  if fp > 0 { face_add(q, lo, (0.0, 0.0, -1.0), mat, fp); }
+}
+
+/// Stations evenly spaced along `path` (the frame's points) by its length on the plan, as near `pitch`
+/// apart as a whole number of spaces comes, one space at least: at both its ends and between (`ends`:
+/// a fence's posts), or each in the middle of its space (the balusters between two posts).  Each (x,
+/// y, z, ux, uy): its point, its height along the path there, and the path's way on the plan there.
+pub fn stations_along(path: const vector<(float, float, float)>, pitch: float, ends: boolean = true)
+    -> vector<(float, float, float, float, float)> {
+  out: vector<(float, float, float, float, float)> = [];
+  n = len(path);
+  if n < 2 || pitch <= 0.0 { return out; }
+  ls: vector<float> = [];
+  total = 0.0;
+  for i in 0..n - 1 {
+    a = path[i] ?? (0.0, 0.0, 0.0);
+    b = path[i + 1] ?? a;
+    l = sqrt((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1)) ?? 0.0;
+    ls += [l];
+    total += l;
+  }
+  if total < 0.000001 { return out; }
+  k = round(total / pitch ?? 1.0) as integer;
+  if k < 1 { k = 1; }
+  count = if ends { k + 1 } else { k };
+  seg = 0;
+  from = 0.0;
+  for s in 0..count {
+    d = if ends { total * (s as float) / (k as float) ?? 0.0 } else { total * ((s as float) + 0.5) / (k as float) ?? 0.0 };
+    while seg < n - 2 && d > from + (ls[seg] ?? 0.0) + 0.0000001 { from += ls[seg] ?? 0.0; seg += 1; }
+    l = ls[seg] ?? 0.0;
+    a = path[seg] ?? (0.0, 0.0, 0.0);
+    b = path[seg + 1] ?? a;
+    f = if l > 0.0 { (d - from) / l ?? 0.0 } else { 0.0 };
+    out += [(a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f, a.2 + (b.2 - a.2) * f, (b.0 - a.0) / l ?? 1.0, (b.1 - a.1) / l ?? 0.0)];
+  }
+  out
+}
+
 // The features on surface `surf` that lie in t0 .. t1, in order along it: (from, to, sill, head, the
 // rise of its arch).
 fn openings_on(f: const Features, surf: integer, t0: float, t1: float, z0: float, z1: float)

@@ -134,6 +134,45 @@ to the same profile (`feature_head`).
 - **Parts** are registered once across the libraries (today `hex_edge` takes 1–9 and `hex_draw`
   20–25 by hand).
 
+## Hundreds of kinds — what one costs
+
+The owner's aim: hundreds of different architectural details in games.  They come from the game's
+writers more than from these libraries, so what matters is what ONE kind costs to write, and whether a
+kind written carelessly can break the whole.  The invariant: **a kind says only what is particular to
+it** — its parameters, its shape in its own frame, its cuts — and whatever every kind would otherwise
+repeat is done once, by the library.
+
+What every kind repeats today (the library's nine kinds and the game's four):
+
+| Repeated | Where |
+|---|---|
+| turning its point and its way into axes along it, across it and up | every kind: `gable_coping`, `chimney_add`, `stair_point`, the game's arch and coach doors |
+| laying a polygon as quads | three routines in `hex_draw` (`face_quads`, `roof_face_quads`, `polygon_quads`); the game's arch winds each quad and picks its normal |
+| saying what a number means | `pd_d` is a depth, an overhang, an arch's rise or a window's number; two materials at most |
+| keeping the invariant | each kind alone keeps within its reach and draws nothing twice, and nothing says when it does not |
+
+**The vocabulary** (P1's solids, made concrete in `hex_edge`) — a kind builds from these and nothing else:
+
+- **`Frame`** — a detail's origin and its way on the plan; a point in it is `t` along, `n` across (to
+  the right) and `z` up.  A kind works in its frame; the library places the frame.
+- **a run** (`run_add`) — a section, any polygon in (across, up), carried along a path in the frame,
+  its sections upright and mitred where the path turns on the plan: a box, a beam, a rail, a sill, a
+  coping, a cornice, a gutter, a string course round a building, a member along an arch.  `box_add`,
+  `beam_add` and `arch_add` are runs of a rectangle.
+- **a prism** (`prism_add`) — a polygon on the plan from its foot up to its top, each corner's foot its
+  own (it follows a slope): a post, a pillar, a column, a chimney, a baluster, a downpipe.
+- **a face** (`face_add`) — any flat polygon, a hollow one too (a moulding's section closing its run).
+- **stations** (`stations_along`) — points evenly spaced along a path, as near a pitch apart as a whole
+  number of them comes: balusters, posts, dentils, crenels, the cames of leaded glass.
+
+**The check** (`hex_draw::detail_check`) — one call runs a kind, the library's or a game's, on a placed
+detail and answers what it breaks: a face reaching past the kind's reach, a face of no area, and faces
+in one place once composed.  A kind's test is that call; a game checks its own kinds with it.
+
+**Parameters** (P6) — a kind names its parameters (with a default and a range) and its materials, and
+a placed detail carries a value for each, so an editor can list them and a kind reads its own by name
+instead of borrowing `pd_d`.
+
 ## Order of work
 
 Each step keeps every house's shots byte-identical except where the census said a face was drawn
@@ -152,5 +191,8 @@ twice, and the census of every house at zero for what the step covers.
    line.  *Done.*  The shape on a pose (the coach doors' arched leaves without the game's own tops and
    picture frames) waits, and so does the fence's gate.
 5. **P5** — opening profiles; the leaded transom windows are its first user.
-6. **P6** — per-kind parameters and one walk list, when the next kind needs a third material or a new
-   walk channel; a visible change for anyone who places details (`hex_draw::Placed`).
+6. **The vocabulary** — `Frame`, runs, prisms, faces and stations in `hex_edge`; `hex_draw`'s three
+   polygon routines become `face_add`, and the library's kinds are written in it.
+7. **The check** — `detail_check`, run over every kind of the library and of the game.
+8. **P6** — named parameters and materials per kind, then one walk list and the parts registered once;
+   a visible change for anyone who places details (`hex_draw::Placed`).
