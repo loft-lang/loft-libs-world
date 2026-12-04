@@ -49,6 +49,15 @@ are equal and, in front of the wall, its roof the roof, so the main roof's eaves
 Straight segments whose ends lie outside the outline or on another segment.  Worked by hand in
 `tests/04-ridge-faces.loft`.
 
+## A roof with a thickness
+
+`roof_thickness_faces(faces, thick)` answers what a roof `thick` thick adds to its faces: each face
+again `thick` lower, facing down (`ROOF_UNDER`), and a band down from every edge no other face shares —
+the eaves, a gable end's verge, the sides of a gap — facing out (`ROOF_EDGE`).  An edge is shared when
+its middle lies on another face's edge, so faces cut at different places along one line close nothing
+between them; given the roof's faces with its details' (`roof_ridge_faces`), a valley closes nothing
+either.  Worked by hand in `tests/06-thickness.loft`.
+
 ## A roof's architectural details
 
 As a door or a window is placed on a wall and its shape follows from the wall round it, a roof's detail
