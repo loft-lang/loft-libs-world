@@ -53,3 +53,16 @@ A ladder (`ladder_kind`) goes up through the floor over it, standing flat agains
 floor's hatch, and draws its two rails (standing `LADDER_RAIL` over the hatch to hold on by), its rungs
 `LADDER_RUNG` apart, and a rail round the hatch's open sides.  Its rails and rungs are
 `PART_ITEM_CLIMB`: a walk passes them (`hex_walk::walk_stretches` is told to) and climbs instead.
+
+## A building's shell
+
+`shell_of_cells(sf, cells, unit, thick)` stands a building's outer walls on the outline of its cells
+(`cells_outlines`), their outer face on it and their thickness inside — the walls follow the outside of
+the hexes; `shell_of(sf, xs, ys, thick)` does the same for any outline.  A `Shell` holds each wall's
+surface and outward normal, and each corner's outer, inner and middle points (the middle: the floors'
+outline, so a floor's edge runs in the walls).  The details read its walls (`shell_walls`);
+`shell_wall_quads` draws a wall with the openings they cut, its inside face a material of its own;
+`shell_roof_tops` gives a wall's top under a `roof_ridge` roof, so it rises to the roof over it.
+`slab_quads` lays a floor: a slab less the holes the details opened in it (`DetailOut.do_holes`).
+The rooms are the caller's: lines it draws with `hex_edge::wall_quads`, on the hex edges or in metres.
+Worked by hand in `tests/07-shell.loft`.
