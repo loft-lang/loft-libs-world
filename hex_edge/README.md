@@ -22,9 +22,11 @@ Beside `hex_field` (cell sets and their outlines), `hex_way` (centrelines) and `
 - `collide` / `passable` / `sweep_path` / `sweep_path_from` — queries over the marked edges.
 - `edges_cut` / `edges_solid` / `edges_halfplane` — marking an edge set from a region or a
   half-plane.
-- `wall_quads` / `feature_quads` — a wall on a straight surface as something drawn: its two
-  faces round its openings, its top, its ends (square, or mitred into the next wall), the
-  openings' reveals; a door as a frame and a leaf turned open, a window as a frame, glazing
+- `wall_quads` / `feature_quads` — a wall as something drawn: its two faces round its openings,
+  its top, its ends (square, or mitred into the next wall), the openings' reveals; an opening that
+  reaches the top leaves the top open over it, so battlements are a parapet with crenels.  On a
+  straight surface, or on an arc (@FR-HE-Wall-Arc): a round tower's ring, flat in `ARC_PIECES` pieces
+  a turn, closed when it goes all the way round — worked by hand in `tests/09-round-walls.loft`; a door as a frame and a leaf turned open, a window as a frame, glazing
   bars, glass and two sills.  `Quads` names each quad's material and part (`PART_*`), never a
   picture.  Worked by hand in `tests/03-wall-quads.loft`.
 - `quad_picture` — where a face's picture lies at its corners (@FR-HE-Picture): every face lies in
