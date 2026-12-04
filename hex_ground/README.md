@@ -41,3 +41,21 @@ are cited by tag from the routines that keep them.
 half a step either way.  A view that lights each corner of a cell's fan by it gets one light where two
 faces meet, so the ground reads as one surface and not as the triangles it is drawn in.  On a plane it is
 the plane's normal exactly (`tests/02-normal.loft`).
+
+## One structure's ground
+
+For a building standing in the ground, given its outline (the outer faces of its walls, as x and y
+lists):
+
+- `ground_around(step, xs, ys, reach, z)` is flat ground at `z` over the window that holds the
+  outline and `reach` round it, a cell to spare on every side — shape it (`ground_hill`), then seat
+  the building;
+- `ground_cells_under(g, xs, ys)` are the cells to seat it on (`ground_seat`): those inside the
+  outline and those within half a step outside it.  The cells inside alone leave the outer half of
+  its walls on ground that blends away, a step down at its door;
+- `ground_triangles(g, xs, ys)` is the ground as it is drawn — each cell's six triangles — ending
+  against the outline, the triangles it crosses cut along it (`hex_roof::roof_plane_faces`), so
+  the ground meets the walls as a floor does inside; `ground_quads(q, tris, mat)` lays them into a
+  `hex_edge::Quads` as tops, walked on and pointed at.
+
+`tests/03-around.loft` works each through on a square.
