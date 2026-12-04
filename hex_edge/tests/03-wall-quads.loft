@@ -192,19 +192,20 @@ fn test_a_door_is_a_frame_and_a_leaf_that_turns_towards_the_inside() {
   n = feature_quads(shut, sf, f, door, 0.5, 9, 0.0);
   // the frame: two posts and a head, six sides each; the leaf: six
   assert(n == 24 && count_part(shut, PART_FRAME) == 18 && count_part(shut, PART_LEAF) == 6, "a door is 18 + 6 quads, got {n}");
-  // shut: between the posts (1 + 0.08 .. 2 - 0.08), on the - face (y = 0.25) and LEAF_THICK
-  // into the wall, from the floor to under the head (2.1 - 0.08)
+  // shut: between the posts (1 + 0.08 .. 2 - 0.08) with LEAF_PLAY (0.005) each side, on the - face
+  // (y = 0.25) and LEAF_THICK into the wall, from the floor to under the head (2.1 - 0.08), the play
+  // clear of both: 1.085 .. 1.915, 0.005 .. 2.015
   l = bounds(shut, PART_LEAF);
-  assert(near(l.0, 1.08) && near(l.3, 1.92), "the shut leaf spans between the posts");
+  assert(near(l.0, 1.085) && near(l.3, 1.915), "the shut leaf spans between the posts, clear of them");
   assert(near(l.1, 0.25 - LEAF_THICK) && near(l.4, 0.25), "the shut leaf lies flush with the - face");
-  assert(near(l.2, 0.0) && near(l.5, 2.02), "the leaf stands from the floor to the head");
-  // open a quarter turn: about its edge at (1.08, 0.25) towards the - side (north), its width
-  // 2 - 2 x 0.08 = 0.84 now along y, its thickness along x
+  assert(near(l.2, 0.005) && near(l.5, 2.015), "the leaf stands from over the floor to under the head");
+  // open a quarter turn: about its edge at (1.085, 0.25) towards the - side (north), its width
+  // 2 - 2 x 0.085 = 0.83 now along y, its thickness along x
   open = quads_new();
   _ = feature_quads(open, sf, f, door, 0.5, 9, 1.0);
   o = bounds(open, PART_LEAF);
-  assert(near(o.0, 1.08) && near(o.3, 1.08 + LEAF_THICK), "the open leaf stands at its hinge, its thickness into the opening");
-  assert(near(o.1, 0.25) && near(o.4, 0.25 + 0.84), "the open leaf reaches 0.84 into the room");
+  assert(near(o.0, 1.085) && near(o.3, 1.085 + LEAF_THICK), "the open leaf stands at its hinge, its thickness into the opening");
+  assert(near(o.1, 0.25) && near(o.4, 0.25 + 0.83), "the open leaf reaches 0.83 into the room");
   for i in 0..open.qd_n {
     if (open.qd_part[i] ?? 0) == PART_LEAF { assert((open.qd_mat[i] ?? 0) == 3, "the leaf is of the feature's material"); }
     if (open.qd_part[i] ?? 0) == PART_FRAME { assert((open.qd_mat[i] ?? 0) == 9, "the frame is of the frame's material"); }
@@ -212,18 +213,18 @@ fn test_a_door_is_a_frame_and_a_leaf_that_turns_towards_the_inside() {
 }
 
 fn test_a_door_s_leaf_is_answered_as_it_is_hung() {
-  // the same door (1 .. 2 on the south wall, y = 0, its - side north, 0.5 thick): hinged at the first
-  // post's inner edge on the - face, (1.08, 0.25); shut along +x, 0.84 wide, from 0 to under the head
-  // (2.02).  A window has a leaf of nothing; so does a feature out of range.
+  // the same door (1 .. 2 on the south wall, y = 0, its - side north, 0.5 thick): hinged LEAF_PLAY
+  // (0.005) off the first post's inner edge on the - face, (1.085, 0.25); shut along +x, 0.83 wide, from
+  // 0.005 to 0.005 under the head (2.015).  A window has a leaf of nothing; so does a feature out of range.
   sf = south_wall();
   f = features_new();
   door = feature_add(f, 1, 1.0, 2.0, 0.0, 2.1, FEAT_DOOR, 3);
   (hx, hy, ux, uy, w, z0, z1) = feature_leaf(sf, f, door, 0.5);
-  assert(near(hx, 1.08) && near(hy, 0.25), "hinged at (1.08, 0.25), got ({hx}, {hy})");
+  assert(near(hx, 1.085) && near(hy, 0.25), "hinged at (1.085, 0.25), got ({hx}, {hy})");
   assert(near(ux, 1.0) && near(uy, 0.0), "shut along +x, got ({ux}, {uy})");
-  assert(near(w, 0.84) && near(z0, 0.0) && near(z1, 2.02), "0.84 wide, 0 .. 2.02 high, got {w}, {z0} .. {z1}");
+  assert(near(w, 0.83) && near(z0, 0.005) && near(z1, 2.015), "0.83 wide, 0.005 .. 2.015 high, got {w}, {z0} .. {z1}");
   // what feature_quads draws, turned a quarter, is that leaf turned about that hinge: its far edge
-  // at the hinge plus 0.84 north
+  // at the hinge plus 0.83 north
   open = quads_new();
   _ = feature_quads(open, sf, f, door, 0.5, 9, 1.0);
   o = bounds(open, PART_LEAF);

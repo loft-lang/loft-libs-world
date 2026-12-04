@@ -914,6 +914,10 @@ pub const PART_BAR    = 9;
 pub const FRAME_WIDTH = 0.08;
 /// How thick a door's leaf is.
 pub const LEAF_THICK  = 0.05;
+/// The play a door's leaf keeps all round, from its posts, its head and its sill: two pieces never
+/// take one place, and a leaf that touched its frame would take the face between them — which moves
+/// with it, so no composing (`quads_compose`) can take it away.  More than that composing's 2 mm.
+pub const LEAF_PLAY   = 0.005;
 /// How thick a window's frame and glazing bars are, through the wall.
 pub const SASH_DEPTH  = 0.12;
 /// How wide a glazing bar is.
@@ -1032,6 +1036,7 @@ struct FacePlane {
   fp_i:    integer,
   fp_same: boolean,
   fp_axis: integer,
+  fp_n:    (float, float, float),
 }
 
 // Quad i's distinct corners (a triangle's last corner twice counts once).
@@ -1106,11 +1111,9 @@ fn flat_clip(f: const vector<(float, float)>, by: const vector<(float, float)>) 
   cur
 }
 
-/// Every pair of faces of `q` in one place: in one plane — their planes within `near` of each other
-/// (metres for metre corners; a depth buffer cannot tell two faces that close apart either) — and
-/// sharing more than `least` of its area.  Faces that only meet along an edge share none.  A
-/// composition with none of these draws nothing twice.
-pub fn quads_overlaps(q: const Quads, near: float = 0.002, least: float = 0.0001) -> vector<Overlap> {
+// Every face of q with its plane (`FacePlane`), by plane: the normal's key, and along it by how far out,
+// so the faces near one plane lie together.
+fn face_planes(q: const Quads) -> vector<FacePlane> {
   planes: vector<FacePlane> = [];
   for i in 0..q.qd_n {
     c = quad_corners(q, i);
@@ -1132,11 +1135,20 @@ pub fn quads_overlaps(q: const Quads, near: float = 0.002, least: float = 0.0001
     p0 = c[0]!;
     ax = if nx >= ny && nx >= nz && nx >= 0.0 - ny && nx >= 0.0 - nz { 0 } else if ny * ny >= nz * nz { 1 } else { 2 };
     planes += [FacePlane { fp_key: "{round(nx * 1000.0) as integer ?? 0},{round(ny * 1000.0) as integer ?? 0},{round(nz * 1000.0) as integer ?? 0}",
-                           fp_d: nx * p0.0 + ny * p0.1 + nz * p0.2, fp_i: i, fp_same: same, fp_axis: ax }];
+                           fp_d: nx * p0.0 + ny * p0.1 + nz * p0.2, fp_i: i, fp_same: same, fp_axis: ax, fp_n: (nx, ny, nz) }];
   }
   // by plane: the normal's key, and along it by how far out, so the faces near one plane lie together
   planes.sort_by(fn(f: FacePlane) -> float { f.fp_d });
   planes.sort_by(fn(f: FacePlane) -> text { f.fp_key });
+  planes
+}
+
+/// Every pair of faces of `q` in one place: in one plane — their planes within `near` of each other
+/// (metres for metre corners; a depth buffer cannot tell two faces that close apart either) — and
+/// sharing more than `least` of its area.  Faces that only meet along an edge share none.  A
+/// composition with none of these draws nothing twice.
+pub fn quads_overlaps(q: const Quads, near: float = 0.002, least: float = 0.0001) -> vector<Overlap> {
+  planes = face_planes(q);
   out: vector<Overlap> = [];
   for a in 0..len(planes) {
     pa = planes[a]!;
@@ -1150,6 +1162,133 @@ pub fn quads_overlaps(q: const Quads, near: float = 0.002, least: float = 0.0001
       if flat_apart(fa, fb) { continue; }
       ar = flat_area(flat_clip(fb, fa));
       if ar > least { out += [Overlap { ov_a: pa.fp_i, ov_b: pb.fp_i, ov_area: ar, ov_same: pa.fp_same == pb.fp_same }]; }
+    }
+  }
+  out
+}
+
+// The part of polygon `f` on one side of the line from e0 to e1: its left (`left`), else its right.
+fn half_clip(f: const vector<(float, float)>, e0: (float, float), e1: (float, float), left: boolean) -> vector<(float, float)> {
+  out: vector<(float, float)> = [];
+  for j in 0..len(f) {
+    p = f[j]!;
+    r = f[(j + 1) % len(f) ?? 0]!;
+    sp = (e1.0 - e0.0) * (p.1 - e0.1) - (e1.1 - e0.1) * (p.0 - e0.0);
+    sr = (e1.0 - e0.0) * (r.1 - e0.1) - (e1.1 - e0.1) * (r.0 - e0.0);
+    kp = if left { sp >= 0.0 } else { sp <= 0.0 };
+    kr = if left { sr >= 0.0 } else { sr <= 0.0 };
+    if kp { out += [p]; }
+    if kp != kr {
+      t = sp / (sp - sr) ?? 0.0;
+      out += [(p.0 + (r.0 - p.0) * t, p.1 + (r.1 - p.1) * t)];
+    }
+  }
+  out
+}
+
+// A convex polygon on a plane, anticlockwise.
+struct FlatPiece {
+  fl: vector<(float, float)>,
+}
+
+// What of convex polygon `f` lies outside convex polygon `by` (both anticlockwise), as convex pieces:
+// the part of it right of each of `by`'s edges in turn, the rest going on to the next edge.
+fn flat_less(f: const vector<(float, float)>, by: const vector<(float, float)>) -> vector<FlatPiece> {
+  out: vector<FlatPiece> = [];
+  rem = f;
+  for k in 0..len(by) {
+    e0 = by[k]!;
+    e1 = by[(k + 1) % len(by) ?? 0]!;
+    outside = half_clip(rem, e0, e1, false);
+    if len(outside) >= 3 && flat_area(outside) > 0.00000001 { out += [FlatPiece { fl: outside }]; }
+    rem = half_clip(rem, e0, e1, true);
+    if len(rem) < 3 || flat_area(rem) <= 0.00000001 { return out; }
+  }
+  out
+}
+
+// Whether part `p` is one of `ps`.
+fn part_of(p: integer, ps: const vector<integer>) -> boolean {
+  for x in ps { if x == p { return true; } }
+  false
+}
+
+// The faces of q back to back with face i: their numbers.
+struct Against {
+  ag: vector<integer>,
+}
+
+/// `q` composed: every face less what it shares with a face lying back to back on it — two pieces
+/// touching, the faces between them inside the whole, which are not drawn (owner, 2026-12-04: the
+/// inside faces optimised away).  Both faces lose what they share, each measured against the other as
+/// it was given.  A face of a part in `clear` (glass: seen through) takes nothing away and loses
+/// nothing; faces over each other, facing the same way, are left as they are — a piece reaching into
+/// another, which its producer cuts (`quads_overlaps` finds them).  A face with nothing against it is
+/// copied as it is; one that loses part is answered as convex pieces of its plane, of its material and
+/// part.  Answers new quads.
+pub fn quads_compose(q: const Quads, clear: const vector<integer> = [PART_GLASS], near: float = 0.002) -> Quads {
+  planes = face_planes(q);
+  at: vector<integer> = [for _ in 0..q.qd_n { -1 }];
+  for k in 0..len(planes) { at[planes[k].fp_i] = k; }
+  against: vector<Against> = [for _ in 0..q.qd_n { Against { ag: [] } }];
+  for a in 0..len(planes) {
+    pa = planes[a]!;
+    if part_of(q.qd_part[pa.fp_i] ?? 0, clear) { continue; }
+    fa = face_flat(quad_corners(q, pa.fp_i), pa.fp_axis);
+    for b in a + 1..len(planes) {
+      pb = planes[b]!;
+      if pb.fp_key != pa.fp_key || pb.fp_d - pa.fp_d > near { break; }
+      if pb.fp_same == pa.fp_same || part_of(q.qd_part[pb.fp_i] ?? 0, clear) { continue; }
+      fb = face_flat(quad_corners(q, pb.fp_i), pa.fp_axis);
+      if flat_apart(fa, fb) { continue; }
+      if flat_area(flat_clip(fb, fa)) <= 0.00000001 { continue; }
+      against[pa.fp_i].ag += [pb.fp_i];
+      against[pb.fp_i].ag += [pa.fp_i];
+    }
+  }
+  out = quads_new();
+  for i in 0..q.qd_n {
+    cut = against[i].ag;
+    k = at[i] ?? -1;
+    if len(cut) == 0 || k < 0 {
+      out.qd_xyz += [for c in 0..12 { q.qd_xyz[i * 12 + c] ?? 0.0 }];
+      out.qd_mat += [q.qd_mat[i] ?? 0];
+      out.qd_part += [q.qd_part[i] ?? 0];
+      out.qd_n = out.qd_n + 1;
+      continue;
+    }
+    pl = planes[k]!;
+    pieces: vector<FlatPiece> = [FlatPiece { fl: face_flat(quad_corners(q, i), pl.fp_axis) }];
+    for j in cut {
+      by = face_flat(quad_corners(q, j), pl.fp_axis);
+      next: vector<FlatPiece> = [];
+      for pc in pieces { next += flat_less(pc.fl, by); }
+      pieces = next;
+    }
+    // back on the face's plane: the coordinate its normal is most along, from the plane
+    (nx, ny, nz) = pl.fp_n;
+    d = pl.fp_d;
+    lift = fn(u: (float, float)) -> (float, float, float) {
+      if pl.fp_axis == 0 { ((d - ny * u.0 - nz * u.1) / nx ?? 0.0, u.0, u.1) }
+      else if pl.fp_axis == 1 { (u.1, (d - nx * u.1 - nz * u.0) / ny ?? 0.0, u.0) }
+      else { (u.0, u.1, (d - nx * u.0 - ny * u.1) / nz ?? 0.0) }
+    };
+    sg = if pl.fp_same { 1.0 } else { -1.0 };
+    facing = (nx * sg, ny * sg, nz * sg);
+    m = q.qd_mat[i] ?? 0;
+    pt = q.qd_part[i] ?? 0;
+    for pc in pieces {
+      v = pc.fl;
+      // a fan of quads from its first corner, a triangle (its last corner twice) to end an odd one
+      j = 1;
+      while j + 1 < len(v) {
+        a3 = lift(v[0]!);
+        b3 = lift(v[j]!);
+        c3 = lift(v[j + 1]!);
+        d3 = if j + 2 < len(v) { lift(v[j + 2]!) } else { c3 };
+        quad_add(out, a3, b3, c3, d3, facing, m, pt);
+        j += 2;
+      }
     }
   }
   out
@@ -1460,9 +1599,10 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
 
 // @FR-HE-Leaf: a door's leaf turns about one hinge, towards its wall's - side
 /// Door `i`'s leaf, for a wall `thick` across, as `feature_quads` hangs it: shut, it lies between the
-/// frame's posts flush with the wall's - face, and it turns about its edge at the first post, there on
-/// that face.  Answers that hinge (x, y), the leaf's direction shut (a unit vector from the hinge across
-/// the opening), its width, and its foot and head (z).  It opens towards the - side: anticlockwise seen
+/// frame's posts flush with the wall's - face, `LEAF_PLAY` clear of the posts, the head and the sill,
+/// and it turns about its edge at the first post, there on that face.  Answers that hinge (x, y), the
+/// leaf's direction shut (a unit vector from the hinge across the opening), its width, and its foot and
+/// head (z).  It opens towards the - side: anticlockwise seen
 /// from above, a quarter turn standing it square to the wall — what a caller poses it by (a hinge
 /// joint, `hex_body`) and stops a body against.  All zero for a feature on a surface that is not
 /// straight.
@@ -1479,8 +1619,9 @@ pub fn feature_leaf(sf: const Surfaces, f: const Features, i: integer, thick: fl
   b = f.fe_s1[i] ?? 0.0;
   if a > b { (a, b) = (b, a); }
   fw = FRAME_WIDTH;
-  hinge = frame_point(c * nx, c * ny, ux, uy, a + fw, 0.0 - thick * 0.5, 0.0);
-  (hinge.0, hinge.1, ux, uy, b - a - fw * 2.0, f.fe_z0[i] ?? 0.0, (f.fe_z1[i] ?? 0.0) - fw)
+  pl = LEAF_PLAY;
+  hinge = frame_point(c * nx, c * ny, ux, uy, a + fw + pl, 0.0 - thick * 0.5, 0.0);
+  (hinge.0, hinge.1, ux, uy, b - a - (fw + pl) * 2.0, (f.fe_z0[i] ?? 0.0) + pl, (f.fe_z1[i] ?? 0.0) - fw - pl)
 }
 
 /// Feature `i` as something that stands in its opening, for a wall `thick` across: a door

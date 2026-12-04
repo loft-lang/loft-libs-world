@@ -196,7 +196,9 @@ pub const LEAF_OPEN = 0.25;
 /// wide from `lf_z0` up to `lf_z1`, `lf_thick` thick to the right of its way; where it stands now
 /// (`lf_value`, turns open) and where it swings to (`lf_to`).  A leaf of `lf_hand` -1 is its mirror:
 /// it turns clockwise, its thickness to the left of its way — the second leaf of a pair, hinged at the
-/// far post and shut back along the wall towards the first.
+/// far post and shut back along the wall towards the first.  It is drawn `lf_play` clear of its frame
+/// and of a second leaf (`hex_edge::LEAF_PLAY`), and a walk meets it over that play too: a body cannot
+/// pass a gap of millimetres, and meeting two leaves' ends apart would push it sideways off them.
 pub struct Leaf {
   pub lf_rig:   hex_body::Rig,
   pub lf_hx:    float,
@@ -210,17 +212,20 @@ pub struct Leaf {
   pub lf_value: float,
   pub lf_to:    float,
   pub lf_hand:  float,
+  pub lf_play:  float,
 }
 
 /// A door's leaf as `hex_edge::feature_leaf` answers it — (hinge x, hinge y, the wall's unit way x and y,
 /// width, z0, z1) — `thick` thick, of material `mat`, shut; turning anticlockwise (`hand` 1) or, its
-/// mirror, clockwise (-1).
-pub fn leaf_of(fl: (float, float, float, float, float, float, float), thick: float, mat: integer, hand: float = 1.0) -> Leaf {
+/// mirror, clockwise (-1); `play` clear of what is round it at either end.
+pub fn leaf_of(fl: (float, float, float, float, float, float, float), thick: float, mat: integer, hand: float = 1.0,
+               play: float = hex_edge::LEAF_PLAY) -> Leaf {
   (hx, hy, ux, uy, width, z0, z1) = fl;
   dir = uy.atan2(ux) / (2.0 * PI) ?? 0.0;
   rig = hex_body::rig_bone(hex_body::rig_bone(hex_body::rig_new(), -1, 0.0, 0.0, 0.0, dir, dir), 0, 0.0, 0.0, width, 0.0, LEAF_OPEN);
   Leaf { lf_rig: rig, lf_hx: hx, lf_hy: hy, lf_dir: dir, lf_width: width, lf_z0: z0, lf_z1: z1,
-         lf_thick: thick, lf_mat: mat, lf_value: 0.0, lf_to: 0.0, lf_hand: if hand < 0.0 { -1.0 } else { 1.0 } }
+         lf_thick: thick, lf_mat: mat, lf_value: 0.0, lf_to: 0.0, lf_hand: if hand < 0.0 { -1.0 } else { 1.0 },
+         lf_play: play }
 }
 
 /// The leaf stood `v` turns open, and left there (its joint's limits keep `v` in them).
@@ -236,13 +241,15 @@ pub fn leaf_ends(l: const Leaf, v: float) -> (float, float, float, float) {
   (l.lf_hx + sg.0, l.lf_hy + sg.1, l.lf_hx + sg.2, l.lf_hy + sg.3)
 }
 
-/// The leaf at `v` as a walking body meets it: the line down its middle.
+/// The leaf at `v` as a walking body meets it: the line down its middle, on over its play at both ends.
 pub fn leaf_stretch(l: const Leaf, v: float) -> Stretch {
   (x0, y0, x1, y1) = leaf_ends(l, v);
   lx = (x1 - x0) / l.lf_width ?? 1.0;
   ly = (y1 - y0) / l.lf_width ?? 0.0;
   h = l.lf_thick * 0.5 * l.lf_hand;
-  Stretch { sr_ax: x0 + ly * h, sr_ay: y0 - lx * h, sr_bx: x1 + ly * h, sr_by: y1 - lx * h, sr_z0: l.lf_z0, sr_z1: l.lf_z1 }
+  p = l.lf_play;
+  Stretch { sr_ax: x0 + ly * h - lx * p, sr_ay: y0 - lx * h - ly * p, sr_bx: x1 + ly * h + lx * p, sr_by: y1 - lx * h + ly * p,
+            sr_z0: l.lf_z0, sr_z1: l.lf_z1 }
 }
 
 /// Whether the body at (x, y), its feet at `feet`, stands clear of the leaf at `v`.

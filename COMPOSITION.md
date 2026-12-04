@@ -34,9 +34,9 @@ touching, each drawing the face between them) or **over each other** (a piece re
 A composition is correct when it answers none.  The game's census (`TW_OVERLAPS=1 ./house.sh <house>`)
 lists them by what the two faces are.
 
-## What breaks it today
+## What broke it — the census before composing
 
-Measured 2026-12-04 with the census: house 8 of Orbury 256 pairs (32 kinds), house 4 224 (16), the
+Measured 2026-12-04, before steps 2–4: house 8 of Orbury 256 pairs (32 kinds), house 4 224 (16), the
 second house 503 (34).  Every kind comes from one of two mechanisms.
 
 **1. Every routine draws its pieces closed, and puts them flush against their neighbours** (back to
@@ -83,7 +83,8 @@ about neighbours, so no routine has to:
 
 - a face lying back to back on another solid's face loses the area they share, and so does that one
   (the general form of what `quads_overlaps` measures: per plane, a face less the faces against it —
-  convex pieces less convex pieces, answered as convex pieces);
+  convex pieces less convex pieces, answered as convex pieces; `hex_edge::quads_compose` does this on
+  faces today);
 - a face lying over another solid's face, facing the same way, is a piece reaching into another: an
   error, reported with the two producers, and not drawn over — the cure is P3 at the producer;
 - see-through faces (glass) take nothing away from what is behind them.
@@ -107,7 +108,10 @@ A leaf, a gate, a shutter, a hatch: its SHAPE is solids in its own frame — any
 arched one, a glazed one, a gate of bars — and its POSE is `hex_body`'s rig (a hinge, a turn, its
 hand).  `hex_walk` moves the pose and meets the piece's line; drawing places the shape at the pose.
 It keeps `LEAF_PLAY` (a few millimetres) from its frame, the floor and a second leaf, so the static
-pieces round it compose once, whatever its pose.  The coach doors' arched leaves are this with their
+pieces round it compose once, whatever its pose.  The play is the drawing's, not the walk's: a body
+cannot pass a gap of millimetres, so the walk meets the leaf's line on over its play — two leaves' lines
+overlap, and a body walking into the pair never meets the round end of either, which would push it
+sideways along them.  The coach doors' arched leaves are this with their
 shape the game's — today they need a list of tops and a picture frame threaded through the game's
 drawing (tile-world-game `leaves_draw`), which P4 removes.
 
@@ -135,12 +139,18 @@ to the same profile (`feature_head`).
 Each step keeps every house's shots byte-identical except where the census said a face was drawn
 twice, and the census of every house at zero for what the step covers.
 
-1. **The guard** — `quads_overlaps` and the census.  *Done (PR #71).*
-2. **P3 for the over-each-other kinds** — the slabs to the walls' inner faces, the gable's roof cut,
-   the inner walls' junctions.  Small, at the producers; the census's second table goes to zero.
-3. **P1 + P2** — solids and `compose`, `hex_edge` first (box, beam, prism, wall), the details moved
-   onto them one kind at a time; the census's first table goes to zero.
-4. **P4** — moving pieces as shape on pose with play; the leaves first, then the fence's gate.
+1. **The guard** — `quads_overlaps` and the census.  *Done.*
+2. **P3 for the over-each-other kinds** — cut at the producers: a floor is a slab over the walls'
+   inner outline (the caller gives `slab_quads` `sh_inner`), a gable's coping stops at its kneeler and
+   its saddle.  *Done for every kind the census finds in the 21 houses of Orbury and the second house.*
+3. **P2 on faces** — `quads_compose`: every face less what it shares with a face back to back with it,
+   glass exempt, an untouched face copied as it was.  A drawing composes its static pieces once and
+   each moving piece on its own.  *Done; the census reads 0 on every house.*  P1 (solids, and the
+   separating-axis check for pieces crossing out of one plane) waits for its first case.
+4. **P4** — the play: `LEAF_PLAY` between a leaf and its frame, the floor and a second leaf, and the
+   walk meets a leaf over its play (`hex_walk::Leaf.lf_play`), so a pair of leaves stops a body as one
+   line.  *Done.*  The shape on a pose (the coach doors' arched leaves without the game's own tops and
+   picture frames) waits, and so does the fence's gate.
 5. **P5** — opening profiles; the leaded transom windows are its first user.
 6. **P6** — per-kind parameters and one walk list, when the next kind needs a third material or a new
    walk channel; a visible change for anyone who places details (`hex_draw::Placed`).

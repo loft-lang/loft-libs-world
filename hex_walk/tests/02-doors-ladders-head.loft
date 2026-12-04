@@ -81,11 +81,12 @@ fn mirrored() -> Place {
 fn test_a_leaf_hung_on_the_right_is_the_mirror_of_one_hung_on_the_left() {
   // the doorway's leaf mirrored across x = 0: hinged at (0.5, 1), shut along -x, turning clockwise — so
   // still into the north — its thickness to the left of its way, south, so the walk meets the same line
-  // y = 0.975.  Every walk of the leaf's tests mirrored answers the same, mirrored.
+  // y = 0.975, on over its play (0.005) at both ends.  Every walk of the leaf's tests mirrored answers
+  // the same, mirrored.
   w = walker_new();
   pl = mirrored();
   k = leaf_stretch(pl.pl_leaves[0]!, 0.0);
-  assert(near(k.sr_ay, 0.975) && near(k.sr_by, 0.975) && near(k.sr_ax, 0.5) && near(k.sr_bx, -0.5), "its line from (0.5, 0.975) to (-0.5, 0.975): ({k.sr_ax}, {k.sr_ay}), ({k.sr_bx}, {k.sr_by})");
+  assert(near(k.sr_ay, 0.975) && near(k.sr_by, 0.975) && near(k.sr_ax, 0.505) && near(k.sr_bx, -0.505), "its line from (0.505, 0.975) to (-0.505, 0.975): ({k.sr_ax}, {k.sr_ay}), ({k.sr_bx}, {k.sr_by})");
   // walked into from the south it swings open and the body walks on through
   b = body_new(0.0, 0.0, 0.0, 0.0);
   for _ in 0..30 { _m = walk_step(w, pl, b, 1.0, DT, flat); }
@@ -116,6 +117,23 @@ fn test_a_leaf_hung_on_the_right_is_the_mirror_of_one_hung_on_the_left() {
     if y < lo_y { lo_y = y; } if y > hi_y { hi_y = y; }
   }
   assert(near(lo_x, 0.45) && near(hi_x, 0.5) && near(lo_y, 1.0) && near(hi_y, 2.0), "drawn x 0.45 .. 0.5, y 1 .. 2: {lo_x} .. {hi_x}, {lo_y} .. {hi_y}");
+}
+
+fn test_a_pair_of_leaves_shut_with_play_between_them_stops_a_body_straight() {
+  // a doorway from x = -1 to 1 closed by a pair, as hex_edge draws one: each 0.9925 wide (the 2 less
+  // their play, 0.005, at the posts and between them, halved), the first hinged at (-0.995, 1) and
+  // shut along +x to -0.0025, its mirror hinged at (0.995, 1) and shut along -x to 0.0025 — 5 mm
+  // apart.  Walked into from the north, 0.001 east of the middle, neither can turn shut further, so
+  // the body stops a radius off their line y = 0.975, at 1.175, where it walked: the walk meets each
+  // over its play, so the two lines overlap and a body never meets the end of either
+  w = walker_new();
+  pl = place_new([wall(-3.0, 1.0, -1.0, 1.0), wall(1.0, 1.0, 3.0, 1.0)]);
+  pl.pl_leaves += [leaf_of((-0.995, 1.0, 1.0, 0.0, 0.9925, 0.0, 2.2), 0.05, 7)];
+  pl.pl_leaves += [leaf_of((0.995, 1.0, -1.0, 0.0, 0.9925, 0.0, 2.2), 0.05, 7, -1.0)];
+  b = body_new(0.001, 2.0, 0.0, 180.0);
+  for _ in 0..90 { _m = walk_step(w, pl, b, 1.0, DT, flat); }
+  assert(near(pl.pl_leaves[0].lf_value, 0.0) && near(pl.pl_leaves[1].lf_value, 0.0), "both stay shut: {pl.pl_leaves[0].lf_value}, {pl.pl_leaves[1].lf_value}");
+  assert(near(b.bd_y, 1.175) && near(b.bd_x, 0.001), "stopped at (0.001, 1.175), not pushed along: ({b.bd_x}, {b.bd_y})");
 }
 
 fn test_walking_into_a_ladder_climbs_it_and_away_from_it_climbs_down() {
@@ -173,6 +191,7 @@ fn main() {
   test_a_leaf_walked_into_from_behind_swings_open_and_from_in_front_stops_the_body();
   test_a_pull_swings_the_leaf_towards_the_body_and_it_stops_against_it();
   test_a_leaf_hung_on_the_right_is_the_mirror_of_one_hung_on_the_left();
+  test_a_pair_of_leaves_shut_with_play_between_them_stops_a_body_straight();
   test_walking_into_a_ladder_climbs_it_and_away_from_it_climbs_down();
   test_the_head_turns_the_body_once_it_has_turned_as_far_as_a_neck_goes();
   test_the_head_settles_straight_ahead_as_the_body_moves();
