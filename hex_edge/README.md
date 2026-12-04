@@ -33,9 +33,10 @@ Beside `hex_field` (cell sets and their outlines), `hex_way` (centrelines) and `
   that turns (a door's leaf) lays its own over its faces with `quads_lay`, and its picture turns with
   it.  A face is added with `quad_add` and copied, picture and all, with `quad_copy`; how the frame is
   kept is the library's.  Worked by hand in `tests/07-pictures.loft`.
-- `tile_add` — a drawing as a solid (@FR-HE-Tile): each pixel's cover (`tile_cover` from a scene
-  picture's clear colour, `tile_cover_alpha` from an image's alpha) pushed through a thickness, at
-  any number of pixels and any size.  A whole pixel is its square, so hard pixel art keeps its steps;
+- `tile_add` — a drawing as a solid (@FR-HE-Tile): each pixel's cover pushed through a thickness, at
+  any number of pixels and any size.  The drawing is a standard PNG as its designer saved it —
+  `tile_cover_alpha` over its alpha (`imaging::png`, each pixel's `a`) — or, where a small machine
+  ships a reduced picture, `tile_cover` from that picture's clear colour.  A whole pixel is its square, so hard pixel art keeps its steps;
   a pixel covered in part is cut by a straight line, so a soft, anti-aliased edge becomes the slope or
   curve it draws.  A ladder, a railing, a gable's outline or a wall with its openings is drawn, not
   coded.  Worked by hand in `tests/08-tiles.loft`.
