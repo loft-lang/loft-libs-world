@@ -2142,50 +2142,123 @@ fn top_cuts(tops: const vector<float>, a: float, b: float) -> vector<float> {
   out
 }
 
+/// How many flat pieces a wall on an arc is drawn in, all the way round: every piece's ends lie at a
+/// whole number of turns / ARC_PIECES, so two walls on one circle (a tower's ring and its battlements)
+/// and the two faces of one wall break at the same angles.
+pub const ARC_PIECES = 48;
+
+// The line a wall stands on: a straight surface's (origin, way along) or an arc's (centre, radius).
+// Measured along as `surf_param` measures it: on an arc, the angle times the radius, -πr .. πr.
+struct WallLine {
+  wl_arc: boolean,
+  wl_ox: float,
+  wl_oy: float,
+  wl_ux: float,
+  wl_uy: float,
+  wl_r: float
+}
+
+fn wall_line(sf: const Surfaces, surf: integer) -> WallLine {
+  a = sf.sf_a[surf] ?? 0.0;
+  b = sf.sf_b[surf] ?? 0.0;
+  c = sf.sf_c[surf] ?? 0.0;
+  if (sf.sf_kind[surf] ?? 0) == 1 {
+    return WallLine { wl_arc: false, wl_ox: c * a, wl_oy: c * b, wl_ux: 0.0 - b, wl_uy: a, wl_r: 0.0 };
+  }
+  WallLine { wl_arc: true, wl_ox: a, wl_oy: b, wl_ux: 0.0, wl_uy: 0.0, wl_r: c }
+}
+
+// The point t along the line, n across it (+ the surface's normal side), at height z.
+fn wl_point(g: const WallLine, t: float, n: float, z: float) -> (float, float, float) {
+  if !g.wl_arc { return frame_point(g.wl_ox, g.wl_oy, g.wl_ux, g.wl_uy, t, n, z); }
+  an = t / g.wl_r ?? 0.0;
+  rad = g.wl_r + n;
+  (g.wl_ox + rad * cos(an), g.wl_oy + rad * sin(an), z)
+}
+
+// The way along the line at t (a unit vector on the plan); its normal is to the right of it.
+fn wl_way(g: const WallLine, t: float) -> (float, float) {
+  if !g.wl_arc { return (g.wl_ux, g.wl_uy); }
+  an = t / g.wl_r ?? 0.0;
+  (0.0 - sin(an), cos(an))
+}
+
+// a to b along the line, cut where an arc's pieces end ([a, b] on a straight line).
+fn wl_cuts(g: const WallLine, a: float, b: float) -> vector<float> {
+  out: vector<float> = [a];
+  if g.wl_arc && b > a {
+    step = 2.0 * PI * g.wl_r / (ARC_PIECES as float);
+    k = floor(a / step ?? 0.0) as integer + 1;
+    for _ in 0..ARC_PIECES * 2 {
+      t = (k as float) * step;
+      if t >= b - 0.000001 { break; }
+      if t > a + 0.000001 { out += [t]; }
+      k += 1;
+    }
+  }
+  out += [b];
+  out
+}
+
+// A quad between t = a and b on the line, from (na, za0)..(na, za1) at a to the same at b: a face's
+// strip (`n` one value) or a top or a sill (n from one side to the other); facing `out`.
+fn wl_quad(q: Quads, g: const WallLine, p0: (float, float, float), p1: (float, float, float), p2: (float, float, float),
+           p3: (float, float, float), out: (float, float, float), mat: integer, part: integer) {
+  quad_add(q, wl_point(g, p0.0, p0.1, p0.2), wl_point(g, p1.0, p1.1, p1.2), wl_point(g, p2.0, p2.1, p2.2),
+           wl_point(g, p3.0, p3.1, p3.2), out, mat, part);
+}
+
+// The face's way out at t on side `n` (its sign): the normal there, or its opposite.
+fn wl_out(g: const WallLine, t: float, side: float) -> (float, float, float) {
+  (wx, wy) = wl_way(g, t);
+  (wy * side, 0.0 - wx * side, 0.0)
+}
+
 // A face's strip from its foot up to the wall's top, from a to b along it, on its side `n` across: its
 // foot `zb` — at a and at b, straight between (over an arch's piece) — and cut where the top bends, so
 // each piece is flat.
-fn strip_up(q: Quads, ox: float, oy: float, ux: float, uy: float, a: float, b: float, n: float, zb: (float, float),
-            tops: const vector<float>, z1: float, out: (float, float, float), mat: integer) {
+fn strip_up(q: Quads, g: const WallLine, a: float, b: float, n: float, zb: (float, float),
+            tops: const vector<float>, z1: float, side: float, mat: integer) {
   cuts = top_cuts(tops, a, b);
   for k in 0..len(cuts) - 1 {
     p = cuts[k] ?? a;
     r = cuts[k + 1] ?? b;
     zp = zb.0 + (zb.1 - zb.0) * (p - a) / (b - a) ?? zb.0;
     zr = zb.0 + (zb.1 - zb.0) * (r - a) / (b - a) ?? zb.1;
-    quad_add(q, frame_point(ox, oy, ux, uy, p, n, zp), frame_point(ox, oy, ux, uy, r, n, zr),
-             frame_point(ox, oy, ux, uy, r, n, top_at(tops, r, z1)), frame_point(ox, oy, ux, uy, p, n, top_at(tops, p, z1)),
-             out, mat, PART_FACE);
+    wl_quad(q, g, (p, n, zp), (r, n, zr), (r, n, top_at(tops, r, z1)), (p, n, top_at(tops, p, z1)),
+            wl_out(g, (p + r) * 0.5, side), mat, PART_FACE);
   }
 }
 
-/// The wall standing on straight surface `surf` from height z0 to z1, `thick` across, as
-/// quads of material `mat`: its two faces, with its openings (the `Features` on the
-/// surface) left out of them, its top, its two ends, and each opening's sides, sill and head
-/// through it.  Its + side runs from `out0` to `out1` along the surface (`surf_param`'s
+// @FR-HE-Wall-Arc: a wall on an arc is the straight wall's, bent round its centre in ARC_PIECES a turn
+/// The wall standing on surface `surf` — straight, or an arc (a round tower's ring, a turret's) — from
+/// height z0 to z1, `thick` across, as quads of material `mat`: its two faces, with its openings (the
+/// `Features` on the surface) left out of them, its top, its two ends, and each opening's sides, sill
+/// and head through it.  Its + side runs from `out0` to `out1` along the surface (`surf_param`'s
 /// measure), its - side from `in0` to `in1`: equal for a square end; for a wall that meets
 /// the next at a corner, each side runs on to where that side of the next wall meets it, so
 /// the two ends are one mitre and the corner closes with no gap and no overlap.  The
 /// openings are taken where they lie within both sides, one over another as well (a window over a
-/// door); they are not to overlap each other.
+/// door); they are not to overlap each other.  An opening that reaches the wall's top leaves the
+/// top open over it: a crenel in battlements.
 /// With `tops` — (t, z) pairs in order along the surface — its top follows them instead of z1,
 /// straight between them: a wall rising under a roof's gable end, or over a door to a gable's peak
 /// (tile-world-game LIBRARY_MOVE.md, Move 1 step 1g); the caller gives the roof's heights.
-/// Answers how many quads were added; none for a surface that is not straight.
+/// On an arc its + side is the outside, `surf_param` measures from -πr to πr (an opening does not
+/// cross that seam), each face is flat between the angles a whole number of turns / ARC_PIECES, its
+/// openings' sides are square to the arc (radial), and a wall all the way round (both sides from -πr
+/// to πr) is closed: it has no ends.
+/// Answers how many quads were added.
 pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer, out0: float, out1: float,
                   in0: float, in1: float, z0: float, z1: float, thick: float, mat: integer,
                   tops: const vector<float> = []) -> integer {
-  if surf <= 0 || surf >= sf.sf_n || (sf.sf_kind[surf] ?? 0) != 1 { return 0; }
+  if surf <= 0 || surf >= sf.sf_n { return 0; }
+  kind = sf.sf_kind[surf] ?? 0;
+  if kind != 1 && kind != 2 { return 0; }
   if z1 - z0 <= 0.0 || thick <= 0.0 { return 0; }
+  if kind == 2 && (sf.sf_c[surf] ?? 0.0) <= thick * 0.5 { return 0; }
   before = q.qd_n;
-  nx = sf.sf_a[surf] ?? 0.0;
-  ny = sf.sf_b[surf] ?? 0.0;
-  c = sf.sf_c[surf] ?? 0.0;
-  // the frame: along the surface (-ny, nx), across it its normal, which is to the right of that
-  ux = 0.0 - ny;
-  uy = nx;
-  ox = c * nx;
-  oy = c * ny;
+  g = wall_line(sf, surf);
   h = thick * 0.5;
   lo = if out0 > in0 { out0 } else { in0 };
   hi = if out1 < in1 { out1 } else { in1 };
@@ -2200,8 +2273,7 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
     n = h * side;
     l = if side > 0.0 { out0 } else { in0 };
     r = if side > 0.0 { out1 } else { in1 };
-    out = (nx * side, ny * side, 0.0);
-    edges: vector<float> = [l, r];
+    edges: vector<float> = wl_cuts(g, l, r);
     for op in ops {
       for e in [op.0, op.1] { if e > l && e < r { edges += [e]; } }
       // an arched head bends at its pieces' ends: a band each, straight over it
@@ -2217,6 +2289,7 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
       a = edges[k] ?? l;
       b = edges[k + 1] ?? r;
       if b - a < 0.000001 { continue; }
+      out = wl_out(g, (a + b) * 0.5, side);
       // the openings across this band, by their sills
       across: vector<(float, float, float, float, float)> = [];
       for op in ops {
@@ -2235,8 +2308,7 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
       zb = z0;
       for op in across {
         if op.2 > za {
-          quad_add(q, frame_point(ox, oy, ux, uy, a, n, za), frame_point(ox, oy, ux, uy, b, n, zb),
-                   frame_point(ox, oy, ux, uy, b, n, op.2), frame_point(ox, oy, ux, uy, a, n, op.2), out, mat, PART_FACE);
+          wl_quad(q, g, (a, n, za), (b, n, zb), (b, n, op.2), (a, n, op.2), out, mat, PART_FACE);
         }
         ha = arch_z(op.0, op.1, op.3, op.4, a);
         hb = arch_z(op.0, op.1, op.3, op.4, b);
@@ -2244,67 +2316,92 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
         if hb > zb { zb = hb; }
       }
       if len(across) == 0 || za < top_at(tops, a, z1) || zb < top_at(tops, b, z1) {
-        strip_up(q, ox, oy, ux, uy, a, b, n, (za, zb), tops, z1, out, mat);
+        strip_up(q, g, a, b, n, (za, zb), tops, z1, side, mat);
       }
     }
   }
-  // its top, cut where it bends (each side running on to its own end), and its two ends
+  // its top, cut where it bends and where an arc's pieces end (each side running on to its own end),
+  // less where an opening reaches it
   tl = if out0 < in0 { out0 } else { in0 };
   tr = if out1 > in1 { out1 } else { in1 };
   cuts = top_cuts(tops, tl, tr);
+  for e in wl_cuts(g, tl, tr) { if e > tl + 0.000001 && e < tr - 0.000001 { cuts += [e]; } }
+  for op in ops {
+    if op.4 > 0.0 || op.3 < zt - 0.000001 { continue; }
+    for e in [op.0, op.1] { if e > tl + 0.000001 && e < tr - 0.000001 { cuts += [e]; } }
+  }
+  cuts.sort();
   for k in 0..len(cuts) - 1 {
     pa = cuts[k] ?? tl;
     pb = cuts[k + 1] ?? tr;
+    if pb - pa < 0.000001 { continue; }
+    open = false;
+    for op in ops {
+      if op.0 <= pa + 0.000001 && op.1 >= pb - 0.000001 && op.3 >= top_at(tops, pa, z1) - 0.000001 && op.3 >= top_at(tops, pb, z1) - 0.000001 { open = true; }
+    }
+    if open { continue; }
     oa = if pa < out0 { out0 } else if pa > out1 { out1 } else { pa };
     ob = if pb < out0 { out0 } else if pb > out1 { out1 } else { pb };
     ia = if pa < in0 { in0 } else if pa > in1 { in1 } else { pa };
     ib = if pb < in0 { in0 } else if pb > in1 { in1 } else { pb };
     if ob - oa < 0.000001 && ib - ia < 0.000001 { continue; }
-    quad_add(q, frame_point(ox, oy, ux, uy, oa, h, top_at(tops, oa, z1)), frame_point(ox, oy, ux, uy, ob, h, top_at(tops, ob, z1)),
-             frame_point(ox, oy, ux, uy, ib, 0.0 - h, top_at(tops, ib, z1)), frame_point(ox, oy, ux, uy, ia, 0.0 - h, top_at(tops, ia, z1)),
-             (0.0, 0.0, 1.0), mat, PART_TOP);
+    wl_quad(q, g, (oa, h, top_at(tops, oa, z1)), (ob, h, top_at(tops, ob, z1)),
+            (ib, 0.0 - h, top_at(tops, ib, z1)), (ia, 0.0 - h, top_at(tops, ia, z1)), (0.0, 0.0, 1.0), mat, PART_TOP);
   }
-  quad_add(q, frame_point(ox, oy, ux, uy, out0, h, z0), frame_point(ox, oy, ux, uy, in0, 0.0 - h, z0),
-           frame_point(ox, oy, ux, uy, in0, 0.0 - h, top_at(tops, in0, z1)), frame_point(ox, oy, ux, uy, out0, h, top_at(tops, out0, z1)),
-           (0.0 - ux, 0.0 - uy, 0.0), mat, PART_END);
-  quad_add(q, frame_point(ox, oy, ux, uy, out1, h, z0), frame_point(ox, oy, ux, uy, in1, 0.0 - h, z0),
-           frame_point(ox, oy, ux, uy, in1, 0.0 - h, top_at(tops, in1, z1)), frame_point(ox, oy, ux, uy, out1, h, top_at(tops, out1, z1)),
-           (ux, uy, 0.0), mat, PART_END);
-  // each opening's sides, sill and head, through the wall: an arched head piece by piece
+  // its two ends, unless it closes on itself round an arc
+  round = g.wl_arc && out1 - out0 >= 2.0 * PI * g.wl_r - 0.0001 && in1 - in0 >= 2.0 * PI * g.wl_r - 0.0001;
+  if !round {
+    (ex, ey) = wl_way(g, (out0 + in0) * 0.5);
+    wl_quad(q, g, (out0, h, z0), (in0, 0.0 - h, z0), (in0, 0.0 - h, top_at(tops, in0, z1)), (out0, h, top_at(tops, out0, z1)),
+            (0.0 - ex, 0.0 - ey, 0.0), mat, PART_END);
+    (fx, fy) = wl_way(g, (out1 + in1) * 0.5);
+    wl_quad(q, g, (out1, h, z0), (in1, 0.0 - h, z0), (in1, 0.0 - h, top_at(tops, in1, z1)), (out1, h, top_at(tops, out1, z1)),
+            (fx, fy, 0.0), mat, PART_END);
+  }
+  // each opening's sides, sill and head, through the wall: an arched head piece by piece, and on an
+  // arc a sill or a head cut where the arc's pieces end
   for op in ops {
     sa = arch_z(op.0, op.1, op.3, op.4, op.0);
     sb = arch_z(op.0, op.1, op.3, op.4, op.1);
-    quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.2), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.2),
-             frame_point(ox, oy, ux, uy, op.0, 0.0 - h, sa), frame_point(ox, oy, ux, uy, op.0, h, sa),
-             (ux, uy, 0.0), mat, PART_REVEAL);
-    quad_add(q, frame_point(ox, oy, ux, uy, op.1, h, op.2), frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.2),
-             frame_point(ox, oy, ux, uy, op.1, 0.0 - h, sb), frame_point(ox, oy, ux, uy, op.1, h, sb),
-             (0.0 - ux, 0.0 - uy, 0.0), mat, PART_REVEAL);
+    (ax, ay) = wl_way(g, op.0);
+    (bx, by) = wl_way(g, op.1);
+    wl_quad(q, g, (op.0, h, op.2), (op.0, 0.0 - h, op.2), (op.0, 0.0 - h, sa), (op.0, h, sa), (ax, ay, 0.0), mat, PART_REVEAL);
+    wl_quad(q, g, (op.1, h, op.2), (op.1, 0.0 - h, op.2), (op.1, 0.0 - h, sb), (op.1, h, sb), (0.0 - bx, 0.0 - by, 0.0), mat, PART_REVEAL);
+    pieces = wl_cuts(g, op.0, op.1);
     if op.2 > z0 {
-      quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.2), frame_point(ox, oy, ux, uy, op.1, h, op.2),
-               frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.2), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.2),
-               (0.0, 0.0, 1.0), mat, PART_REVEAL);
+      for k in 0..len(pieces) - 1 {
+        ta = pieces[k] ?? op.0;
+        tb = pieces[k + 1] ?? op.1;
+        wl_quad(q, g, (ta, h, op.2), (tb, h, op.2), (tb, 0.0 - h, op.2), (ta, 0.0 - h, op.2), (0.0, 0.0, 1.0), mat, PART_REVEAL);
+      }
     }
     if op.4 <= 0.0 {
       if op.3 < top_at(tops, op.0, z1) || op.3 < top_at(tops, op.1, z1) {
-        quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.3), frame_point(ox, oy, ux, uy, op.1, h, op.3),
-                 frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.3), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.3),
-                 (0.0, 0.0, -1.0), mat, PART_REVEAL);
+        for k in 0..len(pieces) - 1 {
+          ta = pieces[k] ?? op.0;
+          tb = pieces[k + 1] ?? op.1;
+          wl_quad(q, g, (ta, h, op.3), (tb, h, op.3), (tb, 0.0 - h, op.3), (ta, 0.0 - h, op.3), (0.0, 0.0, -1.0), mat, PART_REVEAL);
+        }
       }
       continue;
     }
     for j in 0..ARCH_PIECES {
-      ta = arch_t(op.0, op.1, j);
-      tb = arch_t(op.0, op.1, j + 1);
-      za = arch_z(op.0, op.1, op.3, op.4, ta);
-      zb = arch_z(op.0, op.1, op.3, op.4, tb);
-      if za >= top_at(tops, ta, z1) && zb >= top_at(tops, tb, z1) { continue; }
-      // facing down, and along the wall the way the piece falls
-      sl = (zb - za) / (tb - ta) ?? 0.0;
-      ln = sqrt(sl * sl + 1.0) ?? 1.0;
-      quad_add(q, frame_point(ox, oy, ux, uy, ta, h, za), frame_point(ox, oy, ux, uy, tb, h, zb),
-               frame_point(ox, oy, ux, uy, tb, 0.0 - h, zb), frame_point(ox, oy, ux, uy, ta, 0.0 - h, za),
-               (ux * sl / ln ?? 0.0, uy * sl / ln ?? 0.0, -1.0 / ln ?? -1.0), mat, PART_REVEAL);
+      ja = arch_t(op.0, op.1, j);
+      jb = arch_t(op.0, op.1, j + 1);
+      bits = wl_cuts(g, ja, jb);
+      for k in 0..len(bits) - 1 {
+        ta = bits[k] ?? ja;
+        tb = bits[k + 1] ?? jb;
+        za = arch_z(op.0, op.1, op.3, op.4, ta);
+        zb = arch_z(op.0, op.1, op.3, op.4, tb);
+        if za >= top_at(tops, ta, z1) && zb >= top_at(tops, tb, z1) { continue; }
+        // facing down, and along the wall the way the piece falls
+        (wx, wy) = wl_way(g, (ta + tb) * 0.5);
+        sl = (zb - za) / (tb - ta) ?? 0.0;
+        ln = sqrt(sl * sl + 1.0) ?? 1.0;
+        wl_quad(q, g, (ta, h, za), (tb, h, zb), (tb, 0.0 - h, zb), (ta, 0.0 - h, za),
+                (wx * sl / ln ?? 0.0, wy * sl / ln ?? 0.0, -1.0 / ln ?? -1.0), mat, PART_REVEAL);
+      }
     }
   }
   q.qd_n - before

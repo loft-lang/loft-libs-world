@@ -1,0 +1,187 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A wall on an arc (`wall_quads` on `surf_arc`, @FR-HE-Wall-Arc): a round tower's ring, a turret's,
+// their battlements.  Every expected value below is worked out by hand from the geometry written
+// beside it, never copied from what the code printed.
+//
+// The fixture: the circle round (10, 20) of radius 4, so `surf_param` measures 4 a radian along it
+// and a whole turn is -4π .. 4π; a wall 1 thick (its outer face at radius 4.5, its inner at 3.5)
+// from z = 0 to 3.  ARC_PIECES is 48: every face is flat over 2π/48 of a turn, 4·2π/48 = π/6 along.
+use hex_edge::*;
+
+const EPS = 0.000001;
+const CX = 10.0;
+const CY = 20.0;
+const R = 4.0;
+
+fn near(a: float, b: float) -> boolean { a - b < 0.0001 && b - a < 0.0001 }
+
+fn corner(q: const Quads, i: integer, k: integer) -> (float, float, float) {
+  at = i * 12 + k * 3;
+  (q.qd_xyz[at] ?? 0.0, q.qd_xyz[at + 1] ?? 0.0, q.qd_xyz[at + 2] ?? 0.0)
+}
+
+// The quad's normal from its winding: (b - a) x (c - a), not normalised.
+fn normal(q: const Quads, i: integer) -> (float, float, float) {
+  a = corner(q, i, 0);
+  b = corner(q, i, 1);
+  c = corner(q, i, 2);
+  ux = b.0 - a.0; uy = b.1 - a.1; uz = b.2 - a.2;
+  vx = c.0 - a.0; vy = c.1 - a.1; vz = c.2 - a.2;
+  (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+}
+
+// A flat four-cornered quad's area: half the length of its diagonals' cross product.
+fn area(q: const Quads, i: integer) -> float {
+  a = corner(q, i, 0);
+  b = corner(q, i, 1);
+  c = corner(q, i, 2);
+  d = corner(q, i, 3);
+  px = c.0 - a.0; py = c.1 - a.1; pz = c.2 - a.2;
+  rx = d.0 - b.0; ry = d.1 - b.1; rz = d.2 - b.2;
+  x = py * rz - pz * ry;
+  y = pz * rx - px * rz;
+  z = px * ry - py * rx;
+  0.5 * (sqrt(x * x + y * y + z * z) ?? 0.0)
+}
+
+fn middle(q: const Quads, i: integer) -> (float, float, float) {
+  sx = 0.0; sy = 0.0; sz = 0.0;
+  for k in 0..4 { c = corner(q, i, k); sx += c.0; sy += c.1; sz += c.2; }
+  (sx * 0.25, sy * 0.25, sz * 0.25)
+}
+
+fn count_part(q: const Quads, part: integer) -> integer {
+  n = 0;
+  for i in 0..q.qd_n { if (q.qd_part[i] ?? 0) == part { n += 1; } }
+  n
+}
+
+fn area_part(q: const Quads, part: integer) -> float {
+  s = 0.0;
+  for i in 0..q.qd_n { if (q.qd_part[i] ?? 0) == part { s += area(q, i); } }
+  s
+}
+
+// How far (x, y) lies from the circle's centre.
+fn from_centre(p: (float, float, float)) -> float {
+  sqrt((p.0 - CX) * (p.0 - CX) + (p.1 - CY) * (p.1 - CY)) ?? 0.0
+}
+
+fn ring(sf: Surfaces) -> integer { surf_arc(sf, CX, CY, R) }
+
+// A whole ring: no ends; 48 pieces on each face and 48 on the top, 144 quads.  The outer face's
+// corners all at radius 4.5 and facing out, the inner's at 3.5 facing in; the outer face is 48
+// rectangles 3 high and a chord 2·4.5·sin(π/48) wide, the top the 48-gon between the two radii:
+// 48 · ½ · sin(2π/48) · (4.5² − 3.5²) = 24 · sin(π/24) · 8.
+fn test_a_ring_all_the_way_round_is_closed() {
+  sf = surfaces_new();
+  id = ring(sf);
+  q = quads_new();
+  n = wall_quads(q, sf, features_new(), id, 0.0 - PI * R, PI * R, 0.0 - PI * R, PI * R, 0.0, 3.0, 1.0, 7);
+  assert(n == 144, "quads {n}, want 144");
+  assert(count_part(q, PART_END) == 0, "a ring has no ends");
+  assert(count_part(q, PART_TOP) == 48, "top pieces {count_part(q, PART_TOP)}");
+  outer = 0;
+  inner = 0;
+  outer_area = 0.0;
+  for i in 0..q.qd_n {
+    if (q.qd_part[i] ?? 0) != PART_FACE { continue; }
+    m = middle(q, i);
+    nm = normal(q, i);
+    away = nm.0 * (m.0 - CX) + nm.1 * (m.1 - CY);
+    r0 = from_centre(corner(q, i, 0));
+    if near(r0, 4.5) {
+      assert(away > 0.0, "an outer piece faces out");
+      for k in 0..4 { assert(near(from_centre(corner(q, i, k)), 4.5), "an outer corner at 4.5"); }
+      outer += 1;
+      outer_area += area(q, i);
+    } else {
+      assert(near(r0, 3.5), "an inner piece at 3.5, not {r0}");
+      assert(away < 0.0, "an inner piece faces in");
+      inner += 1;
+    }
+  }
+  assert(outer == 48 && inner == 48, "pieces {outer} out, {inner} in");
+  assert(near(outer_area, 48.0 * 2.0 * 4.5 * sin(PI / 48.0) * 3.0), "outer face {outer_area}");
+  assert(near(area_part(q, PART_TOP), 24.0 * sin(PI / 24.0) * 8.0), "top {area_part(q, PART_TOP)}");
+}
+
+// A quarter of the ring, from angle 0 (t = 0) to a right angle (t = 2π): 12 pieces a face and on the
+// top, and two ends, 38.  The end at t = 0 is radial on the line y = 20, from x = 13.5 to 14.5, and
+// faces back along the arc: -(0, 1).  The end at t = 2π lies on x = 10, from y = 23.5 to 24.5, facing
+// on along it: (-1, 0).
+fn test_a_quarter_of_a_ring_has_radial_ends() {
+  sf = surfaces_new();
+  id = ring(sf);
+  q = quads_new();
+  n = wall_quads(q, sf, features_new(), id, 0.0, 2.0 * PI, 0.0, 2.0 * PI, 0.0, 3.0, 1.0, 7);
+  assert(n == 38, "quads {n}, want 38");
+  ends = 0;
+  for i in 0..q.qd_n {
+    if (q.qd_part[i] ?? 0) != PART_END { continue; }
+    nm = normal(q, i);
+    m = middle(q, i);
+    if near(m.1, 20.0) {
+      for k in 0..4 { assert(near(corner(q, i, k).1, 20.0), "the first end on y = 20"); }
+      assert(near(m.0, 14.0), "its middle at x = 14, not {m.0}");
+      assert(nm.1 < 0.0 && near(nm.0, 0.0), "it faces -y");
+    } else {
+      for k in 0..4 { assert(near(corner(q, i, k).0, 10.0), "the second end on x = 10"); }
+      assert(near(m.1, 24.0), "its middle at y = 24, not {m.1}");
+      assert(nm.0 < 0.0 && near(nm.1, 0.0), "it faces -x");
+    }
+    ends += 1;
+  }
+  assert(ends == 2, "ends {ends}");
+}
+
+// A crenel: an opening from t = 0 to 0.5 (angles 0 .. 0.125) from z = 2 up to the top.  The top is
+// open over it: no top quad's middle lies at an angle in 0 .. 0.125, and the top is cut there, so 49
+// pieces less the one over the crenel, 48.  Through the wall: two radial sides — the one at t = 0 on
+// y = 20 — and the sill at z = 2; no head.  The faces stop at the sill under it: no face quad over z = 2
+// lies within its angles.
+fn test_an_opening_up_to_the_top_leaves_the_top_open() {
+  sf = surfaces_new();
+  id = ring(sf);
+  f = features_new();
+  _c = feature_add(f, id, 0.0, 0.5, 2.0, 3.0, FEAT_WINDOW, 7);
+  q = quads_new();
+  _n = wall_quads(q, sf, f, id, 0.0 - PI * R, PI * R, 0.0 - PI * R, PI * R, 0.0, 3.0, 1.0, 7);
+  assert(count_part(q, PART_TOP) == 48, "top pieces {count_part(q, PART_TOP)}, want 48");
+  reveals = 0;
+  sills = 0;
+  for i in 0..q.qd_n {
+    part = q.qd_part[i] ?? 0;
+    m = middle(q, i);
+    an = atan2(m.1 - CY, m.0 - CX);
+    within = an > EPS && an < 0.125 - EPS;
+    if part == PART_TOP { assert(!within, "a top quad over the crenel at angle {an}"); }
+    if part == PART_FACE && within { assert(m.2 < 2.0, "a face over the sill at z {m.2}"); }
+    if part == PART_REVEAL {
+      reveals += 1;
+      nm = normal(q, i);
+      if near(nm.0, 0.0) && near(nm.1, 0.0) {
+        sills += 1;
+        assert(near(m.2, 2.0), "the sill at z = 2");
+      } else if near(m.1, 20.0) {
+        for k in 0..4 { assert(near(corner(q, i, k).1, 20.0), "the side at t = 0 is radial, on y = 20"); }
+      }
+    }
+  }
+  assert(reveals == 3 && sills == 1, "reveals {reveals}, sills {sills}: two sides and a sill");
+}
+
+// The same on a straight wall: the line y = 0 from x = 0 to 4, 0.5 thick, 3 high, a crenel from x = 1
+// to 2 up to the top.  Its top: two pieces, 1 and 2 long, 0.5 across — 1.5 in all.
+fn test_a_crenel_in_a_straight_wall_leaves_its_top_open() {
+  sf = surfaces_new();
+  id = surf_straight(sf, 0.0, -1.0, 0.0);
+  f = features_new();
+  _c = feature_add(f, id, 1.0, 2.0, 2.0, 3.0, FEAT_WINDOW, 7);
+  q = quads_new();
+  _n = wall_quads(q, sf, f, id, 0.0, 4.0, 0.0, 4.0, 0.0, 3.0, 0.5, 7);
+  assert(count_part(q, PART_TOP) == 2, "top pieces {count_part(q, PART_TOP)}");
+  assert(near(area_part(q, PART_TOP), 1.5), "top {area_part(q, PART_TOP)}");
+}
