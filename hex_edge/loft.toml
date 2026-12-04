@@ -6,14 +6,10 @@ repository  = "loft-libs-world"
 description = "Collision as an edge set, and the analytic surfaces behind it."
 categories  = ["geometry"]
 
-api_compatible_with  = "0.2.0"   # DECLARED BREAK: not a drop-in for 0.1.0 — see below.
-                                 # This package's own API surface is a pure superset; the
-                                 # floor moves because a drop-in must also read what the
-                                 # older release stored, and that is what changed.
-data_compatible_with = "0.2.0"   # DECLARED BREAK: hex_field's `EdgeSet` gained a field, so
-                                 # `EdgeSet` / `HexDoc` / `Stencil` reshape through the
-                                 # dependency and a store written by 0.1.0 is read at the
-                                 # wrong offsets.
+api_compatible_with  = "0.2.10"  # DECLARED BREAK: `Features` gained `fe_arch` (an arched opening),
+                                 # which a whole-record read (JSON, printing) sees.
+data_compatible_with = "0.2.10"  # DECLARED BREAK: the same field reshapes `Features`, so a store
+                                 # written by 0.2.9 is read at the wrong offsets.
 width32 = true   # its tests pass in a 32-bit program (loft --width 32); the library CI runs them there
 [library]
 entry = "src/hex_edge.loft"
