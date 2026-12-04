@@ -143,6 +143,42 @@ fn test_a_coped_gable_has_a_stone_top_along_its_slopes() {
   assert(out2.do_quads.qd_n == q.qd_n - 30, "no stone uncoped: {out2.do_quads.qd_n}");
 }
 
+fn test_a_kind_names_its_parameters_and_a_detail_sets_them_by_name() {
+  // the coped gable of the test before, its coping 0.3 high, 0.1 out of either face, its kneelers 0.6
+  // along the wall: y -2.1 .. -1.65; a kneeler -0.3 .. 0.3 along x from 3.7 up to 4 + 0.3 + 0.3 = 4.6
+  // (and 1.7 .. 2.3); the slopes from 0.3 to 1 - 0.15 = 0.85, 4.85 + 0.3 = 5.15 on top there; the
+  // peak's block 0.85 .. 1.15, from 5 - 0.3 = 4.7 up to 5 + 0.6 = 5.6.  Its coping's material set by
+  // name, 7: its 30 faces of stone in 7
+  c = ctx();
+  p = placed(2, ON_ROOF, 1.0, -2.0, 0.0, 0.0, -1.0, 2.0, 1.0, 0.0, 0, 4, 9);
+  assert(detail_set(kinds(), p, "cope_high", 0.3) && detail_set(kinds(), p, "kneeler", 0.6) && detail_set(kinds(), p, "cope_out", 0.1), "its parameters set by name");
+  assert(!detail_set(kinds(), p, "spire", 2.0), "no parameter spire");
+  assert(detail_set_mat(kinds(), p, "coping", 7) && detail_mat(p, 1) == 7 && !detail_set_mat(kinds(), p, "thatch", 3), "its coping's material by name");
+  out = detail_out_new();
+  details_cut(kinds(), c, roof_under, [p], out);
+  details_add(kinds(), c, roof_under, [p], out);
+  q = out.do_quads;
+  n = 0;
+  for i in 0..q.qd_n { if (q.qd_mat[i] ?? 0) == 7 { n += 1; } }
+  b = bounds(q, PART_DETAIL_ROOF);
+  assert(n == 30, "30 faces of stone in 7: {n}");
+  assert(has_corner(q, 0.3, -2.1, 4.6) && has_corner(q, 0.85, -2.1, 5.15) && has_corner(q, 1.15, -1.65, 5.6) && has_corner(q, 2.3, -1.65, 3.7),
+         "kneelers to 4.6, the slopes to 5.15, the peak's block to 5.6");
+  assert(near(b.1, -2.1) && near(b.5, 5.6), "y from -2.1, z to 5.6: {b.1}, {b.5}");
+  // a value past its range is held to it, and the check says so: 5 high is held to 1, the peak's
+  // block then up to 5 + 2 = 7
+  over = placed(2, ON_ROOF, 1.0, -2.0, 0.0, 0.0, -1.0, 2.0, 1.0, 0.0, 0, 4, 9);
+  _ = detail_set(kinds(), over, "cope_high", 5.0);
+  out2 = detail_out_new();
+  details_cut(kinds(), c, roof_under, [over], out2);
+  details_add(kinds(), c, roof_under, [over], out2);
+  assert(near(bounds(out2.do_quads, PART_DETAIL_ROOF).5, 7.0), "held to 1: up to 7");
+  faults = details_check(kinds(), ctx(), roof_under, [over]);
+  said = false;
+  for f in faults { if f == "detail 0 (gable): its cope_high 5.000 is past its most 1.000" { said = true; } }
+  assert(said, "the check says so: {faults}");
+}
+
 fn test_a_chimney_stands_on_the_surface_under_it() {
   // 0.6 a side at (-2, -0.5), square to the ridge: its corners at y = -0.2 and -0.8 where the surface
   // is 4.9 and 4.6; its top 0.45 over the highest, 5.35
@@ -205,6 +241,7 @@ fn main() {
   test_a_window_cuts_its_opening_and_adds_frame_bars_glass_and_sills();
   test_a_gable_cuts_the_roof_and_adds_its_slopes_and_valleys();
   test_a_coped_gable_has_a_stone_top_along_its_slopes();
+  test_a_kind_names_its_parameters_and_a_detail_sets_them_by_name();
   test_a_chimney_stands_on_the_surface_under_it();
   test_a_kind_a_game_writes_is_composed_beside_the_library_s();
   test_a_kind_opens_the_floor_it_stands_in_and_no_other();
