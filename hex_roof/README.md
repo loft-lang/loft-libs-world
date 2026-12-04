@@ -77,6 +77,9 @@ is placed on a building and its shape follows from the roof and the wall round i
 - `DETAIL_GABLE` — a gable over an outer wall, a tile wide and half a tile high as the tile set draws one
   over a door: its front in the wall's plane, its ridge back to where the main roof stands as high, its
   valleys on the main roof, and in front of the wall the main roof's eaves stopping either side of it.
+  Behind the wall the main roof leaves out what the gable stands over, from the wall's top at its sides
+  along its valleys to its ridge's end: the gable's slopes cover it and its wall closes it, so with a
+  thickness no edge band stands in the wall's plane.
 
 `roof_ridge_faces` takes them and answers their faces with the roof's (or leaves them to `roof_detail_faces`,
 for a caller adding each detail's faces itself, as `hex_draw`'s details do); a chimney is an item there,
