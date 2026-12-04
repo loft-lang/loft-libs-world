@@ -310,6 +310,7 @@ pub const ROOF_PLANE   = 1;
 pub const ROOF_CONE    = 2;
 pub const ROOF_DOME    = 3;   // rf_z = base, rf_slope = sphere radius
 pub const ROOF_RIDGE   = 4;   // rf_x,rf_y = one end; rf_x2,rf_y2 = the other
+pub const ROOF_HIP     = 5;   // rf_x,rf_y and rf_x2,rf_y2 the ridge's ends, rf_z its height (`roof_hip_fit`)
 
 // A roof surface fitted to a footprint: its kind (`ROOF_*`), that kind's parameters and the
 // worst residual over the footprint.  `roof_plane_fit`, `roof_cone_fit`, `roof_dome_fit`
@@ -768,6 +769,10 @@ pub fn roof_eval(fit: RoofFit, x: float, y: float) -> float {
     track_straight(rt, fit.rf_x, fit.rf_y, fit.rf_x2, fit.rf_y2);
     return fit.rf_z - fit.rf_slope * track_distance(rt, x, y);
   }
+  if fit.rf_kind == ROOF_HIP {
+    d = hip_distance(fit, x, y);
+    return fit.rf_z - fit.rf_slope * d.0;
+  }
   if fit.rf_kind == ROOF_DOME {
     dx = x - fit.rf_x; dy = y - fit.rf_y;
     d2 = dx * dx + dy * dy;
@@ -775,4 +780,512 @@ pub fn roof_eval(fit: RoofFit, x: float, y: float) -> float {
     return fit.rf_z + (sqrt(fit.rf_slope * fit.rf_slope - d2) ?? 0.0);
   }
   0.0
+}
+
+// ── A hipped roof ────────────────────────────────────────────────────────────
+//
+// The ordinary roof of a house on a rectangle: it rises at one slope from all four eaves, so its
+// two long sides meet in a ridge and its two short ends are hips.  Its height is a slope times
+// the distance to the OUTLINE, not to the ridge: across the ridge's line that is the distance to
+// the line, and past the ridge's ends it is the distance along it — the larger of the two, so the
+// hips run at 45 degrees on the plan and the ends are flat planes (a ridge, `ROOF_RIDGE`, measures
+// the round distance to its segment and rounds its ends as a cone does).  tile-world-game
+// LIBRARY_MOVE.md, Move 1 step 1b.
+
+// How far (x, y) lies from a hip's outline inward, as its slope measures it, and the unit
+// direction of its ridge: (distance from the ridge, dir x, dir y, along from the middle, across).
+fn hip_distance(fit: RoofFit, x: float, y: float) -> (float, float, float, float, float) {
+  mx = (fit.rf_x + fit.rf_x2) * 0.5;
+  my = (fit.rf_y + fit.rf_y2) * 0.5;
+  dx = fit.rf_x2 - fit.rf_x;
+  dy = fit.rf_y2 - fit.rf_y;
+  l = sqrt(dx * dx + dy * dy) ?? 0.0;
+  ux = if l > 0.0 { dx / l ?? 1.0 } else { 1.0 };
+  uy = if l > 0.0 { dy / l ?? 0.0 } else { 0.0 };
+  along = (x - mx) * ux + (y - my) * uy;
+  across = (y - my) * ux - (x - mx) * uy;
+  past = (if along < 0.0 { 0.0 - along } else { along }) - l * 0.5;
+  if past < 0.0 { past = 0.0; }
+  side = if across < 0.0 { 0.0 - across } else { across };
+  (if past > side { past } else { side }, ux, uy, along, across)
+}
+
+/// The hipped roof over the rectangle centred on (cx, cy), its long half `half_long` along the
+/// unit direction (ux, uy) and its short half `half_short` across it, rising `slope` per unit
+/// from `eaves` at its edges: its ridge runs `half_long - half_short` either way from the middle,
+/// `slope * half_short` over the eaves.  A square gives a pyramid (a ridge of no length).
+/// `half_long` less than `half_short` is taken the other way round.
+pub fn roof_hip_fit(cx: float, cy: float, ux: float, uy: float, half_long: float, half_short: float,
+                    eaves: float, slope: float) -> RoofFit {
+  a = half_long;
+  b = half_short;
+  dx = ux;
+  dy = uy;
+  if a < b {
+    (a, b) = (b, a);
+    (dx, dy) = (0.0 - uy, ux);
+  }
+  r = a - b;
+  RoofFit { rf_kind: ROOF_HIP, rf_x: cx - dx * r, rf_y: cy - dy * r, rf_z: eaves + slope * b,
+            rf_slope: slope, rf_res: 0.0, rf_x2: cx + dx * r, rf_y2: cy + dy * r }
+}
+
+/// A hipped roof's faces where it is `eaves` high at its edges (lower than where it was made
+/// for: the roof running on past the walls), each twelve numbers — four corners x, y, z,
+/// counter-clockwise seen from above; an end's triangle has its last corner twice: its two long
+/// sides first, then its two ends.  Empty for a roof that is not hipped.
+pub fn roof_hip_faces(fit: RoofFit, eaves: float) -> vector<float> {
+  out: vector<float> = [];
+  if fit.rf_kind != ROOF_HIP || fit.rf_slope <= 0.0 { return out; }
+  b = (fit.rf_z - eaves) / fit.rf_slope ?? 0.0;
+  if b <= 0.0 { return out; }
+  h = hip_distance(fit, fit.rf_x, fit.rf_y);
+  ux = h.1;
+  uy = h.2;
+  // across: to the left of the ridge's direction
+  vx = 0.0 - uy;
+  vy = ux;
+  mx = (fit.rf_x + fit.rf_x2) * 0.5;
+  my = (fit.rf_y + fit.rf_y2) * 0.5;
+  l = (sqrt((fit.rf_x2 - fit.rf_x) * (fit.rf_x2 - fit.rf_x) + (fit.rf_y2 - fit.rf_y) * (fit.rf_y2 - fit.rf_y)) ?? 0.0) * 0.5;
+  a = l + b;
+  // the eaves' corners: back-left, back-right, front-right, front-left (back is -u, left is +v)
+  c1 = (mx - ux * a + vx * b, my - uy * a + vy * b, eaves);
+  c2 = (mx - ux * a - vx * b, my - uy * a - vy * b, eaves);
+  c3 = (mx + ux * a - vx * b, my + uy * a - vy * b, eaves);
+  c4 = (mx + ux * a + vx * b, my + uy * a + vy * b, eaves);
+  r1 = (fit.rf_x, fit.rf_y, fit.rf_z);
+  r2 = (fit.rf_x2, fit.rf_y2, fit.rf_z);
+  hip_face(out, c2, c3, r2, r1);
+  hip_face(out, c4, c1, r1, r2);
+  hip_face(out, c1, c2, r1, r1);
+  hip_face(out, c3, c4, r2, r2);
+  out
+}
+
+// A face's four corners, turned so they run counter-clockwise seen from above.
+fn hip_face(out: vector<float>, a: (float, float, float), b: (float, float, float), c: (float, float, float),
+            d: (float, float, float)) {
+  // the plan's turn of a, b, c (a triangle with its last corner twice turns the same)
+  turn = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+  if turn < 0.0 && c.0 == d.0 && c.1 == d.1 && c.2 == d.2 {
+    out += [a.0, a.1, a.2, c.0, c.1, c.2, b.0, b.1, b.2, b.0, b.1, b.2];
+  } else if turn < 0.0 {
+    out += [a.0, a.1, a.2, d.0, d.1, d.2, c.0, c.1, c.2, b.0, b.1, b.2];
+  } else {
+    out += [a.0, a.1, a.2, b.0, b.1, b.2, c.0, c.1, c.2, d.0, d.1, d.2];
+  }
+}
+
+// ── roof_ridge's surface as faces ───────────────────────────────────────────
+//
+// `roof_ridge` draws a roof as `peak - slope x` the distance to a track of ridges, the nearest of its
+// segments (`track_distance`).  A ridge running past both ends of a building is a gable roof; a
+// second segment from it out past a wall is a gable over that wall — its two slopes meet the main
+// roof in valleys where the two distances are equal, and in front of the wall its roof is the roof,
+// so the main roof's eaves stop on either side of it with nothing cut (tile-world-game LIBRARY_MOVE.md
+// Move 1 step 1f).  These answer that very surface as flat faces, over an outline: the outline is cut
+// along every line where the nearest segment or its side changes — each segment's own line, the
+// lines square to it at its ends, the lines where two segments' slopes stand as high — and each piece
+// is one face, every corner at `roof_ridge`'s height.
+//
+// Straight segments only.  A segment's ends lie outside the outline or on another segment (a gable
+// runs past the walls; a branch starts on the ridge it leaves): where a point lies nearer a
+// segment's end than its line, the surface is a cone, not a face, and these do not answer it.
+
+/// Faces, one after another: each its corners' count, its corners (x, y, z, counter-clockwise seen
+/// from above), the segment whose slope it lies on and which side of it (1 left looking along the
+/// segment, -1 right).
+pub struct RoofFaces {
+  pub rfc_n:    vector<integer>,
+  pub rfc_xyz:  vector<float>,
+  pub rfc_seg:  vector<integer>,
+  pub rfc_side: vector<integer>,
+}
+
+// A convex polygon on the plan.
+struct RoofPoly {
+  px: vector<float>,
+  py: vector<float>,
+}
+
+// The polygon cut by the line a x + b y = c: the part where a x + b y >= c (`keep` 1) or <= c (-1).
+fn poly_cut(p: const RoofPoly, a: float, b: float, c: float, keep: float) -> RoofPoly {
+  n = len(p.px);
+  ox: vector<float> = [];
+  oy: vector<float> = [];
+  for i in 0..n {
+    j = (i + 1) % n ?? 0;
+    x0 = p.px[i] ?? 0.0; y0 = p.py[i] ?? 0.0;
+    x1 = p.px[j] ?? 0.0; y1 = p.py[j] ?? 0.0;
+    s0 = (a * x0 + b * y0 - c) * keep;
+    s1 = (a * x1 + b * y1 - c) * keep;
+    if s0 >= 0.0 { ox += [x0]; oy += [y0]; }
+    if (s0 > 0.0 && s1 < 0.0) || (s0 < 0.0 && s1 > 0.0) {
+      f = s0 / (s0 - s1) ?? 0.0;
+      ox += [x0 + (x1 - x0) * f];
+      oy += [y0 + (y1 - y0) * f];
+    }
+  }
+  RoofPoly { px: ox, py: oy }
+}
+
+// Twice a polygon's area on the plan, positive when it runs counter-clockwise.
+fn poly_area2(xs: const vector<float>, ys: const vector<float>) -> float {
+  a = 0.0;
+  n = len(xs);
+  for i in 0..n {
+    j = (i + 1) % n ?? 0;
+    a += (xs[i] ?? 0.0) * (ys[j] ?? 0.0) - (xs[j] ?? 0.0) * (ys[i] ?? 0.0);
+  }
+  a
+}
+
+// The outline cut into triangles by its ears (a simple polygon of a few corners).
+fn poly_ears(xs: const vector<float>, ys: const vector<float>) -> vector<RoofPoly> {
+  out: vector<RoofPoly> = [];
+  idx: vector<integer> = [for i in 0..len(xs) { i }];
+  turn = if poly_area2(xs, ys) > 0.0 { 1.0 } else { -1.0 };
+  guard = 0;
+  while len(idx) > 3 && guard < 1000 {
+    guard += 1;
+    n = len(idx);
+    cut = -1;
+    for k in 0..n {
+      if cut >= 0 { break; }
+      a = idx[(k + n - 1) % n ?? 0] ?? 0;
+      b = idx[k] ?? 0;
+      c = idx[(k + 1) % n ?? 0] ?? 0;
+      ax = xs[a] ?? 0.0; ay = ys[a] ?? 0.0;
+      bx = xs[b] ?? 0.0; by = ys[b] ?? 0.0;
+      cx = xs[c] ?? 0.0; cy = ys[c] ?? 0.0;
+      if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) * turn <= 0.0 { continue; }
+      clear = true;
+      for m in idx {
+        if m == a || m == b || m == c { continue; }
+        qx = xs[m] ?? 0.0; qy = ys[m] ?? 0.0;
+        d1 = ((bx - ax) * (qy - ay) - (by - ay) * (qx - ax)) * turn;
+        d2 = ((cx - bx) * (qy - by) - (cy - by) * (qx - bx)) * turn;
+        d3 = ((ax - cx) * (qy - cy) - (ay - cy) * (qx - cx)) * turn;
+        if d1 >= 0.0 && d2 >= 0.0 && d3 >= 0.0 { clear = false; }
+      }
+      if clear { cut = k; }
+    }
+    if cut < 0 { cut = 0; }
+    a = idx[(cut + n - 1) % n ?? 0] ?? 0;
+    b = idx[cut] ?? 0;
+    c = idx[(cut + 1) % n ?? 0] ?? 0;
+    out += [RoofPoly { px: [xs[a] ?? 0.0, xs[b] ?? 0.0, xs[c] ?? 0.0], py: [ys[a] ?? 0.0, ys[b] ?? 0.0, ys[c] ?? 0.0] }];
+    idx = [for k in 0..n if k != cut { idx[k]! }];
+  }
+  if len(idx) == 3 {
+    out += [RoofPoly { px: [for k in idx { xs[k] ?? 0.0 }], py: [for k in idx { ys[k] ?? 0.0 }] }];
+  }
+  out
+}
+
+// ── a roof's architectural details ─────────────────────────────────────────
+//
+// As a door or a window is placed on a wall and its shape follows from the wall round it (`hex_edge`
+// features, `hex_draw::cells_openings`), a roof's detail is placed on a building and its shape follows
+// from the roof and the wall round it (owner, 2026-12-03: the first of a set of architectural details).
+
+/// A gable standing out of a roof's slope over an outer wall: its front in the wall's plane — the
+/// wall runs on up into it, one smooth wall — a ridge level at its peak running from in front of the
+/// wall back to where the main roof has risen as high, its two slopes down to its own eaves in front
+/// of the wall and, behind it, to valleys on the main roof; in front of the wall the main roof stops
+/// either side of it (the gap in its eaves).  As the tile set draws one over a door: a tile wide,
+/// half a tile high.
+pub const DETAIL_GABLE = 1;
+
+
+/// A roof's details: for each, its kind (`DETAIL_*`), where it stands — a point on the wall's outer
+/// face and the wall's outward direction (unit) — its width and its height over the eaves, and how
+/// far its roof runs on past the wall, as the main roof's does.
+pub struct RoofDetails {
+  pub rd_kind:   vector<integer>,
+  pub rd_x:      vector<float>,
+  pub rd_y:      vector<float>,
+  pub rd_nx:     vector<float>,
+  pub rd_ny:     vector<float>,
+  pub rd_width:  vector<float>,
+  pub rd_height: vector<float>,
+  pub rd_over:   vector<float>,
+  pub rd_n:      integer,
+}
+
+/// No details.
+pub fn roof_details_new() -> RoofDetails {
+  RoofDetails { rd_kind: [], rd_x: [], rd_y: [], rd_nx: [], rd_ny: [], rd_width: [], rd_height: [], rd_over: [], rd_n: 0 }
+}
+
+/// Place a detail of `kind` at (x, y) on a wall's outer face whose outward direction is (nx, ny),
+/// `width` wide and `height` over the eaves, its roof running `over` past the wall.  Answers its number.
+pub fn roof_detail_add(d: RoofDetails, kind: integer, x: float, y: float, nx: float, ny: float,
+                       width: float, height: float, over: float) -> integer {
+  d.rd_kind += [kind]; d.rd_x += [x]; d.rd_y += [y]; d.rd_nx += [nx]; d.rd_ny += [ny];
+  d.rd_width += [width]; d.rd_height += [height]; d.rd_over += [over];
+  d.rd_n = d.rd_n + 1;
+  d.rd_n - 1
+}
+
+// A gable detail's measures from the roof round it: (its eaves' height at its wall, its peak, its side
+// pitch, how far back behind the wall its ridge runs — where the main roof has risen to its peak).
+fn gable_measures(t: const Track, peak: float, slope: float, d: const RoofDetails, i: integer) -> (float, float, float, float) {
+  x = d.rd_x[i] ?? 0.0;
+  y = d.rd_y[i] ?? 0.0;
+  eaves = peak - slope * track_distance(t, x, y);
+  top = eaves + (d.rd_height[i] ?? 0.0);
+  half = (d.rd_width[i] ?? 0.0) * 0.5;
+  pitch = (d.rd_height[i] ?? 0.0) / half ?? 1.0;
+  back = (d.rd_height[i] ?? 0.0) / slope ?? 0.0;
+  (eaves, top, pitch, back)
+}
+
+// Whether (px, py) lies in a gable detail's own footprint in front of its wall: the gap in the main
+// roof's eaves, as wide as the gable's roof.
+fn in_gable_gap(d: const RoofDetails, i: integer, px: float, py: float) -> boolean {
+  nx = d.rd_nx[i] ?? 0.0;
+  ny = d.rd_ny[i] ?? 0.0;
+  out = (px - (d.rd_x[i] ?? 0.0)) * nx + (py - (d.rd_y[i] ?? 0.0)) * ny;
+  along = (px - (d.rd_x[i] ?? 0.0)) * (0.0 - ny) + (py - (d.rd_y[i] ?? 0.0)) * nx;
+  reach = (d.rd_width[i] ?? 0.0) * 0.5 + (d.rd_over[i] ?? 0.0);
+  out > 0.0 && along > 0.0 - reach && along < reach
+}
+
+/// The faces of the roof `roof_ridge` draws with track `t`, `peak` high on its ridges and falling
+/// `slope` a unit away from them, over the outline `xs`, `ys` (a simple polygon, either way round;
+/// grown by however far the roof runs on past the walls).  Every corner is at
+/// `peak - slope * track_distance(t, x, y)`; every face is flat.
+///
+/// With `details`, the main roof leaves out what a gable's own footprint covers (its gap), and — unless
+/// `detail_faces` is false, for a caller that adds each detail's faces itself (`roof_detail_faces`, as
+/// `hex_draw`'s details do) — each detail's own faces follow, segment -1, side the detail's number.
+/// Any number of details, anywhere on the roof.
+pub fn roof_ridge_faces(t: const Track, peak: float, slope: float, xs: const vector<float>, ys: const vector<float>,
+                        details: const RoofDetails = roof_details_new(), detail_faces: boolean = true) -> RoofFaces {
+  out = RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] };
+  // the lines where the nearest segment or its side changes, as a x + b y = c
+  la: vector<float> = [];
+  lb: vector<float> = [];
+  lc: vector<float> = [];
+  nsx: vector<float> = [];
+  nsy: vector<float> = [];
+  nsc: vector<float> = [];
+  for i in 0..t.tk_n {
+    if (t.tk_kind[i] ?? 0) != WAY_STRAIGHT { continue; }
+    ax = t.tk_p[i * 6] ?? 0.0; ay = t.tk_p[i * 6 + 1] ?? 0.0;
+    bx = t.tk_p[i * 6 + 2] ?? 0.0; by = t.tk_p[i * 6 + 3] ?? 0.0;
+    l = sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)) ?? 0.0;
+    if l < 0.000001 { continue; }
+    ux = (bx - ax) / l ?? 1.0;
+    uy = (by - ay) / l ?? 0.0;
+    // its own line, and the lines square to it at its two ends
+    la += [0.0 - uy, ux, ux]; lb += [ux, uy, uy]; lc += [(0.0 - uy) * ax + ux * ay, ux * ax + uy * ay, ux * bx + uy * by];
+    // with every segment before it: where their slopes stand as high, both ways round
+    for j in 0..len(nsx) {
+      for sg in [1.0, -1.0] {
+        a = (0.0 - uy) - sg * (nsx[j] ?? 0.0);
+        b = ux - sg * (nsy[j] ?? 0.0);
+        if a * a + b * b < 0.000000001 { continue; }
+        la += [a]; lb += [b]; lc += [((0.0 - uy) * ax + ux * ay) - sg * (nsc[j] ?? 0.0)];
+      }
+    }
+    nsx += [0.0 - uy]; nsy += [ux]; nsc += [(0.0 - uy) * ax + ux * ay];
+  }
+  // a gable detail's gap: cut along its wall's line and its roof's two sides
+  for i in 0..details.rd_n {
+    if (details.rd_kind[i] ?? 0) != DETAIL_GABLE { continue; }
+    dnx = details.rd_nx[i] ?? 0.0;
+    dny = details.rd_ny[i] ?? 0.0;
+    dx = details.rd_x[i] ?? 0.0;
+    dy = details.rd_y[i] ?? 0.0;
+    reach = (details.rd_width[i] ?? 0.0) * 0.5 + (details.rd_over[i] ?? 0.0);
+    along0 = dx * (0.0 - dny) + dy * dnx;
+    la += [dnx, 0.0 - dny, 0.0 - dny]; lb += [dny, dnx, dnx]; lc += [dnx * dx + dny * dy, along0 - reach, along0 + reach];
+  }
+  // the outline in convex pieces, each cut by every line
+  pieces = poly_ears(xs, ys);
+  for k in 0..len(la) {
+    next: vector<RoofPoly> = [];
+    for pc in pieces {
+      for keep in [1.0, -1.0] {
+        part = poly_cut(pc, la[k] ?? 0.0, lb[k] ?? 0.0, lc[k] ?? 0.0, keep);
+        if len(part.px) >= 3 && (poly_area2(part.px, part.py) > 0.000001 || poly_area2(part.px, part.py) < -0.000001) { next += [part]; }
+      }
+    }
+    pieces = next;
+  }
+  // each piece a face: its corners on the surface, counter-clockwise from above; the segment and side
+  // nearest its middle
+  for pc in pieces {
+    n = len(pc.px);
+    ccw = poly_area2(pc.px, pc.py) > 0.0;
+    mx = 0.0;
+    my = 0.0;
+    for k in 0..n {
+      mx += (pc.px[k] ?? 0.0) / (n as float) ?? 0.0;
+      my += (pc.py[k] ?? 0.0) / (n as float) ?? 0.0;
+    }
+    gap = false;
+    for i in 0..details.rd_n { if (details.rd_kind[i] ?? 0) == DETAIL_GABLE && in_gable_gap(details, i, mx, my) { gap = true; } }
+    if gap { continue; }
+    best = -1;
+    bd = 1000000.0;
+    for i in 0..t.tk_n {
+      d = seg_distance(t, i, mx, my);
+      if d < bd { bd = d; best = i; }
+    }
+    side = 1;
+    if best >= 0 {
+      ax = t.tk_p[best * 6] ?? 0.0; ay = t.tk_p[best * 6 + 1] ?? 0.0;
+      bx = t.tk_p[best * 6 + 2] ?? 0.0; by = t.tk_p[best * 6 + 3] ?? 0.0;
+      if (bx - ax) * (my - ay) - (by - ay) * (mx - ax) < 0.0 { side = -1; }
+    }
+    out.rfc_n += [n];
+    for k in 0..n {
+      m = if ccw { k } else { n - 1 - k };
+      x = pc.px[m] ?? 0.0;
+      y = pc.py[m] ?? 0.0;
+      out.rfc_xyz += [x, y, peak - slope * track_distance(t, x, y)];
+    }
+    out.rfc_seg += [best];
+    out.rfc_side += [side];
+  }
+  // each gable detail's own faces
+  if detail_faces { for i in 0..details.rd_n { gable_faces(out, t, peak, slope, details, i); } }
+  out
+}
+
+/// Detail `i`'s own faces, on the roof `roof_ridge` draws with track `t`: a gable's two slopes in front
+/// of its wall from its ridge out to its eaves, and behind it from its ridge down to the valleys on the
+/// main roof; segment -1, side `i`.
+pub fn roof_detail_faces(t: const Track, peak: float, slope: float, details: const RoofDetails, i: integer) -> RoofFaces {
+  out = RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] };
+  gable_faces(out, t, peak, slope, details, i);
+  out
+}
+
+fn gable_faces(out: RoofFaces, t: const Track, peak: float, slope: float, details: const RoofDetails, i: integer) {
+  {
+    if (details.rd_kind[i] ?? 0) != DETAIL_GABLE { return; }
+    (eaves, top, pitch, back) = gable_measures(t, peak, slope, details, i);
+    dnx = details.rd_nx[i] ?? 0.0;
+    dny = details.rd_ny[i] ?? 0.0;
+    ax = 0.0 - dny;
+    ay = dnx;
+    dx = details.rd_x[i] ?? 0.0;
+    dy = details.rd_y[i] ?? 0.0;
+    half = (details.rd_width[i] ?? 0.0) * 0.5;
+    over = details.rd_over[i] ?? 0.0;
+    reach = half + over;
+    low = top - pitch * reach;
+    for e in [-1.0, 1.0] {
+      // in front of the wall: ridge front, eave front, eave at the wall, ridge at the wall
+      f = [dx + dnx * over, dy + dny * over, top,
+           dx + dnx * over + ax * e * reach, dy + dny * over + ay * e * reach, low,
+           dx + ax * e * reach, dy + ay * e * reach, low,
+           dx, dy, top];
+      // behind it: ridge at the wall, the wall's top at the gable's side, the ridge's back end
+      v = [dx, dy, top, dx + ax * e * half, dy + ay * e * half, eaves, dx - dnx * back, dy - dny * back, top];
+      for poly in [f, v] {
+        n = len(poly) / 3;
+        xs2: vector<float> = [for k in 0..n { poly[k * 3] ?? 0.0 }];
+        ys2: vector<float> = [for k in 0..n { poly[k * 3 + 1] ?? 0.0 }];
+        ccw = poly_area2(xs2, ys2) > 0.0;
+        out.rfc_n += [n];
+        for k in 0..n {
+          m = if ccw { k } else { n - 1 - k };
+          out.rfc_xyz += [poly[m * 3] ?? 0.0, poly[m * 3 + 1] ?? 0.0, poly[m * 3 + 2] ?? 0.0];
+        }
+        out.rfc_seg += [-1];
+        out.rfc_side += [i];
+      }
+    }
+  }
+}
+
+/// The roof's height along a wall's outer face from (ax, ay) to (bx, by), as (t, z) pairs in order —
+/// t the distance from (ax, ay) — straight between them: what `hex_edge::wall_quads` takes as a wall's
+/// top, so a wall rises to the roof over it (a gable end; over a door to its gable's peak).  The roof
+/// is `roof_ridge`'s with track `t`, and each gable detail standing on that wall rises from the eaves
+/// at its sides to its peak at its middle.
+pub fn roof_ridge_profile(t: const Track, peak: float, slope: float, details: const RoofDetails,
+                          ax: float, ay: float, bx: float, by: float) -> vector<float> {
+  l = sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)) ?? 0.0;
+  if l < 0.000001 { return []; }
+  ux = (bx - ax) / l ?? 1.0;
+  uy = (by - ay) / l ?? 0.0;
+  // where the roof bends along the line: where it crosses a segment's line, the lines square to a
+  // segment at its ends, and where two segments' slopes stand as high; and a gable's three points
+  ts: vector<float> = [0.0, l];
+  lines: vector<(float, float, float)> = [];
+  own: vector<(float, float, float)> = [];
+  for i in 0..t.tk_n {
+    if (t.tk_kind[i] ?? 0) != WAY_STRAIGHT { continue; }
+    sx = t.tk_p[i * 6] ?? 0.0; sy = t.tk_p[i * 6 + 1] ?? 0.0;
+    ex = t.tk_p[i * 6 + 2] ?? 0.0; ey = t.tk_p[i * 6 + 3] ?? 0.0;
+    sl = sqrt((ex - sx) * (ex - sx) + (ey - sy) * (ey - sy)) ?? 0.0;
+    if sl < 0.000001 { continue; }
+    vx = (ex - sx) / sl ?? 1.0;
+    vy = (ey - sy) / sl ?? 0.0;
+    me = (0.0 - vy, vx, (0.0 - vy) * sx + vx * sy);
+    lines += [me, (vx, vy, vx * sx + vy * sy), (vx, vy, vx * ex + vy * ey)];
+    // with every segment before it: where their slopes stand as high, both ways round (the valleys)
+    for o in own {
+      for sg in [1.0, -1.0] {
+        a = me.0 - sg * o.0;
+        b = me.1 - sg * o.1;
+        if a * a + b * b < 0.000000001 { continue; }
+        lines += [(a, b, me.2 - sg * o.2)];
+      }
+    }
+    own += [me];
+  }
+  for ln in lines {
+    den = ln.0 * ux + ln.1 * uy;
+    if den < 0.000000001 && den > -0.000000001 { continue; }
+    tt = (ln.2 - ln.0 * ax - ln.1 * ay) / den ?? -1.0;
+    if tt > 0.0 && tt < l { ts += [tt]; }
+  }
+  for i in 0..details.rd_n {
+    if (details.rd_kind[i] ?? 0) != DETAIL_GABLE { continue; }
+    nx = details.rd_nx[i] ?? 0.0;
+    ny = details.rd_ny[i] ?? 0.0;
+    // on this wall: its outward direction square to the wall's, and its point on the line
+    off = ((details.rd_x[i] ?? 0.0) - ax) * (0.0 - uy) + ((details.rd_y[i] ?? 0.0) - ay) * ux;
+    if (nx * ux + ny * uy) > 0.01 || (nx * ux + ny * uy) < -0.01 || off > 0.01 || off < -0.01 { continue; }
+    tc = ((details.rd_x[i] ?? 0.0) - ax) * ux + ((details.rd_y[i] ?? 0.0) - ay) * uy;
+    half = (details.rd_width[i] ?? 0.0) * 0.5;
+    for tt in [tc - half, tc, tc + half] { if tt > 0.0 && tt < l { ts += [tt]; } }
+  }
+  ts.sort();
+  // the roof at each of them: the main roof, and over it a gable standing on this wall
+  zs = fn(tt: float) -> float {
+    px = ax + ux * tt;
+    py = ay + uy * tt;
+    z = peak - slope * track_distance(t, px, py);
+    for i in 0..details.rd_n {
+      if (details.rd_kind[i] ?? 0) != DETAIL_GABLE { continue; }
+      nx = details.rd_nx[i] ?? 0.0;
+      ny = details.rd_ny[i] ?? 0.0;
+      if (nx * ux + ny * uy) > 0.01 || (nx * ux + ny * uy) < -0.01 { continue; }
+      off = ((details.rd_x[i] ?? 0.0) - ax) * (0.0 - uy) + ((details.rd_y[i] ?? 0.0) - ay) * ux;
+      if off > 0.01 || off < -0.01 { continue; }
+      along = (px - (details.rd_x[i] ?? 0.0)) * ux + (py - (details.rd_y[i] ?? 0.0)) * uy;
+      (eaves, top, pitch, back) = gable_measures(t, peak, slope, details, i);
+      _ = back;
+      g = top - pitch * (if along < 0.0 { 0.0 - along } else { along });
+      if g > z { z = g; }
+    }
+    z
+  };
+  out: vector<float> = [];
+  prev = -1.0;
+  for tt in ts {
+    if tt - prev < 0.000001 { continue; }
+    out += [tt, zs(tt)];
+    prev = tt;
+  }
+  out
 }

@@ -1,0 +1,132 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A roof's architectural details (`RoofDetails`, `DETAIL_GABLE`) in `roof_ridge_faces`,
+// `roof_detail_faces` and `roof_ridge_profile`: the first of the set (owner, 2026-12-03).  Every expected value is worked out
+// by hand from the fixture beside it.
+//
+// The fixture: a house 8 x 4 centred on the origin, its ridge along y = 0 running past both ends,
+// 5 high, falling 0.5 a unit: its eaves at y = +-2 are 4 high.  Its roof runs 0.375 past the walls.
+// A gable stands on its south wall (y = -2, outward (0, -1)) at x = 1, a tile (1.5) wide and half a
+// tile (0.75) high, its roof running 0.375 past the wall too.
+use hex_roof::*;
+use hex_way::*;
+
+// A few steps of a single at 20 (a 32-bit program's float: one step there is 1.9e-6, and a slope's
+// area summed over its pieces lands a step off): a wrong shape is off by far more.
+const EPS = 0.00001;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+fn house() -> Track {
+  t = track_new();
+  track_straight(t, -10.0, 0.0, 10.0, 0.0);
+  t
+}
+
+fn gable() -> RoofDetails {
+  d = roof_details_new();
+  _ = roof_detail_add(d, DETAIL_GABLE, 1.0, -2.0, 0.0, -1.0, 1.5, 0.75, 0.375);
+  d
+}
+
+fn start(r: const RoofFaces, f: integer) -> integer {
+  at = 0;
+  for k in 0..f { at += (r.rfc_n[k] ?? 0) * 3; }
+  at
+}
+
+fn area(r: const RoofFaces, f: integer) -> float {
+  at = start(r, f);
+  n = r.rfc_n[f] ?? 0;
+  a = 0.0;
+  for k in 0..n {
+    j = (k + 1) % n ?? 0;
+    a += (r.rfc_xyz[at + k * 3] ?? 0.0) * (r.rfc_xyz[at + j * 3 + 1] ?? 0.0) - (r.rfc_xyz[at + j * 3] ?? 0.0) * (r.rfc_xyz[at + k * 3 + 1] ?? 0.0);
+  }
+  a * 0.5
+}
+
+fn area_of(r: const RoofFaces, seg: integer, side: integer) -> float {
+  sum = 0.0;
+  for f in 0..len(r.rfc_n) {
+    if (r.rfc_seg[f] ?? -9) == seg && (r.rfc_side[f] ?? -9) == side { sum += area(r, f); }
+  }
+  sum
+}
+
+fn has_corner(r: const RoofFaces, x: float, y: float, h: float) -> boolean {
+  for k in 0..len(r.rfc_xyz) / 3 {
+    if near(r.rfc_xyz[k * 3] ?? 0.0, x) && near(r.rfc_xyz[k * 3 + 1] ?? 0.0, y) && near(r.rfc_xyz[k * 3 + 2] ?? 0.0, h) { return true; }
+  }
+  false
+}
+
+fn test_a_gable_takes_its_shape_from_the_roof_and_the_wall_round_it() {
+  r = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375], gable());
+  // its peak 0.75 over the eaves at its wall: 4.75; its ridge from 0.375 in front of the wall back
+  // to where the main roof stands as high (5 - 0.5 |y| = 4.75 at y = -0.5)
+  assert(has_corner(r, 1.0, -2.375, 4.75) && has_corner(r, 1.0, -2.0, 4.75), "its ridge at 4.75 from in front of the wall");
+  assert(has_corner(r, 1.0, -0.5, 4.75), "its ridge runs back to (1, -0.5), where the main roof is 4.75");
+  // its valleys from the wall's top at its sides (x = 0.25 and 1.75, 4 high) to that point
+  assert(has_corner(r, 0.25, -2.0, 4.0) && has_corner(r, 1.75, -2.0, 4.0), "its valleys start at the wall's top at its sides");
+  // its eaves 1.125 out from its middle, its side pitch 0.75 / 0.75 = 1: 4.75 - 1.125 = 3.625
+  assert(has_corner(r, -0.125, -2.375, 3.625) && has_corner(r, 2.125, -2.0, 3.625), "its eaves at 3.625, 1.125 out");
+  assert(len(r.rfc_n) > 0 && (r.rfc_seg[len(r.rfc_n) - 1] ?? 0) == -1, "its faces carry segment -1");
+}
+
+fn test_the_main_roof_has_a_gap_in_its_eaves_as_wide_as_the_gable() {
+  plain = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375]);
+  with = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375], gable());
+  // the south slope 8.75 x 2.375 = 20.78125; less the gap, 2.25 wide (the gable's roof) and 0.375 deep
+  assert(near(area_of(plain, 0, -1), 20.78125), "the south slope without the gable: 20.78125, got {area_of(plain, 0, -1)}");
+  assert(near(area_of(with, 0, -1), 20.78125 - 0.84375), "with it, less its gap: 19.9375, got {area_of(with, 0, -1)}");
+  assert(near(area_of(with, 0, 1), 20.78125), "the north slope untouched");
+}
+
+fn test_the_wall_under_it_rises_to_its_peak() {
+  // along the south wall from x = -4 to 4: the eaves (4) but over the gable, rising from x = 0.25
+  // (t = 4.25) to its peak 4.75 at x = 1 (t = 5) and down to 4 at x = 1.75 (t = 5.75)
+  p = roof_ridge_profile(house(), 5.0, 0.5, gable(), -4.0, -2.0, 4.0, -2.0);
+  at = fn(tt: float) -> float {
+    z = -1.0;
+    for k in 0..len(p) / 2 { if near(p[k * 2] ?? -9.0, tt) { z = p[k * 2 + 1] ?? -1.0; } }
+    z
+  };
+  assert(near(at(0.0), 4.0) && near(at(8.0), 4.0), "the eaves at the wall's ends");
+  assert(near(at(4.25), 4.0) && near(at(5.0), 4.75) && near(at(5.75), 4.0), "rising to the gable's peak 4.75 at x = 1");
+  // an end wall (x = 4, y -2 .. 2) rises to the ridge: 4 at its ends, 5 at y = 0 (t = 2)
+  e = roof_ridge_profile(house(), 5.0, 0.5, gable(), 4.0, -2.0, 4.0, 2.0);
+  found = false;
+  for k in 0..len(e) / 2 { if near(e[k * 2] ?? -9.0, 2.0) && near(e[k * 2 + 1] ?? 0.0, 5.0) { found = true; } }
+  assert(found && near(e[1] ?? 0.0, 4.0), "the gable end rises from 4 to the ridge's 5");
+}
+
+fn test_any_number_of_gables_each_with_its_own_gap() {
+  // a second gable on the north wall (y = 2, outward (0, 1)) at x = -2: its own gap, 0.84375 off the
+  // north slope too; its peak again 4.75, its ridge back to (-2, 0.5)
+  d = gable();
+  _ = roof_detail_add(d, DETAIL_GABLE, -2.0, 2.0, 0.0, 1.0, 1.5, 0.75, 0.375);
+  r = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375], d);
+  assert(near(area_of(r, 0, -1), 19.9375) && near(area_of(r, 0, 1), 19.9375), "each slope less its own gable's gap");
+  assert(has_corner(r, -2.0, 2.375, 4.75) && has_corner(r, -2.0, 0.5, 4.75), "the north gable's ridge at 4.75 back to (-2, 0.5)");
+  assert(has_corner(r, 1.0, -0.5, 4.75), "the south one as before");
+}
+
+fn test_a_detail_s_faces_can_be_asked_for_alone() {
+  // the composition adds each detail's faces itself: the roof without them still has the gap; the
+  // detail's own are its four faces (two slopes in front of the wall, two valleys behind)
+  r = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375], gable(), false);
+  for f in 0..len(r.rfc_n) { assert((r.rfc_seg[f] ?? -1) >= 0, "no detail's face in the roof asked without them"); }
+  assert(near(area_of(r, 0, -1), 19.9375), "the gap is still cut");
+  g = roof_detail_faces(house(), 5.0, 0.5, gable(), 0);
+  assert(len(g.rfc_n) == 4 && has_corner(g, 1.0, -0.5, 4.75), "the gable's four faces, its ridge back to (1, -0.5)");
+}
+
+fn main() {
+  test_a_gable_takes_its_shape_from_the_roof_and_the_wall_round_it();
+  test_the_main_roof_has_a_gap_in_its_eaves_as_wide_as_the_gable();
+  test_the_wall_under_it_rises_to_its_peak();
+  test_any_number_of_gables_each_with_its_own_gap();
+  test_a_detail_s_faces_can_be_asked_for_alone();
+}

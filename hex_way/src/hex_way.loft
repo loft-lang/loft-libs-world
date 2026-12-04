@@ -58,7 +58,7 @@ pub fn track_arc(t: Track, cx: float, cy: float, r: float, a0: float, a1: float)
   t.tk_n = t.tk_n + 1;
 }
 
-fn pv(t: Track, i: integer, j: integer) -> float { t.tk_p[i * 6 + j] ?? 0.0 }
+fn pv(t: const Track, i: integer, j: integer) -> float { t.tk_p[i * 6 + j] ?? 0.0 }
 
 // An angle difference brought into [0, 2pi).
 //
@@ -76,7 +76,7 @@ fn ang_wrap(d: float) -> float {
 
 // One segment's length.  The unit `track_len` sums and the unit a position along the track
 // is measured in.
-pub fn seg_len(t: Track, i: integer) -> float {
+pub fn seg_len(t: const Track, i: integer) -> float {
   if (t.tk_kind[i] ?? 0) == WAY_STRAIGHT {
     dx = pv(t, i, 2) - pv(t, i, 0);
     dy = pv(t, i, 3) - pv(t, i, 1);
@@ -95,7 +95,7 @@ pub fn track_len(t: Track) -> float {
 }
 
 // Point at arc-length `s` along segment i.
-pub fn seg_point(t: Track, i: integer, s: float) -> (float, float) {
+pub fn seg_point(t: const Track, i: integer, s: float) -> (float, float) {
   if (t.tk_kind[i] ?? 0) == WAY_STRAIGHT {
     seg_l = seg_len(t, i);
     if seg_l < 0.000001 { return (pv(t, i, 0), pv(t, i, 1)); }
@@ -197,7 +197,7 @@ pub fn track_offset(t: Track, d: float) -> Track {
 }
 
 // Distance from a point to the centreline (min over segments).
-pub fn seg_distance(t: Track, i: integer, px: float, py: float) -> float {
+pub fn seg_distance(t: const Track, i: integer, px: float, py: float) -> float {
   if (t.tk_kind[i] ?? 0) == WAY_STRAIGHT {
     ax = pv(t, i, 0); ay = pv(t, i, 1);
     vx = pv(t, i, 2) - ax; vy = pv(t, i, 3) - ay;
@@ -235,7 +235,7 @@ pub fn seg_distance(t: Track, i: integer, px: float, py: float) -> float {
 
 // How far a point lies from the track.  The test for "am I on the road", and the reason the
 // per-segment distance is kept cheap.
-pub fn track_distance(t: Track, px: float, py: float) -> float {
+pub fn track_distance(t: const Track, px: float, py: float) -> float {
   best = 1000000.0;
   for i in 0..t.tk_n {
     d = seg_distance(t, i, px, py);

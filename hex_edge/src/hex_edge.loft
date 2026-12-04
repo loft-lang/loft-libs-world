@@ -101,7 +101,7 @@ pub fn surf_arc(s: Surfaces, cx: float, cy: float, r: float) -> integer {
 }
 
 // Distance from a world point to surface `id` — the metric junction arbitration uses.
-pub fn surf_distance(s: Surfaces, id: integer, px: float, py: float) -> float {
+pub fn surf_distance(s: const Surfaces, id: integer, px: float, py: float) -> float {
   if id <= 0 || id >= s.sf_n { return 1000000.0; }
   kind = s.sf_kind[id] ?? 0;
   if kind == 1 {
@@ -117,7 +117,7 @@ pub fn surf_distance(s: Surfaces, id: integer, px: float, py: float) -> float {
 }
 
 // The outward normal of surface `id` at world point (px,py).
-pub fn surf_normal(s: Surfaces, id: integer, px: float, py: float) -> (float, float) {
+pub fn surf_normal(s: const Surfaces, id: integer, px: float, py: float) -> (float, float) {
   if id <= 0 || id >= s.sf_n { return (0.0, 0.0); }
   kind = s.sf_kind[id] ?? 0;
   if kind == 1 { return (s.sf_a[id] ?? 0.0, s.sf_b[id] ?? 0.0); }
@@ -397,7 +397,7 @@ pub fn feature_add(f: Features, surf: integer, s0: float, s1: float,
 
 // Where along surface `id` does this point sit?  Straight: distance along its direction.
 // Arc: arc length from angle 0.  This is the parameter a feature interval is stated in.
-pub fn surf_param(s: Surfaces, id: integer, px: float, py: float) -> float {
+pub fn surf_param(s: const Surfaces, id: integer, px: float, py: float) -> float {
   if id <= 0 || id >= s.sf_n { return 0.0; }
   if (s.sf_kind[id] ?? 0) == 1 {
     nx = s.sf_a[id] ?? 0.0;
@@ -790,7 +790,7 @@ pub fn sight_clear(e: EdgeSet, m: Materials, x0: float, y0: float, z0: float,
 // putting a door there means turning that interval back into a position. Without this the
 // only way to place a door on an existing opening is to search for it.
 // Example: @HXE-008
-pub fn surf_point(s: Surfaces, id: integer, t: float) -> (float, float) {
+pub fn surf_point(s: const Surfaces, id: integer, t: float) -> (float, float) {
   if id <= 0 || id >= s.sf_n { return (0.0, 0.0); }
   if (s.sf_kind[id] ?? 0) == 1 {
     nx = s.sf_a[id] ?? 0.0;
@@ -804,4 +804,352 @@ pub fn surf_point(s: Surfaces, id: integer, t: float) -> (float, float) {
   r = s.sf_c[id] ?? 1.0;
   a = t / r ?? 0.0;
   (cx + r * cos(a), cy + r * sin(a))
+}
+
+// ── A wall and its openings as something drawn ───────────────────────────────
+//
+// A straight surface is a wall's middle line; a wall stands on it from one height to
+// another, `thick` across, its + side the side the surface's normal points to.  These
+// answer the wall and the doors and windows cut into it (`Features`) as quads: four corners
+// each, wound counter-clockwise seen from the side the quad faces, the material it is of
+// and the part it is.  What a material looks like is the caller's: a quad names the
+// material, never a picture (tile-world-game LIBRARY_MOVE.md, Move 1 step 1c).
+//
+// Units are the surfaces': x and y in the plane, z up, in whatever unit the caller's
+// surfaces are in.  The sizes of a frame, a leaf, a sill and a glazing bar below are in
+// metres, the unit tile-world-game's houses are in.
+
+/// A wall's face on its + side (the side its normal points to) or its - side.
+pub const PART_FACE   = 1;
+/// A wall's top.
+pub const PART_TOP    = 2;
+/// A wall's end: square, or mitred where it meets the next wall.
+pub const PART_END    = 3;
+/// An opening's sides, sill and head, through the wall.
+pub const PART_REVEAL = 4;
+/// A door's or a window's frame.
+pub const PART_FRAME  = 5;
+/// A door's leaf.
+pub const PART_LEAF   = 6;
+/// A window's glass.
+pub const PART_GLASS  = 7;
+/// A window's sill: the outer one stands out of the wall's + side, the inner one out of its - side.
+pub const PART_SILL   = 8;
+/// A window's glazing bars.
+pub const PART_BAR    = 9;
+
+/// How wide a door's or a window's frame is, seen from the front.
+pub const FRAME_WIDTH = 0.08;
+/// How thick a door's leaf is.
+pub const LEAF_THICK  = 0.05;
+/// How thick a window's frame and glazing bars are, through the wall.
+pub const SASH_DEPTH  = 0.12;
+/// How wide a glazing bar is.
+pub const BAR_WIDTH   = 0.04;
+/// How far a window's outer sill stands out of the wall's + side, and how thick it is.
+pub const SILL_OUT    = 0.08;
+pub const SILL_THICK  = 0.06;
+/// How far a sill's top stands over the opening's floor.
+pub const SILL_RISE   = 0.01;
+
+/// Quads, one after another: twelve numbers a quad in `qd_xyz` (its corners' x, y and z),
+/// its material and its part (`PART_*`).
+pub struct Quads {
+  pub qd_xyz:  vector<float>,
+  pub qd_mat:  vector<integer>,
+  pub qd_part: vector<integer>,
+  pub qd_n:    integer,
+}
+
+/// No quads yet.
+pub fn quads_new() -> Quads {
+  x: vector<float> = [];
+  m: vector<integer> = [];
+  p: vector<integer> = [];
+  Quads { qd_xyz: x, qd_mat: m, qd_part: p, qd_n: 0 }
+}
+
+/// A quad from four corners, wound counter-clockwise seen from the side `out` points to: a builder a
+/// detail's routine draws with (tile-world-game LIBRARY_MOVE.md, architectural details).
+pub fn quad_add(q: Quads, a: (float, float, float), b: (float, float, float), c: (float, float, float),
+            d: (float, float, float), out: (float, float, float), mat: integer, part: integer) {
+  ux = b.0 - a.0; uy = b.1 - a.1; uz = b.2 - a.2;
+  vx = c.0 - a.0; vy = c.1 - a.1; vz = c.2 - a.2;
+  nx = uy * vz - uz * vy;
+  ny = uz * vx - ux * vz;
+  nz = ux * vy - uy * vx;
+  if nx * out.0 + ny * out.1 + nz * out.2 < 0.0 {
+    q.qd_xyz += [a.0, a.1, a.2, d.0, d.1, d.2, c.0, c.1, c.2, b.0, b.1, b.2];
+  } else {
+    q.qd_xyz += [a.0, a.1, a.2, b.0, b.1, b.2, c.0, c.1, c.2, d.0, d.1, d.2];
+  }
+  q.qd_mat += [mat];
+  q.qd_part += [part];
+  q.qd_n = q.qd_n + 1;
+}
+
+/// A point of a frame: `t` along (ux, uy) from (ox, oy), `n` across it (to its right, (uy, -ux)), z up.
+pub fn frame_point(ox: float, oy: float, ux: float, uy: float, t: float, n: float, z: float) -> (float, float, float) {
+  (ox + ux * t + uy * n, oy + uy * t - ux * n, z)
+}
+
+/// A box in a frame: t0 .. t1 along (ux, uy), n0 .. n1 across, z0 .. z1 up; its six sides, each wound
+/// to face out — a builder a detail's routine draws with.
+pub fn box_add(q: Quads, ox: float, oy: float, ux: float, uy: float, t0: float, t1: float,
+           n0: float, n1: float, z0: float, z1: float, mat: integer, part: integer) {
+  if t1 - t0 <= 0.0 || n1 - n0 <= 0.0 || z1 - z0 <= 0.0 { return; }
+  nx = uy;
+  ny = 0.0 - ux;
+  p000 = frame_point(ox, oy, ux, uy, t0, n0, z0); p100 = frame_point(ox, oy, ux, uy, t1, n0, z0);
+  p010 = frame_point(ox, oy, ux, uy, t0, n1, z0); p110 = frame_point(ox, oy, ux, uy, t1, n1, z0);
+  p001 = frame_point(ox, oy, ux, uy, t0, n0, z1); p101 = frame_point(ox, oy, ux, uy, t1, n0, z1);
+  p011 = frame_point(ox, oy, ux, uy, t0, n1, z1); p111 = frame_point(ox, oy, ux, uy, t1, n1, z1);
+  quad_add(q, p000, p100, p101, p001, (0.0 - nx, 0.0 - ny, 0.0), mat, part);
+  quad_add(q, p010, p110, p111, p011, (nx, ny, 0.0), mat, part);
+  quad_add(q, p000, p010, p011, p001, (0.0 - ux, 0.0 - uy, 0.0), mat, part);
+  quad_add(q, p100, p110, p111, p101, (ux, uy, 0.0), mat, part);
+  quad_add(q, p000, p100, p110, p010, (0.0, 0.0, -1.0), mat, part);
+  quad_add(q, p001, p101, p111, p011, (0.0, 0.0, 1.0), mat, part);
+}
+
+// The features on surface `surf` that lie in t0 .. t1, in order along it: (from, to, sill, head).
+fn openings_on(f: const Features, surf: integer, t0: float, t1: float, z0: float, z1: float)
+    -> vector<(float, float, float, float)> {
+  out: vector<(float, float, float, float)> = [];
+  for i in 0..f.fe_n {
+    if (f.fe_surf[i] ?? 0) != surf { continue; }
+    a = f.fe_s0[i] ?? 0.0;
+    b = f.fe_s1[i] ?? 0.0;
+    if a > b { (a, b) = (b, a); }
+    za = f.fe_z0[i] ?? z0;
+    zb = f.fe_z1[i] ?? z1;
+    if a < t0 { a = t0; }
+    if b > t1 { b = t1; }
+    if za < z0 { za = z0; }
+    if zb > z1 { zb = z1; }
+    if b - a <= 0.0 || zb - za <= 0.0 { continue; }
+    // in its place along the surface, built anew: loft 2026.11 emptied a vector before the
+    // expression that reassigns it had read it (`out = [.. out[j] ..]`), and this package
+    // takes lofts from 2026.7
+    placed: vector<(float, float, float, float)> = [];
+    put = false;
+    for o in out {
+      if !put && a < o.0 {
+        placed += [(a, b, za, zb)];
+        put = true;
+      }
+      placed += [o];
+    }
+    if !put { placed += [(a, b, za, zb)]; }
+    out = placed;
+  }
+  out
+}
+
+// The wall's top at `t` along it: `tops` — (t, z) pairs in order along the wall — between its
+// points, its first or last height beyond them; `z1` when there are none.
+fn top_at(tops: const vector<float>, t: float, z1: float) -> float {
+  n = len(tops) / 2;
+  if n == 0 { return z1; }
+  if t <= (tops[0] ?? t) { return tops[1] ?? z1; }
+  for k in 0..n - 1 {
+    ta = tops[k * 2] ?? 0.0;
+    tb = tops[k * 2 + 2] ?? ta;
+    if t <= tb {
+      za = tops[k * 2 + 1] ?? z1;
+      zb = tops[k * 2 + 3] ?? za;
+      f = (t - ta) / (tb - ta) ?? 0.0;
+      return za + (zb - za) * f;
+    }
+  }
+  tops[(n - 1) * 2 + 1] ?? z1
+}
+
+// From a to b along the wall, the places its top bends between them, with a and b.
+fn top_cuts(tops: const vector<float>, a: float, b: float) -> vector<float> {
+  out: vector<float> = [a];
+  for k in 0..len(tops) / 2 {
+    t = tops[k * 2] ?? a;
+    if t > a + 0.000001 && t < b - 0.000001 { out += [t]; }
+  }
+  out += [b];
+  out
+}
+
+// A face's strip from height `zb` up to the wall's top, from a to b along it, on its side `n` across:
+// cut where the top bends, so each piece is flat.
+fn strip_up(q: Quads, ox: float, oy: float, ux: float, uy: float, a: float, b: float, n: float, zb: float,
+            tops: const vector<float>, z1: float, out: (float, float, float), mat: integer) {
+  cuts = top_cuts(tops, a, b);
+  for k in 0..len(cuts) - 1 {
+    p = cuts[k] ?? a;
+    r = cuts[k + 1] ?? b;
+    quad_add(q, frame_point(ox, oy, ux, uy, p, n, zb), frame_point(ox, oy, ux, uy, r, n, zb),
+             frame_point(ox, oy, ux, uy, r, n, top_at(tops, r, z1)), frame_point(ox, oy, ux, uy, p, n, top_at(tops, p, z1)),
+             out, mat, PART_FACE);
+  }
+}
+
+/// The wall standing on straight surface `surf` from height z0 to z1, `thick` across, as
+/// quads of material `mat`: its two faces, with its openings (the `Features` on the
+/// surface) left out of them, its top, its two ends, and each opening's sides, sill and head
+/// through it.  Its + side runs from `out0` to `out1` along the surface (`surf_param`'s
+/// measure), its - side from `in0` to `in1`: equal for a square end; for a wall that meets
+/// the next at a corner, each side runs on to where that side of the next wall meets it, so
+/// the two ends are one mitre and the corner closes with no gap and no overlap.  The
+/// openings are taken where they lie within both sides; they are not to overlap each other.
+/// With `tops` — (t, z) pairs in order along the surface — its top follows them instead of z1,
+/// straight between them: a wall rising under a roof's gable end, or over a door to a gable's peak
+/// (tile-world-game LIBRARY_MOVE.md, Move 1 step 1g); the caller gives the roof's heights.
+/// Answers how many quads were added; none for a surface that is not straight.
+pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer, out0: float, out1: float,
+                  in0: float, in1: float, z0: float, z1: float, thick: float, mat: integer,
+                  tops: const vector<float> = []) -> integer {
+  if surf <= 0 || surf >= sf.sf_n || (sf.sf_kind[surf] ?? 0) != 1 { return 0; }
+  if z1 - z0 <= 0.0 || thick <= 0.0 { return 0; }
+  before = q.qd_n;
+  nx = sf.sf_a[surf] ?? 0.0;
+  ny = sf.sf_b[surf] ?? 0.0;
+  c = sf.sf_c[surf] ?? 0.0;
+  // the frame: along the surface (-ny, nx), across it its normal, which is to the right of that
+  ux = 0.0 - ny;
+  uy = nx;
+  ox = c * nx;
+  oy = c * ny;
+  h = thick * 0.5;
+  lo = if out0 > in0 { out0 } else { in0 };
+  hi = if out1 < in1 { out1 } else { in1 };
+  // the highest the wall stands: openings are taken up to it
+  zt = z1;
+  for k in 0..len(tops) / 2 { if (tops[k * 2 + 1] ?? z1) > zt { zt = tops[k * 2 + 1] ?? zt; } }
+  ops = openings_on(f, surf, lo, hi, z0, zt);
+  // the two faces, in strips round the openings
+  for side in [1.0, -1.0] {
+    n = h * side;
+    l = if side > 0.0 { out0 } else { in0 };
+    r = if side > 0.0 { out1 } else { in1 };
+    out = (nx * side, ny * side, 0.0);
+    at = l;
+    for op in ops {
+      if op.0 > at { strip_up(q, ox, oy, ux, uy, at, op.0, n, z0, tops, z1, out, mat); }
+      if op.2 > z0 {
+        quad_add(q, frame_point(ox, oy, ux, uy, op.0, n, z0), frame_point(ox, oy, ux, uy, op.1, n, z0),
+                 frame_point(ox, oy, ux, uy, op.1, n, op.2), frame_point(ox, oy, ux, uy, op.0, n, op.2), out, mat, PART_FACE);
+      }
+      if op.3 < top_at(tops, op.0, z1) || op.3 < top_at(tops, op.1, z1) {
+        strip_up(q, ox, oy, ux, uy, op.0, op.1, n, op.3, tops, z1, out, mat);
+      }
+      at = op.1;
+    }
+    if r > at { strip_up(q, ox, oy, ux, uy, at, r, n, z0, tops, z1, out, mat); }
+  }
+  // its top, cut where it bends (each side running on to its own end), and its two ends
+  tl = if out0 < in0 { out0 } else { in0 };
+  tr = if out1 > in1 { out1 } else { in1 };
+  cuts = top_cuts(tops, tl, tr);
+  for k in 0..len(cuts) - 1 {
+    pa = cuts[k] ?? tl;
+    pb = cuts[k + 1] ?? tr;
+    oa = if pa < out0 { out0 } else if pa > out1 { out1 } else { pa };
+    ob = if pb < out0 { out0 } else if pb > out1 { out1 } else { pb };
+    ia = if pa < in0 { in0 } else if pa > in1 { in1 } else { pa };
+    ib = if pb < in0 { in0 } else if pb > in1 { in1 } else { pb };
+    if ob - oa < 0.000001 && ib - ia < 0.000001 { continue; }
+    quad_add(q, frame_point(ox, oy, ux, uy, oa, h, top_at(tops, oa, z1)), frame_point(ox, oy, ux, uy, ob, h, top_at(tops, ob, z1)),
+             frame_point(ox, oy, ux, uy, ib, 0.0 - h, top_at(tops, ib, z1)), frame_point(ox, oy, ux, uy, ia, 0.0 - h, top_at(tops, ia, z1)),
+             (0.0, 0.0, 1.0), mat, PART_TOP);
+  }
+  quad_add(q, frame_point(ox, oy, ux, uy, out0, h, z0), frame_point(ox, oy, ux, uy, in0, 0.0 - h, z0),
+           frame_point(ox, oy, ux, uy, in0, 0.0 - h, top_at(tops, in0, z1)), frame_point(ox, oy, ux, uy, out0, h, top_at(tops, out0, z1)),
+           (0.0 - ux, 0.0 - uy, 0.0), mat, PART_END);
+  quad_add(q, frame_point(ox, oy, ux, uy, out1, h, z0), frame_point(ox, oy, ux, uy, in1, 0.0 - h, z0),
+           frame_point(ox, oy, ux, uy, in1, 0.0 - h, top_at(tops, in1, z1)), frame_point(ox, oy, ux, uy, out1, h, top_at(tops, out1, z1)),
+           (ux, uy, 0.0), mat, PART_END);
+  // each opening's sides, sill and head, through the wall
+  for op in ops {
+    quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.2), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.2),
+             frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.3), frame_point(ox, oy, ux, uy, op.0, h, op.3),
+             (ux, uy, 0.0), mat, PART_REVEAL);
+    quad_add(q, frame_point(ox, oy, ux, uy, op.1, h, op.2), frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.2),
+             frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.3), frame_point(ox, oy, ux, uy, op.1, h, op.3),
+             (0.0 - ux, 0.0 - uy, 0.0), mat, PART_REVEAL);
+    if op.2 > z0 {
+      quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.2), frame_point(ox, oy, ux, uy, op.1, h, op.2),
+               frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.2), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.2),
+               (0.0, 0.0, 1.0), mat, PART_REVEAL);
+    }
+    if op.3 < top_at(tops, op.0, z1) || op.3 < top_at(tops, op.1, z1) {
+      quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.3), frame_point(ox, oy, ux, uy, op.1, h, op.3),
+               frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.3), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.3),
+               (0.0, 0.0, -1.0), mat, PART_REVEAL);
+    }
+  }
+  q.qd_n - before
+}
+
+/// Feature `i` as something that stands in its opening, for a wall `thick` across: a door
+/// (`FEAT_DOOR`) is its frame, of material `frame`, and its leaf, of the feature's own
+/// material, hung on the frame's side at the feature's start and turned `open` of a quarter
+/// turn towards the wall's - side (0 shut, 1 standing square to the wall); a window
+/// (`FEAT_WINDOW`, `FEAT_LOOPHOLE`) is its frame and a cross of glazing bars, of material
+/// `frame`, its glass, of the feature's own material, at the wall's middle, and a sill each
+/// side, the outer one standing out of the wall's + side.  Answers how many quads were
+/// added; none for a feature on a surface that is not straight.
+pub fn feature_quads(q: Quads, sf: const Surfaces, f: const Features, i: integer, thick: float, frame: integer,
+                     open: float) -> integer {
+  if i < 0 || i >= f.fe_n { return 0; }
+  surf = f.fe_surf[i] ?? 0;
+  if surf <= 0 || surf >= sf.sf_n || (sf.sf_kind[surf] ?? 0) != 1 { return 0; }
+  before = q.qd_n;
+  nx = sf.sf_a[surf] ?? 0.0;
+  ny = sf.sf_b[surf] ?? 0.0;
+  c = sf.sf_c[surf] ?? 0.0;
+  ux = 0.0 - ny;
+  uy = nx;
+  ox = c * nx;
+  oy = c * ny;
+  h = thick * 0.5;
+  a = f.fe_s0[i] ?? 0.0;
+  b = f.fe_s1[i] ?? 0.0;
+  if a > b { (a, b) = (b, a); }
+  za = f.fe_z0[i] ?? 0.0;
+  zb = f.fe_z1[i] ?? 0.0;
+  inside = f.fe_mat[i] ?? 0;
+  fw = FRAME_WIDTH;
+  if (f.fe_kind[i] ?? 0) == FEAT_DOOR {
+    // the frame: a post each side and a head over the leaf, as deep as the wall
+    box_add(q, ox, oy, ux, uy, a, a + fw, 0.0 - h, h, za, zb, frame, PART_FRAME);
+    box_add(q, ox, oy, ux, uy, b - fw, b, 0.0 - h, h, za, zb, frame, PART_FRAME);
+    box_add(q, ox, oy, ux, uy, a + fw, b - fw, 0.0 - h, h, zb - fw, zb, frame, PART_FRAME);
+    // the leaf: shut, it lies between the posts flush with the wall's - face; it turns about
+    // its edge at the first post, there on that face, towards the - side: its own direction
+    // (ux, uy) turned anticlockwise seen from above, as the - side lies anticlockwise of it
+    turn = open * PI * 0.5;
+    lw = b - a - fw * 2.0;
+    hinge = frame_point(ox, oy, ux, uy, a + fw, 0.0 - h, 0.0);
+    lx = ux * cos(turn) - uy * sin(turn);
+    ly = uy * cos(turn) + ux * sin(turn);
+    box_add(q, hinge.0, hinge.1, lx, ly, 0.0, lw, 0.0, LEAF_THICK, za, zb - fw, inside, PART_LEAF);
+  } else {
+    sd = SASH_DEPTH * 0.5;
+    box_add(q, ox, oy, ux, uy, a, a + fw, 0.0 - sd, sd, za, zb, frame, PART_FRAME);
+    box_add(q, ox, oy, ux, uy, b - fw, b, 0.0 - sd, sd, za, zb, frame, PART_FRAME);
+    box_add(q, ox, oy, ux, uy, a + fw, b - fw, 0.0 - sd, sd, zb - fw, zb, frame, PART_FRAME);
+    box_add(q, ox, oy, ux, uy, a + fw, b - fw, 0.0 - sd, sd, za, za + fw, frame, PART_FRAME);
+    // the glass at the wall's middle, and a cross of bars over it
+    quad_add(q, frame_point(ox, oy, ux, uy, a + fw, 0.0, za + fw), frame_point(ox, oy, ux, uy, b - fw, 0.0, za + fw),
+             frame_point(ox, oy, ux, uy, b - fw, 0.0, zb - fw), frame_point(ox, oy, ux, uy, a + fw, 0.0, zb - fw),
+             (nx, ny, 0.0), inside, PART_GLASS);
+    mt = (a + b) * 0.5;
+    mz = (za + zb) * 0.5;
+    bw = BAR_WIDTH * 0.5;
+    box_add(q, ox, oy, ux, uy, mt - bw, mt + bw, 0.0 - sd * 0.5, sd * 0.5, za + fw, zb - fw, frame, PART_BAR);
+    box_add(q, ox, oy, ux, uy, a + fw, mt - bw, 0.0 - sd * 0.5, sd * 0.5, mz - bw, mz + bw, frame, PART_BAR);
+    box_add(q, ox, oy, ux, uy, mt + bw, b - fw, 0.0 - sd * 0.5, sd * 0.5, mz - bw, mz + bw, frame, PART_BAR);
+    // the sills: outside from the frame out past the wall's + face, inside to just past its - face;
+    // their tops SILL_RISE over the opening's, so the two never lie in one plane
+    box_add(q, ox, oy, ux, uy, a - fw, b + fw, sd, h + SILL_OUT, za - SILL_THICK, za + SILL_RISE, frame, PART_SILL);
+    box_add(q, ox, oy, ux, uy, a, b, 0.0 - h - SILL_OUT * 0.5, 0.0 - sd, za - SILL_THICK * 0.5, za + SILL_RISE, frame, PART_SILL);
+  }
+  q.qd_n - before
 }

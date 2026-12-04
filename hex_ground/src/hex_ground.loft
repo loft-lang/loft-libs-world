@@ -449,6 +449,19 @@ pub fn ground_height_at(g: const Ground, x: float, y: float) -> float {
     + wb * ground_corner_height(g, k + corner_k(j1), m + corner_m(j1))
 }
 
+// @FR-HG-Surface: the ground's way up, for light that runs on across its faces
+// The ground's normal at (x, y): the way up from its surface as it is drawn, of unit length, from
+// its slope across half a step either way (`ground_height_at`).  Lit by it at each corner, the
+// faces of a cell's fan and its neighbours' take one light where they meet, so the ground reads as
+// one surface, not as the triangles it is drawn in.  On a plane it is the plane's normal exactly.
+pub fn ground_normal_at(g: const Ground, x: float, y: float) -> (float, float, float) {
+  e = g.gr_step * 0.5;
+  dx = (ground_height_at(g, x + e, y) - ground_height_at(g, x - e, y)) / (2.0 * e) ?? 0.0;
+  dy = (ground_height_at(g, x, y + e) - ground_height_at(g, x, y - e)) / (2.0 * e) ?? 0.0;
+  l = sqrt(dx * dx + dy * dy + 1.0) ?? 1.0;
+  ((0.0 - dx) / l ?? 0.0, (0.0 - dy) / l ?? 0.0, 1.0 / l ?? 1.0)
+}
+
 // A cell's level: `levels`' label within the ground's window, 0 beyond it.
 fn ground_level(g: const Ground, levels: const Labels, q: integer, r: integer) -> integer {
   if q < g.gr_q0 || q >= g.gr_q0 + g.gr_w || r < g.gr_r0 || r >= g.gr_r0 + g.gr_h { return 0; }

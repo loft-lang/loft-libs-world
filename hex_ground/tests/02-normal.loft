@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The ground's normal (`ground_normal_at`, @FR-HG-Surface): the way up from the surface as it is
+// drawn.  Worked out by hand: a ground whose cells lie on a plane z = a x + b y + c is drawn as
+// that plane (a fan's corners are means of cells on the plane, so on it too), and a plane's
+// normal is (-a, -b, 1) over its length.
+use hex_ground::*;
+use hex_field::*;
+
+const EPS = 0.000001;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+// A ground in metres (step 1.5) whose cells lie on z = a x + b y + c.
+fn plane(a: float, b: float, c: float) -> Ground {
+  g = ground_new(-6, -6, 13, 13, 1.5, 0);
+  for r in -6..7 {
+    for q in -6..7 {
+      (x, y) = ground_centre(1.5, q, r);
+      height_set(g.gr_heights, q, r, a * x + b * y + c);
+    }
+  }
+  g
+}
+
+fn test_flat_ground_points_straight_up() {
+  g = plane(0.0, 0.0, 2.0);
+  n = ground_normal_at(g, 0.3, -0.4);
+  assert(near(n.0, 0.0) && near(n.1, 0.0) && near(n.2, 1.0), "flat: (0, 0, 1), got ({n.0}, {n.1}, {n.2})");
+}
+
+fn test_a_slope_points_away_from_its_rise() {
+  // rising 0.5 a metre east: the normal (-0.5, 0, 1) / sqrt(1.25), leaning west
+  g = plane(0.5, 0.0, 0.0);
+  l = sqrt(1.25);
+  for p in [(0.0, 0.0), (0.7, 0.2), (-1.1, 0.9)] {
+    n = ground_normal_at(g, p.0, p.1);
+    assert(near(n.0, (-0.5 / l)!) && near(n.1, 0.0) && near(n.2, (1.0 / l)!), "east slope at ({p.0}, {p.1}): got ({n.0}, {n.1}, {n.2})");
+  }
+  // rising 0.25 a metre north and 0.5 east: (-0.5, -0.25, 1) / sqrt(1.3125)
+  h = plane(0.5, 0.25, 1.0);
+  m = sqrt(1.3125);
+  n = ground_normal_at(h, 0.4, -0.3);
+  assert(near(n.0, (-0.5 / m)!) && near(n.1, (-0.25 / m)!) && near(n.2, (1.0 / m)!), "north-east slope: got ({n.0}, {n.1}, {n.2})");
+}
+
+fn test_two_fans_meeting_take_one_normal_where_they_meet() {
+  // a hill made of cells: a point on the edge between two cells has one normal, whichever cell
+  // asks (it is asked of the ground, not of a face) — the light runs on across the edge
+  g = ground_new(-6, -6, 13, 13, 1.5, 0);
+  ground_hill(g, 0.0, 0.0, 6.0, 3.0);
+  (ax, ay) = ground_centre(1.5, 0, 0);
+  (bx, by) = ground_centre(1.5, 1, 0);
+  mx = (ax + bx) * 0.5;
+  my = (ay + by) * 0.5;
+  n1 = ground_normal_at(g, mx, my);
+  n2 = ground_normal_at(g, mx, my);
+  assert(near(n1.0, n2.0) && near(n1.1, n2.1) && near(n1.2, n2.2), "one normal at a point");
+  // and it leans away from the hill's top, which lies west of it
+  assert(n1.0 > 0.0 && n1.2 > 0.0 && near(n1.0 * n1.0 + n1.1 * n1.1 + n1.2 * n1.2, 1.0), "leans east, away from the top, of unit length");
+}
+
+fn main() {
+  test_flat_ground_points_straight_up();
+  test_a_slope_points_away_from_its_rise();
+  test_two_fans_meeting_take_one_normal_where_they_meet();
+}

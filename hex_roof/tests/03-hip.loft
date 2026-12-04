@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A hipped roof (`roof_hip_fit`, `ROOF_HIP`, `roof_hip_faces`): tile-world-game LIBRARY_MOVE.md,
+// Move 1 step 1b.  Every expected value is worked out by hand from the fixture beside it.
+//
+// The fixture: a rectangle centred on (0, 0), 8 long along x and 4 across (halves 4 and 2),
+// eaves at 3, rising 0.5 a unit.  Its ridge runs 4 - 2 = 2 either way from the middle, from
+// (-2, 0) to (2, 0), 0.5 x 2 = 1 over the eaves: at 4.
+use hex_roof::*;
+
+const EPS = 0.000001;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+fn fixture() -> RoofFit { roof_hip_fit(0.0, 0.0, 1.0, 0.0, 4.0, 2.0, 3.0, 0.5) }
+
+fn test_a_hip_has_its_ridge_where_its_rectangle_says() {
+  f = fixture();
+  assert(f.rf_kind == ROOF_HIP, "a hip");
+  assert(near(f.rf_x, -2.0) && near(f.rf_y, 0.0) && near(f.rf_x2, 2.0) && near(f.rf_y2, 0.0), "its ridge from (-2, 0) to (2, 0)");
+  assert(near(f.rf_z, 4.0), "its ridge 1 over the eaves");
+}
+
+fn test_a_hip_is_the_eaves_all_round_and_its_ends_are_flat() {
+  f = fixture();
+  assert(near(roof_eval(f, 0.0, 0.0), 4.0), "the ridge's middle");
+  assert(near(roof_eval(f, 0.0, 2.0), 3.0) && near(roof_eval(f, 0.0, -2.0), 3.0), "the long sides' eaves");
+  assert(near(roof_eval(f, 4.0, 0.0), 3.0) && near(roof_eval(f, -4.0, 0.0), 3.0), "the ends' eaves");
+  assert(near(roof_eval(f, 4.0, 2.0), 3.0), "a corner is at the eaves");
+  // on the hip line (1 past the ridge's end, 1 across): 1 in, 3.5
+  assert(near(roof_eval(f, 3.0, 1.0), 3.5), "on the hip");
+  // the end is a plane: 1 past the ridge's end, at any distance across up to 1, is 3.5 —
+  // where a round ridge would read the distance to its end, 1.118 at half a unit across
+  assert(near(roof_eval(f, 3.0, 0.5), 3.5) && near(roof_eval(f, 3.0, 0.0), 3.5), "the end is flat, not round");
+  assert(near(roof_eval(f, 1.0, 1.0), 3.5), "the long side 1 in");
+}
+
+fn test_a_hips_faces_lie_on_it_and_cover_its_plan() {
+  f = fixture();
+  fs = roof_hip_faces(f, 3.0);
+  assert(len(fs) == 48, "four faces, twelve numbers each, got {len(fs)}");
+  area = 0.0;
+  for k in 0..4 {
+    // every corner on the roof, and the face counter-clockwise from above
+    for c in 0..4 {
+      x = fs[k * 12 + c * 3] ?? 0.0;
+      y = fs[k * 12 + c * 3 + 1] ?? 0.0;
+      z = fs[k * 12 + c * 3 + 2] ?? 0.0;
+      assert(near(z, roof_eval(f, x, y)), "face {k} corner {c} lies on the roof");
+    }
+    // the plan's area by the shoelace, positive when counter-clockwise
+    a2 = 0.0;
+    for c in 0..4 {
+      n = (c + 1) % 4;
+      a2 += (fs[k * 12 + c * 3] ?? 0.0) * (fs[k * 12 + n * 3 + 1] ?? 0.0) - (fs[k * 12 + n * 3] ?? 0.0) * (fs[k * 12 + c * 3 + 1] ?? 0.0);
+    }
+    assert(a2 > 0.0, "face {k} runs counter-clockwise from above");
+    area += a2 * 0.5;
+  }
+  // two trapezoids (8 + 4) / 2 x 2 = 12, two triangles 4 x 2 / 2 = 4: the rectangle's 32
+  assert(near(area, 32.0), "the faces cover the rectangle, got {area}");
+  // with the eaves a unit lower the roof runs 2 further all round: 12 x 8 = 96
+  low = roof_hip_faces(f, 2.0);
+  la = 0.0;
+  for k in 0..4 {
+    a2 = 0.0;
+    for c in 0..4 {
+      n = (c + 1) % 4;
+      a2 += (low[k * 12 + c * 3] ?? 0.0) * (low[k * 12 + n * 3 + 1] ?? 0.0) - (low[k * 12 + n * 3] ?? 0.0) * (low[k * 12 + c * 3 + 1] ?? 0.0);
+    }
+    la += a2 * 0.5;
+  }
+  assert(near(la, 96.0), "a unit lower, the roof covers 12 x 8, got {la}");
+}
+
+fn test_a_square_is_a_pyramid_and_a_hip_taken_crosswise_turns() {
+  p = roof_hip_fit(0.0, 0.0, 1.0, 0.0, 2.0, 2.0, 0.0, 1.0);
+  assert(near(p.rf_x, p.rf_x2) && near(p.rf_z, 2.0), "a square's ridge is its apex, 2 up");
+  assert(near(roof_eval(p, 1.0, 1.0), 1.0) && near(roof_eval(p, 1.0, 0.0), 1.0), "a pyramid's sides are planes");
+  t = roof_hip_fit(0.0, 0.0, 1.0, 0.0, 2.0, 4.0, 3.0, 0.5);
+  assert(near(t.rf_x, 0.0) && near(t.rf_y, -2.0) && near(t.rf_y2, 2.0), "the longer half crosswise: the ridge runs along y");
+}
+
+fn main() {
+  test_a_hip_has_its_ridge_where_its_rectangle_says();
+  test_a_hip_is_the_eaves_all_round_and_its_ends_are_flat();
+  test_a_hips_faces_lie_on_it_and_cover_its_plan();
+  test_a_square_is_a_pyramid_and_a_hip_taken_crosswise_turns();
+}

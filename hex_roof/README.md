@@ -30,3 +30,37 @@ belong to.
 Depends on `hex_field` for cells and heights and on `hex_way` for ridge and crown lines.
 
 A guide: [docs/01-getting-started.loft](docs/01-getting-started.loft).
+
+## A hipped roof
+
+`roof_hip_fit(cx, cy, ux, uy, half_long, half_short, eaves, slope)` is the ordinary roof of a house on a
+rectangle (`ROOF_HIP`): it rises at one slope from all four eaves, its height a slope times the distance to the
+outline, so its hips run at 45 degrees on the plan and its ends are planes (`ROOF_RIDGE` rounds them as a cone
+does).  `roof_eval` reads it anywhere; `roof_hip_faces(fit, eaves)` answers its two sides and two ends as faces,
+with the eaves as low as the caller lets the roof run on past the walls.  Worked by hand in `tests/03-hip.loft`.
+
+## A roof of ridges, as faces
+
+`roof_ridge_faces(track, peak, slope, xs, ys)` answers the very surface `roof_ridge` draws —
+`peak - slope x` the distance to the nearest segment of a track of ridges — as flat faces over an
+outline, each with the segment and side it lies on.  A ridge running past both ends is a gable roof; a
+second segment from it out past a wall is a gable over that wall, its valleys where the two distances
+are equal and, in front of the wall, its roof the roof, so the main roof's eaves stop either side of it.
+Straight segments whose ends lie outside the outline or on another segment.  Worked by hand in
+`tests/04-ridge-faces.loft`.
+
+## A roof's architectural details
+
+As a door or a window is placed on a wall and its shape follows from the wall round it, a roof's detail
+is placed on a building and its shape follows from the roof and the wall round it (`RoofDetails`,
+`roof_detail_add`).  Any number, anywhere on the roof:
+
+- `DETAIL_GABLE` — a gable over an outer wall, a tile wide and half a tile high as the tile set draws one
+  over a door: its front in the wall's plane, its ridge back to where the main roof stands as high, its
+  valleys on the main roof, and in front of the wall the main roof's eaves stopping either side of it.
+
+`roof_ridge_faces` takes them and answers their faces with the roof's (or leaves them to `roof_detail_faces`,
+for a caller adding each detail's faces itself, as `hex_draw`'s details do); a chimney is an item there,
+adhering to the surface under it; `roof_ridge_profile` answers the
+roof's height along a wall — a gable end, a wall rising over a door to its gable — as `hex_edge::wall_quads`
+takes a top.  Worked by hand in `tests/05-details.loft`.

@@ -1,0 +1,120 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `roof_ridge`'s surface as faces (`roof_ridge_faces`): tile-world-game LIBRARY_MOVE.md, Move 1 step
+// 1f.  Every expected value is worked out by hand from the fixture beside it.
+//
+// The fixture: an outline 8 x 4 centred on the origin (x -4 .. 4, y -2 .. 2), a roof 5 high on its
+// ridges falling 0.5 a unit from them.
+use hex_roof::*;
+use hex_way::*;
+
+const EPS = 0.000001;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+fn rect_x() -> vector<float> { [-4.0, 4.0, 4.0, -4.0] }
+fn rect_y() -> vector<float> { [-2.0, -2.0, 2.0, 2.0] }
+
+// The first corner of face f in rfc_xyz.
+fn start(r: const RoofFaces, f: integer) -> integer {
+  at = 0;
+  for k in 0..f { at += (r.rfc_n[k] ?? 0) * 3; }
+  at
+}
+
+fn area(r: const RoofFaces, f: integer) -> float {
+  at = start(r, f);
+  n = r.rfc_n[f] ?? 0;
+  a = 0.0;
+  for k in 0..n {
+    j = (k + 1) % n ?? 0;
+    a += (r.rfc_xyz[at + k * 3] ?? 0.0) * (r.rfc_xyz[at + j * 3 + 1] ?? 0.0) - (r.rfc_xyz[at + j * 3] ?? 0.0) * (r.rfc_xyz[at + k * 3 + 1] ?? 0.0);
+  }
+  a * 0.5
+}
+
+// The plan area of every face on segment `seg`, side `side` (0: either side).
+fn area_of(r: const RoofFaces, seg: integer, side: integer) -> float {
+  sum = 0.0;
+  for f in 0..len(r.rfc_n) {
+    if (r.rfc_seg[f] ?? -1) != seg { continue; }
+    if side != 0 && (r.rfc_side[f] ?? 0) != side { continue; }
+    sum += area(r, f);
+  }
+  sum
+}
+
+// Whether every corner of every face lies on the plane through its first three, the face runs
+// counter-clockwise from above, and every corner is at the height `z` gives.
+fn faces_hold(r: const RoofFaces, z: fn(float, float) -> float) -> boolean {
+  for f in 0..len(r.rfc_n) {
+    at = start(r, f);
+    n = r.rfc_n[f] ?? 0;
+    if area(r, f) <= 0.0 { return false; }
+    ax = r.rfc_xyz[at] ?? 0.0; ay = r.rfc_xyz[at + 1] ?? 0.0; az = r.rfc_xyz[at + 2] ?? 0.0;
+    bx = r.rfc_xyz[at + 3] ?? 0.0; by = r.rfc_xyz[at + 4] ?? 0.0; bz = r.rfc_xyz[at + 5] ?? 0.0;
+    cx = r.rfc_xyz[at + 6] ?? 0.0; cy = r.rfc_xyz[at + 7] ?? 0.0; cz = r.rfc_xyz[at + 8] ?? 0.0;
+    nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay);
+    ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+    nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    for k in 0..n {
+      x = r.rfc_xyz[at + k * 3] ?? 0.0; y = r.rfc_xyz[at + k * 3 + 1] ?? 0.0; h = r.rfc_xyz[at + k * 3 + 2] ?? 0.0;
+      if !near(h, z(x, y)) { return false; }
+      if !near(nx * (x - ax) + ny * (y - ay) + nz * (h - az), 0.0) { return false; }
+    }
+  }
+  true
+}
+
+// Whether some face has a corner at (x, y, z).
+fn has_corner(r: const RoofFaces, x: float, y: float, h: float) -> boolean {
+  for k in 0..len(r.rfc_xyz) / 3 {
+    if near(r.rfc_xyz[k * 3] ?? 0.0, x) && near(r.rfc_xyz[k * 3 + 1] ?? 0.0, y) && near(r.rfc_xyz[k * 3 + 2] ?? 0.0, h) { return true; }
+  }
+  false
+}
+
+fn test_a_gable_is_two_flat_slopes_over_its_outline() {
+  // the ridge along y = 0 running past both ends: z = 5 - 0.5 |y|, each slope 8 x 2 = 16 of plan
+  t = track_new();
+  track_straight(t, -10.0, 0.0, 10.0, 0.0);
+  r = roof_ridge_faces(t, 5.0, 0.5, rect_x(), rect_y());
+  z = fn(x: float, y: float) -> float { 5.0 - 0.5 * (if y < 0.0 { 0.0 - y } else { y }) };
+  assert(faces_hold(r, z), "every face flat, counter-clockwise, its corners on the roof");
+  assert(near(area_of(r, 0, 1), 16.0) && near(area_of(r, 0, -1), 16.0), "a slope each side, 16 each: {area_of(r, 0, 1)}, {area_of(r, 0, -1)}");
+  assert(has_corner(r, -4.0, 2.0, 4.0) && has_corner(r, 4.0, 0.0, 5.0), "the eaves at 4, the ridge at 5");
+}
+
+fn test_a_branch_over_the_front_is_a_gable_with_its_valleys() {
+  // a branch from the ridge at x = 1 south past the front: nearer than the ridge where |x - 1| < -y,
+  // the triangle from (1, 0) to the front edge between x = -1 and x = 3 — 4 of plan; the main roof's
+  // south slope keeps 16 - 4 = 12, its north 16
+  t = track_new();
+  track_straight(t, -10.0, 0.0, 10.0, 0.0);
+  track_straight(t, 1.0, 0.0, 1.0, -10.0);
+  r = roof_ridge_faces(t, 5.0, 0.5, rect_x(), rect_y());
+  z = fn(x: float, y: float) -> float { 5.0 - 0.5 * track_distance(t, x, y) };
+  assert(faces_hold(r, z), "every face flat, counter-clockwise, its corners on the roof");
+  assert(near(area_of(r, 1, 0), 4.0), "the branch's gable covers 4, got {area_of(r, 1, 0)}");
+  assert(near(area_of(r, 0, -1), 12.0) && near(area_of(r, 0, 1), 16.0), "the main roof keeps 12 south and 16 north");
+  // its valleys run from the ridge at (1, 0) to the front at (-1, -2) and (3, -2), 4 high there;
+  // its own ridge reaches the front at (1, -2), 5 high
+  assert(has_corner(r, -1.0, -2.0, 4.0) && has_corner(r, 3.0, -2.0, 4.0), "the valleys meet the front at x = -1 and 3, at 4");
+  assert(has_corner(r, 1.0, -2.0, 5.0) && has_corner(r, 1.0, 0.0, 5.0), "the gable's ridge from (1, 0) to the front at 5");
+}
+
+fn test_the_roof_runs_on_past_an_outline_grown_by_its_overhang() {
+  // grown by 0.5 all round: the eaves at y = 2.5, 5 - 1.25 = 3.75; the slopes 9 x 2.5 = 22.5 each
+  t = track_new();
+  track_straight(t, -10.0, 0.0, 10.0, 0.0);
+  r = roof_ridge_faces(t, 5.0, 0.5, [-4.5, 4.5, 4.5, -4.5], [-2.5, -2.5, 2.5, 2.5]);
+  assert(has_corner(r, 4.5, 2.5, 3.75) && has_corner(r, -4.5, -2.5, 3.75), "the overhang's eaves at 3.75");
+  assert(near(area_of(r, 0, 1), 22.5) && near(area_of(r, 0, -1), 22.5), "the slopes 22.5 each");
+}
+
+fn main() {
+  test_a_gable_is_two_flat_slopes_over_its_outline();
+  test_a_branch_over_the_front_is_a_gable_with_its_valleys();
+  test_the_roof_runs_on_past_an_outline_grown_by_its_overhang();
+}
