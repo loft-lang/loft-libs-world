@@ -101,7 +101,26 @@ fn test_the_head_turns_the_body_once_it_has_turned_as_far_as_a_neck_goes() {
   assert(near(c.bd_head, -70.0) && near(c.bd_yaw, 175.0) && near(c.bd_pitch, 60.0), "yaw 175, pitch 60: {c.bd_yaw}, {c.bd_pitch}");
   // the middle pixel of a 3 x 3 window looks where the eye does: yaw 90 is east
   r = look_ray(90.0, 0.0, 70.0, 1, 1, 3, 3);
-  assert(near(r.0, 1.0) && near(r.1, 0.0) && near(r.2, 0.0), "east: {r.0}, {r.1}, {r.2}");
+  assert(near(r.0, 1.0) && near(r.2, 0.0) && near(r.1, 0.0), "east: {r.0}, {r.1}, {r.2}");
+}
+
+fn test_the_head_settles_straight_ahead_as_the_body_moves() {
+  // head 40 at yaw 10, pitch -20: 30 frames of moving (half a second, wk_settle 0.5) leave 40 / e =
+  // 14.715178 of its turn, 90 frames (1.5 s) 40 / e^3 = 1.991483; the body's yaw and the pitch as they were
+  w = walker_new();
+  b = body_new(0.0, 0.0, 0.0, 10.0);
+  b.bd_head = 40.0;
+  b.bd_pitch = -20.0;
+  for _ in 0..30 { walk_settle(w, b, DT); }
+  assert(near(b.bd_head, 14.715178) && near(b.bd_yaw, 10.0) && near(b.bd_pitch, -20.0), "head 14.715178 after half a second: {b.bd_head}, {b.bd_yaw}, {b.bd_pitch}");
+  for _ in 0..60 { walk_settle(w, b, DT); }
+  assert(near(b.bd_head, 1.991483), "1.991483 after 1.5 s: {b.bd_head}");
+  // a walker that does not settle slowly looks straight ahead at once
+  w.wk_settle = 0.0;
+  c = body_new(0.0, 0.0, 0.0, 0.0);
+  c.bd_head = -30.0;
+  walk_settle(w, c, DT);
+  assert(near(c.bd_head, 0.0), "straight ahead at once: {c.bd_head}");
 }
 
 fn main() {
@@ -109,4 +128,5 @@ fn main() {
   test_a_pull_swings_the_leaf_towards_the_body_and_it_stops_against_it();
   test_walking_into_a_ladder_climbs_it_and_away_from_it_climbs_down();
   test_the_head_turns_the_body_once_it_has_turned_as_far_as_a_neck_goes();
+  test_the_head_settles_straight_ahead_as_the_body_moves();
 }

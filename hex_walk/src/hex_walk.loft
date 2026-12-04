@@ -65,13 +65,14 @@ pub struct Walker {
   pub wk_look:    float,   // degrees the head turns for a pixel of the pointer's move
   pub wk_neck:    float,   // the most the head turns either way of the body (degrees); past it the body turns
   pub wk_pitch:   float,   // the most the head looks up or down (degrees)
+  pub wk_settle:  float,   // how fast the head settles straight ahead as the body moves (s, a time constant)
 }
 
 /// A walking person at the tile-world game's pace: a tile (1.5 m) in 140 ms.
 pub fn walker_new() -> Walker {
   Walker { wk_radius: 0.2, wk_step_up: 0.45, wk_height: 1.6, wk_pace: 1.5 / 0.14, wk_sub: 0.05,
            wk_ahead: 0.75, wk_nudge: 0.3, wk_ease: 0.35, wk_climb: 1.2, wk_turns: 0.3, wk_hand: 1.2,
-           wk_swing: 0.6, wk_look: 0.1, wk_neck: 70.0, wk_pitch: 60.0 }
+           wk_swing: 0.6, wk_look: 0.1, wk_neck: 70.0, wk_pitch: 60.0, wk_settle: 0.5 }
 }
 
 // --- Walls ---
@@ -212,7 +213,7 @@ pub struct Leaf {
 /// width, z0, z1) — `thick` thick, of material `mat`, shut.
 pub fn leaf_of(fl: (float, float, float, float, float, float, float), thick: float, mat: integer) -> Leaf {
   (hx, hy, ux, uy, width, z0, z1) = fl;
-  dir = uy.atan2(ux) / (2.0 * PI);
+  dir = uy.atan2(ux) / (2.0 * PI) ?? 0.0;
   rig = hex_body::rig_bone(hex_body::rig_bone(hex_body::rig_new(), -1, 0.0, 0.0, 0.0, dir, dir), 0, 0.0, 0.0, width, 0.0, LEAF_OPEN);
   Leaf { lf_rig: rig, lf_hx: hx, lf_hy: hy, lf_dir: dir, lf_width: width, lf_z0: z0, lf_z1: z1,
          lf_thick: thick, lf_mat: mat, lf_value: 0.0, lf_to: 0.0 }
@@ -538,6 +539,16 @@ pub fn walk_look(w: const Walker, b: Body, dx: float, dy: float) {
   b.bd_head = h;
   b.bd_yaw = y;
   b.bd_pitch = p;
+}
+
+/// The body's head settling as the body walks or turns, `dt` seconds of it: its turn from the body eases
+/// back to straight ahead, a part `1 - e^(-dt / wk_settle)` of it a frame, so after a while of moving it
+/// looks the way it goes without the pointer moving (owner, 2026-12-04).  Its pitch stays: a walk may
+/// look down a stair it goes down.  A caller settles the head only while the body moves — standing, a
+/// head keeps looking where it was turned.
+pub fn walk_settle(w: const Walker, b: Body, dt: float) {
+  if w.wk_settle <= 0.0 { b.bd_head = 0.0; return; }
+  b.bd_head = b.bd_head * (exp(0.0 - dt / w.wk_settle) ?? 0.0);
 }
 
 /// The way an eye looks `yaw` degrees from north towards the east and `pitch` up, of unit length.
