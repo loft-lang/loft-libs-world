@@ -987,6 +987,7 @@ pub fn quad_copy(q: Quads, from: const Quads, i: integer) {
   lay_like(q, q.qd_n - 1, from, i);
 }
 
+// @FR-HE-Picture: every face lies in one frame, a piece's own or its plane's fixed to the world
 // The frame face i's picture lies in: an origin and the two ways across and up, each scaled so a
 // point's place along it is its offset from the origin times the way over the way's length squared.
 // A piece's own picture where one laid it; else the face's plane fixed to the world: across level,

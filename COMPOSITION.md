@@ -73,7 +73,8 @@ when it forgets.  That is why the count is in the hundreds, and why each new det
 A routine places SOLIDS, not faces: a box, a beam (a box whose top and bottom slope: `beam_add`), a
 prism (a profile drawn along a line: a rail, a coping, a gutter, a moulding), a wall (a prism with its
 openings cut).  Every face of a solid carries what it is (part, material) and the frame its picture is
-laid in (P6), so a face cut into pieces keeps one picture across them.  A solid is closed: each of its
+laid in (§ One frame a face), so a face cut into pieces keeps one picture across them.  A solid is
+closed: each of its
 faces bounds it against something.
 
 ### P2 — one step composes solids into faces
@@ -106,14 +107,13 @@ exist do the cutting — `wall_quads` cuts openings from a wall, `hex_roof` cuts
 
 A leaf, a gate, a shutter, a hatch: its SHAPE is solids in its own frame — any shape, a plain leaf, an
 arched one, a glazed one, a gate of bars — and its POSE is `hex_body`'s rig (a hinge, a turn, its
-hand).  `hex_walk` moves the pose and meets the piece's line; drawing places the shape at the pose.
+hand).  Its picture is its own, laid over it, and turns with it (§ One frame a face).  `hex_walk` moves the pose and meets the piece's line; drawing places the shape at the pose.
 It keeps `LEAF_PLAY` (a few millimetres) from its frame, the floor and a second leaf, so the static
 pieces round it compose once, whatever its pose.  The play is the drawing's, not the walk's: a body
 cannot pass a gap of millimetres, so the walk meets the leaf's line on over its play — two leaves' lines
 overlap, and a body walking into the pair never meets the round end of either, which would push it
-sideways along them.  The coach doors' arched leaves are this with their
-shape the game's — today they need a list of tops and a picture frame threaded through the game's
-drawing (tile-world-game `leaves_draw`), which P4 removes.
+sideways along them.  A leaf carries its top (`hex_walk::Leaf.lf_top`), level or an arch's, so
+`hex_walk` draws a square leaf and the coach doors' arched ones alike.
 
 ### P5 — an opening is a profile
 
@@ -133,6 +133,23 @@ to the same profile (`feature_head`).
   (`do_guards`, the game's own ladder and leaf gathering).
 - **Parts** are registered once across the libraries (today `hex_edge` takes 1–9 and `hex_draw`
   20–25 by hand).
+
+### One frame a face
+
+Every face's picture lies in one frame (`hex_edge::quad_picture`, @FR-HE-Picture): its plane's own,
+fixed to the world — across level and to the right seen from the side the face looks to, up along
+the plane, in metres — unless the piece it belongs to laid its own over it (`quads_lay`).  One rule,
+so nothing picks between ways of laying a picture:
+
+- the pieces composing cuts a face into lie in its frame, so a floor cut round a doorway's threshold
+  carries one picture across, as do faces in one plane drawn by different producers;
+- a piece that moves lays its picture over itself and it turns with it: a leaf, a slice at a time
+  for an arched one, is one picture of a door;
+- a game reads where a face's picture lies and applies its own measure per material (how wide and
+  high one picture is); it lays no frames of its own and keeps none.
+
+How the frame is kept is the library's: `Quads` keeps it out of sight, a face added with
+`quad_add` and copied with `quad_copy`.
 
 ## Hundreds of kinds — what one costs
 
@@ -188,8 +205,8 @@ twice, and the census of every house at zero for what the step covers.
    separating-axis check for pieces crossing out of one plane) waits for its first case.
 4. **P4** — the play: `LEAF_PLAY` between a leaf and its frame, the floor and a second leaf, and the
    walk meets a leaf over its play (`hex_walk::Leaf.lf_play`), so a pair of leaves stops a body as one
-   line.  *Done.*  The shape on a pose (the coach doors' arched leaves without the game's own tops and
-   picture frames) waits, and so does the fence's gate.
+   line.  *Done*, and a leaf carries its top, so an arched leaf is drawn as a square one is.  A shape of
+   any kind on a pose (a glazed leaf, the fence's gate) waits.
 5. **P5** — opening profiles; the leaded transom windows are its first user.
 6. **The vocabulary** — `Frame`, runs, prisms, faces and stations in `hex_edge`; `hex_draw`'s three
    polygon routines are `face_add`.  *Done; the chimney and the coped gable are written in it (same
@@ -199,3 +216,5 @@ twice, and the census of every house at zero for what the step covers.
 8. **P6** — named parameters and materials per kind.  *Done: `Param`, `detail_set`,
    `detail_set_mat`; the coping's sizes are the first parameters.*  One walk list and the parts
    registered once wait.
+9. **One frame a face** — `quad_picture`, `quads_lay`, `quad_copy`.  *Done; the game's three ways of
+   laying a picture (the wall grid, a face's own edges, a leaf's frame) are one.*

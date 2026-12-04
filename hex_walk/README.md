@@ -29,10 +29,12 @@ routines stay.
 - **`walk_look`** / **`look_way`** / **`look_ray`** — the head: past the neck the body turns with it;
   the way an eye, or a window pixel, looks.
 - **`walk_stretches`** — walls from `hex_edge` faces; **`leaf_of`** — a leaf from
-  `hex_edge::feature_leaf`; **`leaves_quads`** — the leaves as boxes to draw.
+  `hex_edge::feature_leaf`, its top level or, given (distance from its hinge, height) pairs, an
+  arch's; **`leaves_quads`** — the leaves to draw where they stand, each in slices along its top with
+  one picture laid over it that turns with it (`hex_edge::quads_lay`).
 
 The frame is the plan's: x east, y north, z up, metres; yaw in degrees from north towards the east.
 
 Every rule is a test with its expected values worked by hand: `tests/01-walk.loft` (walls, steps,
-the doorway ease) and `tests/02-doors-ladders-head.loft` (push, pull, swing, ladder, head).  A guide:
+the doorway ease) and `tests/02-doors-ladders-head.loft` (push, pull, swing, ladder, head, an arched leaf's picture).  A guide:
 [docs/01-getting-started.loft](docs/01-getting-started.loft).

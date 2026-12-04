@@ -27,6 +27,12 @@ Beside `hex_field` (cell sets and their outlines), `hex_way` (centrelines) and `
   openings' reveals; a door as a frame and a leaf turned open, a window as a frame, glazing
   bars, glass and two sills.  `Quads` names each quad's material and part (`PART_*`), never a
   picture.  Worked by hand in `tests/03-wall-quads.loft`.
+- `quad_picture` — where a face's picture lies at its corners (@FR-HE-Picture): every face lies in
+  one frame, its plane's own fixed to the world (metres across, level, and up the plane), so the
+  pieces `quads_compose` cuts a face into, and faces in one plane, carry one picture across; a piece
+  that turns (a door's leaf) lays its own over its faces with `quads_lay`, and its picture turns with
+  it.  A face is added with `quad_add` and copied, picture and all, with `quad_copy`; how the frame is
+  kept is the library's.  Worked by hand in `tests/07-pictures.loft`.
 - The vocabulary a building's details are built from (the design: `COMPOSITION.md` at the
   repository's root): a `Frame` (a detail's origin and way: `x` along, `y` to its left, `z` up);
   `run_add`, a section carried along a path, upright and mitred where it turns — a rail, a sill, a
