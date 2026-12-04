@@ -1,0 +1,131 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A SPIRAL STAIR (a newel stair): steps winding round a post in its middle, the newel, each a wedge
+// from the newel out to the stair's reach, rising as a straight stair's steps rise (`STAIR_RISE`), the
+// whole turning once in every `sp_pitch` metres it rises — so the turn over a step clears the head of
+// whoever stands on it.  A walk climbs it on the helix through its steps' front edges, as it goes down a
+// straight stair on the slope through them.  What stands round it — the well's wall, a tower's — is its
+// caller's, with a doorway where each floor it reaches meets it (`spiral_landing`), and each floor it
+// passes is opened over its well (`spiral_well`).
+use hex_edge;
+use details::*;
+
+/// A spiral stair: its newel's middle (`sp_x`, `sp_y`) and radius, how far its steps reach from that
+/// middle, the floor it starts from (`sp_z0`) and the one its last step reaches (`sp_z1`), the heading of
+/// its first step's front edge (radians, anticlockwise from east), and how far it rises in a whole turn
+/// — climbing anticlockwise seen from above when `sp_pitch` > 0, clockwise when < 0.
+pub struct Spiral {
+  pub sp_x: float,
+  pub sp_y: float,
+  pub sp_newel: float,
+  pub sp_r: float,
+  pub sp_z0: float,
+  pub sp_z1: float,
+  pub sp_a0: float,
+  pub sp_pitch: float
+}
+
+fn spiral_hand(sp: const Spiral) -> float { if sp.sp_pitch < 0.0 { -1.0 } else { 1.0 } }
+
+fn spiral_per(sp: const Spiral) -> float { if sp.sp_pitch < 0.0 { 0.0 - sp.sp_pitch } else { sp.sp_pitch } }
+
+// @FR-HD-Spiral: whole steps add up to the rise, every step's top under the walk's helix by at most a rise
+/// A spiral's steps: how many — the rise in rises as near `STAIR_RISE` as whole steps come, one at least
+/// — each one's rise, and the angle each turns (radians), so that together they rise from `sp_z0` to
+/// `sp_z1` while turning `sp_pitch` to a whole turn.
+pub fn spiral_steps(sp: const Spiral) -> (integer, float, float) {
+  h = sp.sp_z1 - sp.sp_z0;
+  (n, r, _g) = stair_steps(h, 1.0);
+  total = 2.0 * PI * h / spiral_per(sp) ?? 0.0;
+  (n, r, total / (n as float) ?? total)
+}
+
+// @FR-HD-Spiral
+/// Where a walk on spiral sp stands at (x, y), its feet near height `from`: whether (x, y) lies on it —
+/// between its newel and its reach, within the angle it turns at some turn — and the height there: on the
+/// helix a rise over its steps' front edges (the top of the step under the feet, and at most a rise over
+/// it), at the turn nearest `from`, never over `sp_z1`.  Off the stair before its first step and past its
+/// last.
+pub fn spiral_height_at(sp: const Spiral, x: float, y: float, from: float) -> (boolean, float) {
+  dx = x - sp.sp_x;
+  dy = y - sp.sp_y;
+  d = sqrt(dx * dx + dy * dy) ?? 0.0;
+  if d < sp.sp_newel || d > sp.sp_r { return (false, 0.0); }
+  (n, r, da) = spiral_steps(sp);
+  total = da * (n as float);
+  per = spiral_per(sp);
+  phi = spiral_hand(sp) * (atan2(dy, dx) - sp.sp_a0);
+  for _ in 0..4 {
+    if phi < 0.0 { phi += 2.0 * PI; }
+    if phi >= 2.0 * PI { phi -= 2.0 * PI; }
+  }
+  if phi > total { return (false, 0.0); }
+  // the turns at this angle: k whole turns past phi, as long as the stair still turns that far
+  base = sp.sp_z0 + r + (per * phi / (2.0 * PI) ?? 0.0);
+  most = floor((total - phi) / (2.0 * PI) ?? 0.0) as integer;
+  k = round((from - base) / per ?? 0.0) as integer;
+  if k < 0 { k = 0; }
+  if k > most { k = most; }
+  z = base + (k as float) * per;
+  (true, if z > sp.sp_z1 { sp.sp_z1 } else { z })
+}
+
+/// The heading (radians) of the landing at height z — the middle of the step whose top is z, or, at
+/// `sp_z0`, of the floor just before the first step: a doorway to the floor at z is centred there.
+pub fn spiral_landing(sp: const Spiral, z: float) -> float {
+  (n, r, da) = spiral_steps(sp);
+  i = round((z - sp.sp_z0) / r ?? 0.0) as integer - 1;
+  if i > n - 1 { i = n - 1; }
+  if i < -1 { i = -1; }
+  sp.sp_a0 + spiral_hand(sp) * ((i as float) + 0.5) * da
+}
+
+/// The well a floor is opened by where the stair passes it: the circle of the stair's reach and `margin`
+/// round its middle, its corners at the angles a wall on an arc breaks at (`hex_edge::ARC_PIECES` a
+/// turn, the first at angle 0), so a well's wall round it meets the floor's edge.
+pub fn spiral_well(sp: const Spiral, margin: float) -> (vector<float>, vector<float>) {
+  xs: vector<float> = [];
+  ys: vector<float> = [];
+  rr = sp.sp_r + margin;
+  for k in 0..hex_edge::ARC_PIECES {
+    a = 2.0 * PI * (k as float) / (hex_edge::ARC_PIECES as float);
+    xs += [sp.sp_x + rr * cos(a)];
+    ys += [sp.sp_y + rr * sin(a)];
+  }
+  (xs, ys)
+}
+
+// A point at heading a, `d` from the spiral's middle.
+fn spiral_point(sp: const Spiral, a: float, d: float) -> (float, float) {
+  (sp.sp_x + d * cos(a), sp.sp_y + d * sin(a))
+}
+
+// @FR-HD-Spiral
+/// Spiral sp's steps and its newel, of material `mat`: step i a wedge from the newel out to `sp_r`
+/// between the headings `sp_a0` + i and i + 1 step angles (its outer end in pieces no wider than a wall
+/// on an arc's), its top i + 1 rises over `sp_z0` (an item's top), its foot a rise and `STAIR_WAIST`
+/// under that and never under `sp_z0` (an item's underside); the newel a post from `sp_z0` to `sp_z1`.
+pub fn spiral_add(q: hex_edge::Quads, sp: const Spiral, mat: integer) {
+  (n, r, da) = spiral_steps(sp);
+  hand = spiral_hand(sp);
+  fr = hex_edge::frame_new(0.0, 0.0, 0.0, 1.0, 0.0);
+  piece = 2.0 * PI / (hex_edge::ARC_PIECES as float);
+  bits = ceil(da / piece ?? 1.0) as integer;
+  if bits < 1 { bits = 1; }
+  for i in 0..n {
+    a0 = sp.sp_a0 + hand * (i as float) * da;
+    a1 = a0 + hand * da;
+    plan: vector<(float, float)> = [spiral_point(sp, a0, sp.sp_newel)];
+    bit = (a1 - a0) / (bits as float) ?? 0.0;
+    for j in 0..bits + 1 { plan += [spiral_point(sp, a0 + bit * (j as float), sp.sp_r)]; }
+    plan += [spiral_point(sp, a1, sp.sp_newel)];
+    top = sp.sp_z0 + ((i + 1) as float) * r;
+    foot = top - r - STAIR_WAIST;
+    if foot < sp.sp_z0 { foot = sp.sp_z0; }
+    hex_edge::prism_add(q, fr, plan, [foot], [top], mat, PART_ITEM_SIDE, PART_ITEM_TOP, PART_ITEM_UNDER);
+  }
+  newel: vector<(float, float)> = [];
+  for k in 0..hex_edge::ARC_PIECES { newel += [spiral_point(sp, piece * (k as float), sp.sp_newel)]; }
+  hex_edge::prism_add(q, fr, newel, [sp.sp_z0], [sp.sp_z1], mat, PART_ITEM_SIDE, PART_ITEM_TOP, 0);
+}
