@@ -1,0 +1,153 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Where a face's picture lies (`quad_picture`, @FR-HE-Picture): every face has one frame — its
+// plane's own, fixed to the world, unless a piece laid its own picture over it (`quads_lay`) — so the
+// pieces a face is cut into carry one picture across, and a piece that turns carries its picture with
+// it.  Every expected value is worked out by hand from the fixture beside it.
+use hex_edge::*;
+
+const EPS = 0.00001;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+fn corner(q: const Quads, k: integer, c: integer) -> (float, float, float) {
+  (q.qd_xyz[k * 12 + c * 3] ?? 0.0, q.qd_xyz[k * 12 + c * 3 + 1] ?? 0.0, q.qd_xyz[k * 12 + c * 3 + 2] ?? 0.0)
+}
+
+// Face k's pictures, each corner's "(across, up)" to three places.
+fn pics(q: const Quads, k: integer) -> text {
+  s = "";
+  for p in quad_picture(q, k) { s += " ({p.0:.3}, {p.1:.3})"; }
+  s
+}
+
+fn test_a_wall_s_picture_is_in_metres_along_it_and_up() {
+  q = quads_new();
+  // a wall on the line y = 0 from x 2 to 4, 3 high, facing south: seen from the south, across runs
+  // east, so its picture's across is x and its up is z
+  quad_add(q, (2.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 0.0, 3.0), (2.0, 0.0, 3.0), (0.0, -1.0, 0.0), 1, PART_FACE);
+  // the same, facing north: seen from the north, across runs west, so across is -x
+  quad_add(q, (2.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 0.0, 3.0), (2.0, 0.0, 3.0), (0.0, 1.0, 0.0), 1, PART_FACE);
+  for k in 0..2 {
+    sg = if k == 0 { 1.0 } else { -1.0 };
+    p = quad_picture(q, k);
+    for c in 0..4 {
+      e = corner(q, k, c);
+      assert(near((p[c] ?? (9.0, 9.0)).0, sg * e.0) && near((p[c] ?? (9.0, 9.0)).1, e.2), "face {k}: across {sg} x, up z:{pics(q, k)}");
+    }
+  }
+}
+
+fn test_a_level_and_a_sloping_face_s_picture() {
+  q = quads_new();
+  // a floor facing up: across x, up y; a ceiling facing down: across x, up -y (seen from below)
+  quad_add(q, (0.0, 0.0, 1.0), (2.0, 0.0, 1.0), (2.0, 3.0, 1.0), (0.0, 3.0, 1.0), (0.0, 0.0, 1.0), 1, PART_TOP);
+  quad_add(q, (0.0, 0.0, 1.0), (2.0, 0.0, 1.0), (2.0, 3.0, 1.0), (0.0, 3.0, 1.0), (0.0, 0.0, -1.0), 1, PART_TOP);
+  // a roof's slope falling north, 0.5 a metre, facing up and north: from (0, 0, 5) and (2, 0, 5) at
+  // its top to (2, 2, 4) and (0, 2, 4) at its foot.  Seen from the north across runs west (-x); up
+  // runs up the slope, south, so its foot's corners are up sqrt(5) less than its top's: its normal is
+  // (0, 1, 2) / sqrt(5), up is (0, -2, 1) / sqrt(5); at its top 5 / sqrt(5) = 2.236068, at its foot
+  // (-4 + 4) / sqrt(5) = 0
+  quad_add(q, (0.0, 0.0, 5.0), (2.0, 0.0, 5.0), (2.0, 2.0, 4.0), (0.0, 2.0, 4.0), (0.0, 1.0, 2.0), 1, PART_TOP);
+  // a triangle (its last corner twice), level, facing up
+  quad_add(q, (4.0, 0.0, 0.0), (6.0, 0.0, 0.0), (4.0, 2.0, 0.0), (4.0, 2.0, 0.0), (0.0, 0.0, 1.0), 1, PART_TOP);
+  // a floor whose east edge stands a ten-millionth over its west edge (a composed piece's corners
+  // can): level all the same, across x, up y — across is not the way a hair's tilt turns it
+  quad_add(q, (0.0, 0.0, 0.0), (2.0, 0.0, 0.0000001), (2.0, 3.0, 0.0000001), (0.0, 3.0, 0.0), (0.0, 0.0, 1.0), 1, PART_TOP);
+  for c in 0..4 {
+    e = corner(q, 4, c);
+    f = quad_picture(q, 4)[c] ?? (9.0, 9.0);
+    assert(near(f.0, e.0) && near(f.1, e.1), "a hair off level: across x, up y:{pics(q, 4)}");
+    e = corner(q, 0, c);
+    f = quad_picture(q, 0)[c] ?? (9.0, 9.0);
+    assert(near(f.0, e.0) && near(f.1, e.1), "the floor: across x, up y:{pics(q, 0)}");
+    e = corner(q, 1, c);
+    f = quad_picture(q, 1)[c] ?? (9.0, 9.0);
+    assert(near(f.0, e.0) && near(f.1, 0.0 - e.1), "the ceiling: across x, up -y:{pics(q, 1)}");
+    e = corner(q, 2, c);
+    f = quad_picture(q, 2)[c] ?? (9.0, 9.0);
+    up = if e.2 > 4.5 { 2.236068 } else { 0.0 };
+    assert(near(f.0, 0.0 - e.0) && f.1 - up < 0.000001 && up - f.1 < 0.000001, "the slope: across -x, up the slope:{pics(q, 2)}");
+    e = corner(q, 3, c);
+    f = quad_picture(q, 3)[c] ?? (9.0, 9.0);
+    assert(near(f.0, e.0) && near(f.1, e.1), "the triangle: across x, up y:{pics(q, 3)}");
+  }
+}
+
+fn test_a_floor_cut_into_pieces_keeps_one_picture() {
+  q = quads_new();
+  // a floor 4 by 2 at z 0, facing up, and under it a post's top, facing down, from (1, 0.5) to
+  // (2, 1.5): composed, the floor loses that square, its pieces round it — and each piece's picture
+  // is its corners' (x, y), as the whole floor's was
+  quad_add(q, (0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 2.0, 0.0), (0.0, 2.0, 0.0), (0.0, 0.0, 1.0), 1, PART_TOP);
+  quad_add(q, (1.0, 0.5, 0.0), (2.0, 0.5, 0.0), (2.0, 1.5, 0.0), (1.0, 1.5, 0.0), (0.0, 0.0, -1.0), 2, PART_TOP);
+  c = quads_compose(q);
+  pieces = 0;
+  for k in 0..c.qd_n {
+    if (c.qd_mat[k] ?? 0) != 1 { continue; }
+    pieces += 1;
+    p = quad_picture(c, k);
+    for m in 0..4 {
+      e = corner(c, k, m);
+      assert(near((p[m] ?? (9.0, 9.0)).0, e.0) && near((p[m] ?? (9.0, 9.0)).1, e.1), "piece {k}: (x, y):{pics(c, k)}");
+    }
+  }
+  assert(pieces > 1, "the floor is cut into pieces: {pieces}");
+}
+
+fn test_a_piece_s_own_picture_stays_on_it_through_composing() {
+  // two slices of a leaf side by side, 0.1 thick on the line y 0 .. 0.1: x 0 .. 1 up to 2, x 1 .. 2
+  // up to 2.5; one picture laid over both, its corner at the origin, 2 wide along x and 2.5 high
+  sl = quads_new();
+  box_add(sl, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -0.1, 0.0, 0.0, 2.0, 7, PART_LEAF);
+  box_add(sl, 0.0, 0.0, 1.0, 0.0, 1.0, 2.0, -0.1, 0.0, 0.0, 2.5, 7, PART_LEAF);
+  quads_lay(sl, 0, (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 0.0, 2.5));
+  c = quads_compose(sl);
+  // the faces between the slices: the first's side, x 1 from 0 to 2 high, is all against the second's
+  // and goes; the second's keeps 2 .. 2.5, a piece whose picture is (0.5, 0.8) and (0.5, 1) — in its
+  // plane's own frame it would be (-y, z): (0, 2), (-0.1, 2.5)
+  piece = 0;
+  front = 0;
+  for k in 0..c.qd_n {
+    p = quad_picture(c, k);
+    lo = 9.0;
+    west = 9.0;
+    for m in 0..4 {
+      if corner(c, k, m).2 < lo { lo = corner(c, k, m).2; }
+      if corner(c, k, m).0 < west { west = corner(c, k, m).0; }
+    }
+    if near(corner(c, k, 0).0, 1.0) && near(corner(c, k, 1).0, 1.0) && near(corner(c, k, 2).0, 1.0) {
+      piece += 1;
+      assert(near(lo, 2.0), "the piece left of the second's side is from 2 up: {lo}");
+      for m in 0..4 {
+        e = corner(c, k, m);
+        f = p[m] ?? (9.0, 9.0);
+        assert(near(f.0, 0.5) && near(f.1, e.2 / 2.5), "the piece is under the leaf's picture:{pics(c, k)}");
+      }
+    }
+    // the second slice's front, y 0, x 1 .. 2, 0 .. 2.5 high, untouched: (x / 2, z / 2.5)
+    if near(corner(c, k, 0).1, 0.0) && near(corner(c, k, 1).1, 0.0) && near(corner(c, k, 2).1, 0.0) && west > 0.99 {
+      front += 1;
+      for m in 0..4 {
+        e = corner(c, k, m);
+        f = p[m] ?? (9.0, 9.0);
+        assert(near(f.0, e.0 / 2.0) && near(f.1, e.2 / 2.5), "the front is under the leaf's picture:{pics(c, k)}");
+      }
+    }
+  }
+  assert(piece == 1 && front == 1, "one piece of the side, one front: {piece} {front}");
+  // a face copied keeps its picture; one added after the piece's has its plane's own
+  q = quads_new();
+  for k in 0..c.qd_n { quad_copy(q, c, k); }
+  quad_add(q, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 0.0, 1.0), (0.0, 0.0, 1.0), (0.0, -1.0, 0.0), 1, PART_FACE);
+  for k in 0..c.qd_n { assert(pics(q, k) == pics(c, k), "copied: face {k}{pics(q, k)} against{pics(c, k)}"); }
+  assert(pics(q, c.qd_n) == " (0.000, 0.000) (1.000, 0.000) (1.000, 1.000) (0.000, 1.000)", "its own:{pics(q, c.qd_n)}");
+}
+
+fn main() {
+  test_a_wall_s_picture_is_in_metres_along_it_and_up();
+  test_a_level_and_a_sloping_face_s_picture();
+  test_a_floor_cut_into_pieces_keeps_one_picture();
+  test_a_piece_s_own_picture_stays_on_it_through_composing();
+}

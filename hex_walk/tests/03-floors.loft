@@ -1,0 +1,94 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A body standing on what is drawn (`walk_floors`, `floor_heights`, `walk_floor`, @FR-HW-Floor): the
+// faces facing up are its floors, whatever their part; a face's underside and a slope too steep to
+// stand on are not; two faces a hair apart are one floor; of the floors under the feet the highest a
+// step up reaches is stood on, else the lowest.  Every expected value is worked out by hand from the
+// fixture.
+//
+// The fixture, every face wound counter-clockwise seen from the side it faces (`hex_edge::quad_add`):
+//   - the ground: 0 over (0, 0) .. (10, 10);
+//   - a platform: its top at 0.4 over (2, 2) .. (4, 4), its underside at 0.2 under the same;
+//   - a deck at 3 over (2, 2) .. (6, 6), drawn as two halves 0.01 apart: (2, 2) .. (4, 6) and
+//     (4.01, 2) .. (6, 6);
+//   - a ramp of 30° over (6, 0) .. (8, 2), rising north: at y its height y · tan 30° = 0.57735 y;
+//   - a slope of 60° over (8, 0) .. (9, 1), rising east from x = 8: too steep to stand on;
+//   - a wall, upright, along x = 1 from y 0 to 10, 2 high;
+//   - a sliver of an underside at 0.25 over (5, 7) .. (5.03, 7.03): narrower than two seams, so its
+//     middle lies within `FLOOR_SEAM` of every edge whichever way it is wound — only its facing down
+//     keeps it from being a floor.
+use hex_walk::*;
+use hex_edge;
+
+const EPS = 0.0001;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+const UP = (0.0, 0.0, 1.0);
+const DOWN = (0.0, 0.0, -1.0);
+
+fn fixture() -> hex_edge::Quads {
+  q = hex_edge::quads_new();
+  hex_edge::quad_add(q, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (0.0, 10.0, 0.0), UP, 1, hex_edge::PART_TOP);
+  hex_edge::quad_add(q, (2.0, 2.0, 0.4), (4.0, 2.0, 0.4), (4.0, 4.0, 0.4), (2.0, 4.0, 0.4), UP, 2, 7);
+  hex_edge::quad_add(q, (2.0, 2.0, 0.2), (4.0, 2.0, 0.2), (4.0, 4.0, 0.2), (2.0, 4.0, 0.2), DOWN, 2, 8);
+  hex_edge::quad_add(q, (2.0, 2.0, 3.0), (4.0, 2.0, 3.0), (4.0, 6.0, 3.0), (2.0, 6.0, 3.0), UP, 3, hex_edge::PART_TOP);
+  hex_edge::quad_add(q, (4.01, 2.0, 3.0), (6.0, 2.0, 3.0), (6.0, 6.0, 3.0), (4.01, 6.0, 3.0), UP, 3, hex_edge::PART_TOP);
+  t30 = tan(PI / 6.0);
+  hex_edge::quad_add(q, (6.0, 0.0, 0.0), (8.0, 0.0, 0.0), (8.0, 2.0, 2.0 * t30), (6.0, 2.0, 2.0 * t30), UP, 4, hex_edge::PART_TOP);
+  t60 = tan(PI / 3.0);
+  hex_edge::quad_add(q, (8.0, 0.0, 0.0), (9.0, 0.0, t60), (9.0, 1.0, t60), (8.0, 1.0, 0.0), UP, 5, hex_edge::PART_TOP);
+  hex_edge::quad_add(q, (1.0, 0.0, 0.0), (1.0, 10.0, 0.0), (1.0, 10.0, 2.0), (1.0, 0.0, 2.0), (-1.0, 0.0, 0.0), 6, 0);
+  hex_edge::quad_add(q, (5.0, 7.0, 0.25), (5.03, 7.0, 0.25), (5.03, 7.03, 0.25), (5.0, 7.03, 0.25), DOWN, 7, 0);
+  q
+}
+
+fn same(a: const vector<float>, b: const vector<float>) -> boolean {
+  if len(a) != len(b) { return false; }
+  for i in 0..len(a) { if !near(a[i] ?? 0.0, b[i] ?? 0.0) { return false; } }
+  true
+}
+
+// Over the platform: the ground, its top and the deck — not its underside at 0.2.  On the ramp at
+// y = 1: the ground and 0.57735.  On the steep slope: the ground alone.  On the wall's line: the ground
+// alone (an upright face is no floor).  In the sliver's middle: the ground alone.  Off everything: none.  The same on a grid of 1 m cells as of 4.
+fn test_the_floors_are_the_faces_facing_up() {
+  for cell in [1.0, 4.0] {
+    fl = walk_floors(fixture(), 0, cell);
+    assert(same(floor_heights(fl, 3.0, 3.0), [0.0, 0.4, 3.0]), "over the platform, cell {cell}: {floor_heights(fl, 3.0, 3.0)}");
+    assert(same(floor_heights(fl, 7.0, 1.0), [0.0, tan(PI / 6.0)]), "on the ramp: {floor_heights(fl, 7.0, 1.0)}");
+    assert(same(floor_heights(fl, 8.5, 0.5), [0.0]), "on the steep slope: {floor_heights(fl, 8.5, 0.5)}");
+    assert(same(floor_heights(fl, 1.0, 5.0), [0.0]), "on the wall's line: {floor_heights(fl, 1.0, 5.0)}");
+    assert(same(floor_heights(fl, 5.015, 7.015), [0.0]), "in the sliver: {floor_heights(fl, 5.015, 7.015)}");
+    assert(len(floor_heights(fl, 20.0, 20.0)) == 0, "off everything");
+  }
+}
+
+// The deck's two halves, 0.01 apart, are one floor: at x = 4.005 both are within 0.02, so the deck is
+// under the feet (twice) — at y = 5, off the platform, whose edge at x = 4 is as near.  0.05 past the
+// deck's east edge, at x = 6.05, it is not.  Kept with a seam of 0.004 of its own (a world drawn at a
+// fifth of the size walks with a fifth of the seam), x = 4.005 is 0.005 off both halves: no deck there.
+fn test_two_faces_a_hair_apart_are_one_floor() {
+  fl = walk_floors(fixture(), 0, 1.0);
+  assert(same(floor_heights(fl, 4.005, 5.0), [0.0, 3.0, 3.0]), "the seam: {floor_heights(fl, 4.005, 5.0)}");
+  assert(same(floor_heights(fl, 6.05, 3.0), [0.0]), "past the edge: {floor_heights(fl, 6.05, 3.0)}");
+  narrow = walk_floors(fixture(), 0, 1.0, 0.004);
+  assert(same(floor_heights(narrow, 4.005, 5.0), [0.0]), "a narrower seam: {floor_heights(narrow, 4.005, 5.0)}");
+}
+
+// Over the platform, with feet at 0 the step up of 0.45 reaches its top, 0.4; at 3 the deck; at 1 the
+// platform again (the deck is 2 over).  At -5 nothing is within a step: the lowest, the ground.  On the
+// ramp at y = 1 with feet at 0.3: 0.57735.  A height in `more` (a stair's slope, 0.3) is a floor like
+// the drawn ones.  Off everything, the feet stay where they were.
+fn test_the_highest_a_step_reaches_else_the_lowest() {
+  w = walker_new();
+  fl = walk_floors(fixture(), 0, 1.0);
+  assert(near(walk_floor(w, fl, 3.0, 3.0, 0.0, []), 0.4), "onto the platform {walk_floor(w, fl, 3.0, 3.0, 0.0, [])}");
+  assert(near(walk_floor(w, fl, 3.0, 3.0, 3.0, []), 3.0), "on the deck {walk_floor(w, fl, 3.0, 3.0, 3.0, [])}");
+  assert(near(walk_floor(w, fl, 3.0, 3.0, 1.0, []), 0.4), "down to the platform {walk_floor(w, fl, 3.0, 3.0, 1.0, [])}");
+  assert(near(walk_floor(w, fl, 3.0, 3.0, -5.0, []), 0.0), "nothing in reach: the lowest {walk_floor(w, fl, 3.0, 3.0, -5.0, [])}");
+  assert(near(walk_floor(w, fl, 7.0, 1.0, 0.3, []), tan(PI / 6.0)), "on the ramp {walk_floor(w, fl, 7.0, 1.0, 0.3, [])}");
+  assert(near(walk_floor(w, fl, 5.0, 8.0, 0.0, [0.3]), 0.3), "a slope given {walk_floor(w, fl, 5.0, 8.0, 0.0, [0.3])}");
+  assert(near(walk_floor(w, fl, 20.0, 20.0, 1.3, []), 1.3), "off everything {walk_floor(w, fl, 20.0, 20.0, 1.3, [])}");
+}

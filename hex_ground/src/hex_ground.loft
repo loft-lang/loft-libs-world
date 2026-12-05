@@ -16,6 +16,10 @@
 //   ground_cliffs /   where a front must not slope: the straight sides of the cells of a level
 //   ground_sharpen    and up, as cliffs, and the ground stood at its level's height beside them
 //
+// and for one structure standing in it: `ground_around` the window its outline needs,
+// `ground_cells_under` the cells it is seated on, `ground_triangles` the ground as drawn, ending
+// against its outer faces, and `ground_quads` those triangles as `hex_edge` faces.
+//
 // The straight sides are `hex_draw::cells_outlines`' — the same lines a road's edge or a house's
 // wall is drawn along — so a bank and a cliff run straight, not along the cells' zigzag.
 //
@@ -29,6 +33,8 @@
 use hex_field::*;
 use hex_draw::*;
 use hex_place::*;
+use hex_roof;
+use hex_edge;
 
 // The ground over a window of cells: a height and a surface kind per cell, and its `step`.
 pub struct Ground {
@@ -235,6 +241,148 @@ pub fn sides_distance(sides: const vector<(float, float, float, float)>, x: floa
   }
   far = sqrt(near) ?? 0.0;
   if inside { far } else { -far }
+}
+
+// ── a structure's ground ────────────────────────────────────────────────────
+
+// The sides of an outline (xs, ys), each from the corner before it: as `sides_distance` reads them.
+fn outline_sides(xs: const vector<float>, ys: const vector<float>) -> vector<(float, float, float, float)> {
+  n = len(xs);
+  [for i in 0..n { (xs[(i + n - 1) % n ?? 0] ?? 0.0, ys[(i + n - 1) % n ?? 0] ?? 0.0, xs[i] ?? 0.0, ys[i] ?? 0.0) }]
+}
+
+// @FR-HG-Surface: the window a structure's ground needs
+// Flat ground at height `z` round a structure: over the window that holds the outline (xs, ys)
+// and `reach` units round it, a cell to spare on every side, centres `step` apart.
+pub fn ground_around(step: float, xs: const vector<float>, ys: const vector<float>, reach: float, z: float) -> Ground {
+  lo_x = xs[0] ?? 0.0;
+  hi_x = lo_x;
+  lo_y = ys[0] ?? 0.0;
+  hi_y = lo_y;
+  for i in 0..len(xs) {
+    x = xs[i] ?? 0.0;
+    y = ys[i] ?? 0.0;
+    if x < lo_x { lo_x = x; }
+    if x > hi_x { hi_x = x; }
+    if y < lo_y { lo_y = y; }
+    if y > hi_y { hi_y = y; }
+  }
+  c0 = ground_cell_near(step, lo_x - reach, lo_y - reach);
+  c1 = ground_cell_near(step, hi_x + reach, hi_y + reach);
+  q0 = c0.0 - 1;
+  r0 = c0.1 - 1;
+  g = ground_new(q0, r0, c1.0 - q0 + 2, c1.1 - r0 + 2, step, 0);
+  for r in g.gr_r0..g.gr_r0 + g.gr_h { for q in g.gr_q0..g.gr_q0 + g.gr_w { height_set(g.gr_heights, q, r, z); } }
+  g
+}
+
+// @FR-HG-Seat: a structure stands on the cells of its outline and of its walls' outer half
+// The cells a structure with outline (xs, ys) stands on, to seat it (`ground_seat`): those whose
+// centre lies inside the outline or within half a step outside it.  The cells inside alone leave the
+// outer half of its walls on ground blending away from it — a step down at a door no one takes.
+pub fn ground_cells_under(g: const Ground, xs: const vector<float>, ys: const vector<float>) -> HexSet {
+  sides = outline_sides(xs, ys);
+  cells = hexset_chunk(g.gr_q0, g.gr_r0, g.gr_w, g.gr_h);
+  for r in g.gr_r0..g.gr_r0 + g.gr_h {
+    for q in g.gr_q0..g.gr_q0 + g.gr_w {
+      (x, y) = ground_centre(g.gr_step, q, r);
+      if sides_distance(sides, x, y) > 0.0 - g.gr_step * 0.5 { hexset_set(cells, q, r, true); }
+    }
+  }
+  cells
+}
+
+// @FR-HG-Surface: the ground ends against a structure's outline
+// The ground as it is drawn — each cell's six triangles about its centre, at `ground_corner_height`'s
+// corners — less what lies inside the outline (xs, ys), so it ends against a structure's outer faces
+// as its floors do inside: a triangle the outline crosses cut along it (`hex_roof::roof_plane_faces`:
+// the triangle's plane less the outline's pieces laid on it).  No outline: every triangle whole.
+// Eleven numbers a triangle: its cell's centre (x, y), then its three corners (x, y, z), turning the
+// way the cell's own do (anticlockwise seen from above).
+pub fn ground_triangles(g: const Ground, xs: const vector<float>, ys: const vector<float>) -> vector<float> {
+  flat = hex_roof::RoofFit { rf_kind: hex_roof::ROOF_PLANE, rf_x: 0.0, rf_y: 0.0, rf_z: 0.0, rf_slope: 0.0, rf_res: 0.0 };
+  pieces = if len(xs) >= 3 { hex_roof::roof_plane_faces(flat, xs, ys) } else { hex_roof::RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] } };
+  lox = 1000000.0;
+  hix = -1000000.0;
+  loy = 1000000.0;
+  hiy = -1000000.0;
+  for i in 0..len(xs) {
+    x = xs[i] ?? 0.0;
+    y = ys[i] ?? 0.0;
+    if x < lox { lox = x; }
+    if x > hix { hix = x; }
+    if y < loy { loy = y; }
+    if y > hiy { hiy = y; }
+  }
+  kx = g.gr_step * 0.5;
+  my = g.gr_step * 0.28867513459481287;
+  out: vector<float> = [];
+  for r in g.gr_r0..g.gr_r0 + g.gr_h {
+    for qq in g.gr_q0..g.gr_q0 + g.gr_w {
+      c = ground_centre(g.gr_step, qq, r);
+      z = height_get(g.gr_heights, qq, r);
+      k = lattice_k(qq, r);
+      m = lattice_m(qq, r);
+      for j in 0..6 {
+        j1 = (j + 1) % 6 ?? 0;
+        ax = c.0 + (corner_k(j) as float) * kx;
+        ay = c.1 + (corner_m(j) as float) * my;
+        az = ground_corner_height(g, k + corner_k(j), m + corner_m(j));
+        bx = c.0 + (corner_k(j1) as float) * kx;
+        by = c.1 + (corner_m(j1) as float) * my;
+        bz = ground_corner_height(g, k + corner_k(j1), m + corner_m(j1));
+        tri = [c.0, c.1, c.0, c.1, z, ax, ay, az, bx, by, bz];
+        // clear of the outline's box: whole
+        if len(xs) < 3 || (c.0 < lox && ax < lox && bx < lox) || (c.0 > hix && ax > hix && bx > hix) ||
+           (c.1 < loy && ay < loy && by < loy) || (c.1 > hiy && ay > hiy && by > hiy) {
+          out += tri;
+          continue;
+        }
+        // its plane, z = fa x + fb y + fc, and the outline's pieces laid on it
+        ux = ax - c.0; uy = ay - c.1; uz = az - z;
+        vx = bx - c.0; vy = by - c.1; vz = bz - z;
+        nx = uy * vz - uz * vy;
+        ny = uz * vx - ux * vz;
+        nz = ux * vy - uy * vx;
+        fa = 0.0 - nx / nz ?? 0.0;
+        fb = 0.0 - ny / nz ?? 0.0;
+        fit = hex_roof::RoofFit { rf_kind: hex_roof::ROOF_PLANE, rf_x: fa, rf_y: fb, rf_z: z - fa * c.0 - fb * c.1, rf_slope: 0.0, rf_res: 0.0 };
+        holes = hex_roof::RoofFaces { rfc_n: [for v in pieces.rfc_n { v }], rfc_xyz: [], rfc_seg: [for v in pieces.rfc_seg { v }], rfc_side: [for v in pieces.rfc_side { v }] };
+        for i in 0..len(pieces.rfc_xyz) / 3 {
+          x = pieces.rfc_xyz[i * 3] ?? 0.0;
+          y = pieces.rfc_xyz[i * 3 + 1] ?? 0.0;
+          holes.rfc_xyz += [x, y, hex_roof::roof_eval(fit, x, y)];
+        }
+        cut = hex_roof::roof_plane_faces(fit, [c.0, ax, bx], [c.1, ay, by], holes);
+        // its faces come anticlockwise; the cell's own turn the way `nz` says
+        at = 0;
+        for f in 0..len(cut.rfc_n) {
+          n = cut.rfc_n[f] ?? 0;
+          for e in 1..n - 1 {
+            out += [c.0, c.1];
+            for v in (if nz > 0.0 { [0, e, e + 1] } else { [0, e + 1, e] }) {
+              out += [cut.rfc_xyz[at + v * 3] ?? 0.0, cut.rfc_xyz[at + v * 3 + 1] ?? 0.0, cut.rfc_xyz[at + v * 3 + 2] ?? 0.0];
+            }
+          }
+          at += n * 3;
+        }
+      }
+    }
+  }
+  out
+}
+
+// The ground's triangles (`ground_triangles`) as faces into `q`, of material `mat`, part
+// `hex_edge::PART_TOP` (walked on, stopping nothing): a triangle a quad with its last corner twice.
+pub fn ground_quads(q: hex_edge::Quads, tris: const vector<float>, mat: integer) {
+  for t in 0..len(tris) / 11 {
+    k = t * 11 + 2;
+    c: vector<float> = [for i in 0..9 { tris[k + i] ?? 0.0 }];
+    q.qd_xyz += c + [c[6] ?? 0.0, c[7] ?? 0.0, c[8] ?? 0.0];
+    q.qd_mat += [mat];
+    q.qd_part += [hex_edge::PART_TOP];
+    q.qd_n += 1;
+  }
 }
 
 // ── cliffs ──────────────────────────────────────────────────────────────────

@@ -13,3 +13,6 @@ pub use cellwalls::*;
 pub use cellopen::*;
 pub use cellrooms::*;
 pub use details::*;
+pub use shell::*;
+pub use balustrade::*;
+pub use spiral::*;

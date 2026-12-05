@@ -266,16 +266,20 @@ pub fn edge_point(qa: integer, ra: integer, qb: integer, rb: integer) -> (float,
 // THE RULE: the surface whose geometry is NEAREST the edge's contact point wins; ties
 // break to the LOWER surface id. Both halves matter — nearest is what a ball should
 // actually bounce off, and the tie-break is what makes it deterministic.
+// Surfaces measured in another unit than the lattice's — a game's metres — say how long the
+// lattice's unit is in theirs (`unit`: tile-world's cells 1.5 m apart make it 0.866).
 // Example: @HXE-006
-pub fn edge_block_arb(e: EdgeSet, sf: Surfaces, qa: integer, ra: integer,
-                      qb: integer, rb: integer, surf: integer, mat: integer) {
+pub fn edge_block_arb(e: EdgeSet, sf: const Surfaces, qa: integer, ra: integer,
+                      qb: integer, rb: integer, surf: integer, mat: integer, unit: float = 1.0) {
   cur = edge_surf(e, qa, ra, qb, rb);
   if cur == 0 {
     edge_set_both(e, qa, ra, qb, rb, surf, mat);
     return;
   }
   // The distances are compared in whole 1/1024ths, so a tie is a tie at either float width.
-  (px, py) = edge_point(qa, ra, qb, rb);
+  (ex, ey) = edge_point(qa, ra, qb, rb);
+  px = ex * unit;
+  py = ey * unit;
   dcur = q1024(surf_distance(sf, cur, px, py));
   dnew = q1024(surf_distance(sf, surf, px, py));
   if dnew < dcur || (dnew == dcur && surf < cur) {
@@ -373,6 +377,7 @@ pub struct Features {
   pub fe_kind: vector<integer>,
   pub fe_mat:  vector<integer>,   // the material INSIDE the feature
   pub fe_n:    integer,
+  pub fe_arch: vector<float>,     // how far its head rises over its sides: 0 square (`feature_set_arch`)
 }
 
 // An empty set of features: doors, windows and openings placed ALONG a surface rather
@@ -380,9 +385,9 @@ pub struct Features {
 pub fn features_new() -> Features {
   a: vector<integer> = []; b: vector<float> = []; c: vector<float> = [];
   d: vector<float> = []; e: vector<float> = []; k: vector<integer> = [];
-  m: vector<integer> = [];
+  m: vector<integer> = []; r: vector<float> = [];
   Features { fe_surf: a, fe_s0: b, fe_s1: c, fe_z0: d, fe_z1: e,
-             fe_kind: k, fe_mat: m, fe_n: 0 }
+             fe_kind: k, fe_mat: m, fe_n: 0, fe_arch: r }
 }
 
 // Place a feature on a surface, between two positions along it and two heights up it, so a
@@ -391,8 +396,79 @@ pub fn feature_add(f: Features, surf: integer, s0: float, s1: float,
                    z0: float, z1: float, kind: integer, mat: integer) -> integer {
   f.fe_surf += [surf]; f.fe_s0 += [s0]; f.fe_s1 += [s1];
   f.fe_z0 += [z0]; f.fe_z1 += [z1]; f.fe_kind += [kind]; f.fe_mat += [mat];
+  f.fe_arch += [0.0];
   f.fe_n = f.fe_n + 1;
   f.fe_n - 1
+}
+
+/// How many straight pieces an arched head is drawn in, between points of its circle.
+pub const ARCH_PIECES = 8;
+
+/// Feature `i`'s head made an arch: a segmental arch, the circle through its two sides at its
+/// springing and its middle at its head (`z1`), which stands `rise` over the springing — at most half
+/// its width (a half circle) and its height.  0 makes it square again, as `feature_add` makes it.
+/// `wall_quads` cuts it so; what stands in it is its caller's to fit to `feature_head` (`arch_add`
+/// draws a member along it) — `feature_quads` frames an opening square.
+pub fn feature_set_arch(f: Features, i: integer, rise: float) {
+  if i < 0 || i >= f.fe_n { return; }
+  f.fe_arch[i] = if rise > 0.0 { rise } else { 0.0 };
+}
+
+// The rise an arch over a to b, from za up to zb, can have: at most half its width and its height.
+fn arch_rise(a: float, b: float, za: float, zb: float, rise: float) -> float {
+  r = rise;
+  if r > (b - a) * 0.5 { r = (b - a) * 0.5; }
+  if r > zb - za { r = zb - za; }
+  if r > 0.0 { r } else { 0.0 }
+}
+
+// The k-th of the ARCH_PIECES + 1 points along an arch over a to b.
+fn arch_t(a: float, b: float, k: integer) -> float {
+  a + (b - a) * (k as float) / (ARCH_PIECES as float)
+}
+
+// The circle of the arch over a to b, its crown at `crown`, `rise` over its sides, at t.
+fn arch_circle(a: float, b: float, crown: float, rise: float, t: float) -> float {
+  c = (b - a) * 0.5;
+  rad = (c * c + rise * rise) / (2.0 * rise) ?? 0.0;
+  d = t - (a + b) * 0.5;
+  e = rad * rad - d * d;
+  crown - rad + (sqrt(if e > 0.0 { e } else { 0.0 }) ?? 0.0)
+}
+
+// The head of an opening from a to b at t: `crown` for a square one; for one arched `rise`, straight
+// between its circle's points at `arch_t` — where its cut bends, and what is fitted to it.
+fn arch_z(a: float, b: float, crown: float, rise: float, t: float) -> float {
+  if rise <= 0.0 || b - a <= 0.0 { return crown; }
+  if t < a { return arch_z(a, b, crown, rise, a); }
+  if t > b { return arch_z(a, b, crown, rise, b); }
+  k = (((t - a) / (b - a) ?? 0.0) * (ARCH_PIECES as float)) as integer;
+  if k < 0 { k = 0; }
+  if k > ARCH_PIECES - 1 { k = ARCH_PIECES - 1; }
+  ta = arch_t(a, b, k);
+  tb = arch_t(a, b, k + 1);
+  za = arch_circle(a, b, crown, rise, ta);
+  zb = arch_circle(a, b, crown, rise, tb);
+  za + (zb - za) * (t - ta) / (tb - ta) ?? za
+}
+
+// Feature i's span along its surface, its sill and head, and the rise its arch can have.
+fn feature_span(f: const Features, i: integer) -> (float, float, float, float, float) {
+  a = f.fe_s0[i] ?? 0.0;
+  b = f.fe_s1[i] ?? 0.0;
+  if a > b { (a, b) = (b, a); }
+  za = f.fe_z0[i] ?? 0.0;
+  zb = f.fe_z1[i] ?? 0.0;
+  (a, b, za, zb, arch_rise(a, b, za, zb, f.fe_arch[i] ?? 0.0))
+}
+
+/// Feature `i`'s head at `t` along its surface (within its span): its `z1` for a square head; under an
+/// arch, the arch as `wall_quads` cuts it — straight between `ARCH_PIECES + 1` points of its circle —
+/// which whatever stands in the opening is fitted to.
+pub fn feature_head(f: const Features, i: integer, t: float) -> float {
+  if i < 0 || i >= f.fe_n { return 0.0; }
+  (a, b, _, zb, r) = feature_span(f, i);
+  arch_z(a, b, zb, r, t)
 }
 
 // Where along surface `id` does this point sit?  Straight: distance along its direction.
@@ -411,10 +487,14 @@ pub fn surf_param(s: const Surfaces, id: integer, px: float, py: float) -> float
 
 // Apply every feature to the edge layer: an edge whose contact point falls inside a
 // feature's interval takes that feature's material.  The SURFACE is untouched — which is
-// why the body never fragments and the matcher still sees one wall.
+// why the body never fragments and the matcher still sees one wall.  With `unit` the
+// surfaces' measure is another than the lattice's (`edge_block_arb`); with `foot` only the
+// features whose sill stands no higher are applied — the edge layer is one level's plan, and
+// a doorway a storey up is no way through at the ground.
 // Example: @HXE-008
 pub fn apply_features(e: EdgeSet, sf: Surfaces, f: Features,
-                      q0: integer, r0: integer, w: integer, h: integer) -> integer {
+                      q0: integer, r0: integer, w: integer, h: integer,
+                      unit: float = 1.0, foot: float = 1000000.0) -> integer {
   hits = 0;
   for r in r0..r0 + h {
     for q in q0..q0 + w {
@@ -423,13 +503,18 @@ pub fn apply_features(e: EdgeSet, sf: Surfaces, f: Features,
         nr = nb_r(q, r, d);
         sid = edge_surf(e, q, r, nq, nr);
         if sid > 0 {
-          (px, py) = edge_point(q, r, nq, nr);
+          (ex, ey) = edge_point(q, r, nq, nr);
           // the parameter and the interval in whole 1/1024ths, the ends counted in
-          t = q1024(surf_param(sf, sid, px, py));
+          tp = surf_param(sf, sid, ex * unit, ey * unit);
+          arc = (sf.sf_kind[sid] ?? 0) == 2;
+          turn = 2.0 * PI * (sf.sf_c[sid] ?? 0.0);
           for i in 0..f.fe_n {
-            if (f.fe_surf[i] ?? -1) == sid {
-              lo = q1024(f.fe_s0[i] ?? 0.0);
+            if (f.fe_surf[i] ?? -1) == sid && (f.fe_z0[i] ?? 0.0) <= foot {
+              s0 = f.fe_s0[i] ?? 0.0;
+              lo = q1024(s0);
               hi = q1024(f.fe_s1[i] ?? 0.0);
+              // on an arc an opening may lie past ±πr, where a wall's range runs on (`wall_quads`)
+              t = q1024(if arc { turn_into(tp, s0, turn) } else { tp });
               if t >= lo && t <= hi {
                 // Through the accessor rather than an index this loop already holds: the
                 // library keeps its layout private, and one extra index computation per
@@ -717,6 +802,66 @@ pub fn edges_halfplane_surf(e: EdgeSet, q0: integer, r0: integer, w: integer, h:
   }
 }
 
+// @FR-HE-Edges-Surface: a wall on the plan blocks every edge whose cells lie either side of it
+/// Wall `surf` on the edge layer, from `s0` to `s1` along it (`surf_param`'s measure; on an arc a
+/// range up to a turn long, which may start before -πr): every edge of e's window between two cells
+/// whose centres lie either side of the surface — of its line, or in and out of its circle — where
+/// the edge's middle lies within the range, claimed by `edge_block_arb` with material `mat`, the
+/// nearest surface winning where walls meet.  `unit` is the lattice's unit in the surfaces' measure
+/// (tile-world's cells 1.5 m apart: 0.866).  One edge thick, as `edges_halfplane_surf` is, so a
+/// tower's ring is closed and a curtain stops at its towers.  Answers how many edges it claimed.
+pub fn edges_surface(e: EdgeSet, sf: const Surfaces, surf: integer, s0: float, s1: float, mat: integer,
+                     unit: float = 1.0) -> integer {
+  if surf <= 0 || surf >= sf.sf_n { return 0; }
+  kind = sf.sf_kind[surf] ?? 0;
+  a = sf.sf_a[surf] ?? 0.0;
+  b = sf.sf_b[surf] ?? 0.0;
+  c = sf.sf_c[surf] ?? 0.0;
+  turn = 2.0 * PI * c;
+  n = 0;
+  q0 = edgeset_q0(e);
+  r0 = edgeset_r0(e);
+  for r in r0..r0 + edgeset_h(e) {
+    for q in q0..q0 + edgeset_w(e) {
+      sa = surface_side(kind, a, b, c, (lattice_k(q, r) as float) * 0.8660254037844386 * unit,
+                        (lattice_m(q, r) as float) * 0.5 * unit);
+      for d in 0..6 {
+        nq = nb_q(q, r, d);
+        nr = nb_r(q, r, d);
+        if nr < r0 || nr >= r0 + edgeset_h(e) || nq < q0 || nq >= q0 + edgeset_w(e) { continue; }
+        sb = surface_side(kind, a, b, c, (lattice_k(nq, nr) as float) * 0.8660254037844386 * unit,
+                          (lattice_m(nq, nr) as float) * 0.5 * unit);
+        if !(sa < 0 && sb >= 0) { continue; }
+        (ex, ey) = edge_point(q, r, nq, nr);
+        t = surf_param(sf, surf, ex * unit, ey * unit);
+        if kind == 2 { t = turn_into(t, s0, turn); }
+        if q1024(t) < q1024(s0) || q1024(t) > q1024(s1) { continue; }
+        edge_block_arb(e, sf, q, r, nq, nr, surf, mat, unit);
+        n += 1;
+      }
+    }
+  }
+  n
+}
+
+// A measure along an arc, `turn` round, brought by whole turns to s0 or the turn past it: a range on
+// an arc may start anywhere and run a turn (`wall_quads`, `edges_surface`, `apply_features`).
+fn turn_into(t: float, s0: float, turn: float) -> float {
+  v = t;
+  for _ in 0..3 {
+    if v < s0 { v += turn; }
+    if v >= s0 + turn { v -= turn; }
+  }
+  v
+}
+
+// Which side of a surface a point lies, in whole 1/1024ths: of a line (its normal's side +), of a
+// circle (outside +); a point on it counts on the + side.
+fn surface_side(kind: integer, a: float, b: float, c: float, x: float, y: float) -> integer {
+  if kind == 1 { return q1024(a * x + b * y - c); }
+  q1024((sqrt((x - a) * (x - a) + (y - b) * (y - b)) ?? 0.0) - c)
+}
+
 // Back-compat: a halfplane wall with no surface recorded.
 // Example: @HXE-009
 pub fn edges_halfplane(e: EdgeSet, q0: integer, r0: integer, w: integer, h: integer,
@@ -842,6 +987,10 @@ pub const PART_BAR    = 9;
 pub const FRAME_WIDTH = 0.08;
 /// How thick a door's leaf is.
 pub const LEAF_THICK  = 0.05;
+/// The play a door's leaf keeps all round, from its posts, its head and its sill: two pieces never
+/// take one place, and a leaf that touched its frame would take the face between them — which moves
+/// with it, so no composing (`quads_compose`) can take it away.  More than that composing's 2 mm.
+pub const LEAF_PLAY   = 0.005;
 /// How thick a window's frame and glazing bars are, through the wall.
 pub const SASH_DEPTH  = 0.12;
 /// How wide a glazing bar is.
@@ -853,12 +1002,23 @@ pub const SILL_THICK  = 0.06;
 pub const SILL_RISE   = 0.01;
 
 /// Quads, one after another: twelve numbers a quad in `qd_xyz` (its corners' x, y and z),
-/// its material and its part (`PART_*`).
+/// its material and its part (`PART_*`).  Each face's picture lies in a frame (`quad_picture`): its
+/// plane's own, unless a piece laid its own picture over it (`quads_lay`).  A face drawn flat for a
+/// curve knows the circle it stands for (`quad_bend`).  A face is added by `quad_add`, or copied with
+/// its picture and its circle by `quad_copy`.
 pub struct Quads {
   pub qd_xyz:  vector<float>,
   pub qd_mat:  vector<integer>,
   pub qd_part: vector<integer>,
   pub qd_n:    integer,
+  // the picture a piece laid over face i: its number in `qd_pic`; -1, or past the end, for none
+  qd_lay:      vector<integer>,
+  // the pictures pieces laid, nine numbers each: one picture's corner, its width and its height as
+  // vectors
+  qd_pic:      vector<float>,
+  // the circle face i is drawn flat for, three numbers a face from 3 i: its centre's x and y and its
+  // radius, the radius 0 (or past the end) for a face that is flat
+  qd_bend:     vector<float>,
 }
 
 /// No quads yet.
@@ -866,7 +1026,122 @@ pub fn quads_new() -> Quads {
   x: vector<float> = [];
   m: vector<integer> = [];
   p: vector<integer> = [];
-  Quads { qd_xyz: x, qd_mat: m, qd_part: p, qd_n: 0 }
+  l: vector<integer> = [];
+  f: vector<float> = [];
+  b: vector<float> = [];
+  Quads { qd_xyz: x, qd_mat: m, qd_part: p, qd_n: 0, qd_lay: l, qd_pic: f, qd_bend: b }
+}
+
+/// The faces of `q` from `from` on are one piece's, which carries its own picture wherever it stands
+/// or turns (a door's leaf): one picture with its corner at `o`, its width along `u` and its height
+/// along `v`, square to `u`.  Their pieces once composed carry it too.
+pub fn quads_lay(q: Quads, from: integer, o: (float, float, float), u: (float, float, float), v: (float, float, float)) {
+  k = len(q.qd_pic) / 9;
+  q.qd_pic += [o.0, o.1, o.2, u.0, u.1, u.2, v.0, v.1, v.2];
+  for i in from..q.qd_n { lay_at(q, i, k); }
+}
+
+// Face i of q lies under the picture numbered k.
+fn lay_at(q: Quads, i: integer, k: integer) {
+  while len(q.qd_lay) <= i { q.qd_lay += [-1]; }
+  q.qd_lay[i] = k;
+}
+
+// Face j of q lies under the picture a piece laid over face i of `from`, if one did.
+fn lay_like(q: Quads, j: integer, from: const Quads, i: integer) {
+  k = from.qd_lay[i] ?? -1;
+  if k < 0 { return; }
+  m = len(q.qd_pic) / 9;
+  q.qd_pic += [for c in 0..9 { from.qd_pic[k * 9 + c] ?? 0.0 }];
+  lay_at(q, j, m);
+}
+
+/// Face `i` of `from` added to `q` as it is: its corners, its material and part, its picture and the
+/// circle it is drawn for.
+pub fn quad_copy(q: Quads, from: const Quads, i: integer) {
+  q.qd_xyz += [for c in 0..12 { from.qd_xyz[i * 12 + c] ?? 0.0 }];
+  q.qd_mat += [from.qd_mat[i] ?? 0];
+  q.qd_part += [from.qd_part[i] ?? 0];
+  q.qd_n = q.qd_n + 1;
+  lay_like(q, q.qd_n - 1, from, i);
+  bend_like(q, q.qd_n - 1, from, i);
+}
+
+// Face i of q is drawn flat for the circle round (cx, cy) of radius r.
+fn bend_at(q: Quads, i: integer, cx: float, cy: float, r: float) {
+  while len(q.qd_bend) < 3 * i + 3 { q.qd_bend += [0.0]; }
+  q.qd_bend[3 * i] = cx;
+  q.qd_bend[3 * i + 1] = cy;
+  q.qd_bend[3 * i + 2] = r;
+}
+
+// Face j of q is drawn for the circle face i of `from` is, if it is drawn for one.
+fn bend_like(q: Quads, j: integer, from: const Quads, i: integer) {
+  r = from.qd_bend[3 * i + 2] ?? 0.0;
+  if r > 0.0 { bend_at(q, j, from.qd_bend[3 * i] ?? 0.0, from.qd_bend[3 * i + 1] ?? 0.0, r); }
+}
+
+// @FR-HE-Bend: a face drawn flat for a curve knows the circle it stands for
+/// The circle face `i` is drawn flat for — its centre (x, y) and its radius — or a radius of 0 for a
+/// face that is flat.  A wall on an arc (`wall_quads`) draws each face of its sides flat between two
+/// points of the arc's circle and says so: what meets the wall rather than looks at it (a walking
+/// body) meets the circle, not the flat pieces.
+pub fn quad_bend(q: const Quads, i: integer) -> (float, float, float) {
+  r = q.qd_bend[3 * i + 2] ?? 0.0;
+  if r <= 0.0 { return (0.0, 0.0, 0.0); }
+  (q.qd_bend[3 * i] ?? 0.0, q.qd_bend[3 * i + 1] ?? 0.0, r)
+}
+
+// @FR-HE-Picture: every face lies in one frame, a piece's own or its plane's fixed to the world
+// The frame face i's picture lies in: an origin and the two ways across and up, each scaled so a
+// point's place along it is its offset from the origin times the way over the way's length squared.
+// A piece's own picture where one laid it; else the face's plane fixed to the world: across level,
+// to the right seen from the side the face looks to, up along the plane square to it (a level face:
+// x east, and y north seen from above, south seen from below), from the world's origin, in metres.
+fn picture_frame(q: const Quads, i: integer) -> ((float, float, float), (float, float, float), (float, float, float)) {
+  k = q.qd_lay[i] ?? -1;
+  if k >= 0 {
+    f = [for c in 0..9 { q.qd_pic[k * 9 + c] ?? 0.0 }];
+    return ((f[0] ?? 0.0, f[1] ?? 0.0, f[2] ?? 0.0), (f[3] ?? 0.0, f[4] ?? 0.0, f[5] ?? 0.0), (f[6] ?? 0.0, f[7] ?? 0.0, f[8] ?? 0.0));
+  }
+  // its normal by Newell's sum, so a triangle (a corner twice) or a face whose first corners lie in
+  // a line has one too
+  c = quad_corners(q, i);
+  nx = 0.0; ny = 0.0; nz = 0.0;
+  for m in 0..len(c) {
+    p = c[m]!;
+    r = c[(m + 1) % len(c) ?? 0]!;
+    nx += (p.1 - r.1) * (p.2 + r.2);
+    ny += (p.2 - r.2) * (p.0 + r.0);
+    nz += (p.0 - r.0) * (p.1 + r.1);
+  }
+  nl = sqrt(nx * nx + ny * ny + nz * nz) ?? 0.0;
+  h = sqrt(nx * nx + ny * ny) ?? 0.0;
+  // level within one in ten thousand: across is east, so the pieces of one floor agree on it
+  u = if h > nl * 0.0001 { (0.0 - ny / h ?? 0.0, nx / h ?? 0.0, 0.0) } else { (1.0, 0.0, 0.0) };
+  a = nx / nl ?? 0.0;
+  b = ny / nl ?? 0.0;
+  e = nz / nl ?? 1.0;
+  ((0.0, 0.0, 0.0), u, (b * u.2 - e * u.1, e * u.0 - a * u.2, a * u.1 - b * u.0))
+}
+
+/// Where face `i`'s picture lies at each of its four corners: (across, up) in the frame it is laid in.
+/// A face a piece laid its own picture over (`quads_lay`) answers in that picture's measure, 0 to 1
+/// across it; any other face in metres on its plane, across level with the ground and up along the
+/// plane, from a frame fixed to the world — so the pieces of a face, and faces in one plane, carry one
+/// picture across.
+pub fn quad_picture(q: const Quads, i: integer) -> vector<(float, float)> {
+  (o, u, v) = picture_frame(q, i);
+  uu = u.0 * u.0 + u.1 * u.1 + u.2 * u.2;
+  vv = v.0 * v.0 + v.1 * v.1 + v.2 * v.2;
+  out: vector<(float, float)> = [];
+  for c in 0..4 {
+    x = (q.qd_xyz[i * 12 + c * 3] ?? 0.0) - o.0;
+    y = (q.qd_xyz[i * 12 + c * 3 + 1] ?? 0.0) - o.1;
+    z = (q.qd_xyz[i * 12 + c * 3 + 2] ?? 0.0) - o.2;
+    out += [((x * u.0 + y * u.1 + z * u.2) / uu ?? 0.0, (x * v.0 + y * v.1 + z * v.2) / vv ?? 0.0)];
+  }
+  out
 }
 
 /// A quad from four corners, wound counter-clockwise seen from the side `out` points to: a builder a
@@ -886,6 +1161,362 @@ pub fn quad_add(q: Quads, a: (float, float, float), b: (float, float, float), c:
   q.qd_mat += [mat];
   q.qd_part += [part];
   q.qd_n = q.qd_n + 1;
+}
+
+/// The nearest face of `q` the ray from `o` along `d` meets, and how far along it (in lengths of `d`;
+/// a unit `d` gives metres): (-1, 0) for none.  A face is met where the ray crosses its plane past 0.01
+/// inside all four edges; a triangle (a quad with a corner twice) skips its edge of no length.  What
+/// an eye points at — a mark, a hand — is this with `o` the eye and `d` its ray.
+pub fn quads_pick(q: const Quads, o: (float, float, float), d: (float, float, float)) -> (integer, float) {
+  best = -1;
+  bt = 1000000.0;
+  for i in 0..q.qd_n {
+    k = i * 12;
+    c: vector<(float, float, float)> = [for m in 0..4 { (q.qd_xyz[k + m * 3] ?? 0.0, q.qd_xyz[k + m * 3 + 1] ?? 0.0, q.qd_xyz[k + m * 3 + 2] ?? 0.0) }];
+    a = c[0];
+    b1 = c[1];
+    c2 = c[2];
+    nx = (b1.1 - a.1) * (c2.2 - a.2) - (b1.2 - a.2) * (c2.1 - a.1);
+    ny = (b1.2 - a.2) * (c2.0 - a.0) - (b1.0 - a.0) * (c2.2 - a.2);
+    nz = (b1.0 - a.0) * (c2.1 - a.1) - (b1.1 - a.1) * (c2.0 - a.0);
+    den = nx * d.0 + ny * d.1 + nz * d.2;
+    if den < 0.000000001 && den > -0.000000001 { continue; }
+    t = (nx * (a.0 - o.0) + ny * (a.1 - o.1) + nz * (a.2 - o.2)) / den ?? -1.0;
+    if t <= 0.01 || t >= bt { continue; }
+    hx = o.0 + d.0 * t;
+    hy = o.1 + d.1 * t;
+    hz = o.2 + d.2 * t;
+    // inside: on the inner side of every edge
+    inside = true;
+    for m in 0..4 {
+      e0 = c[m];
+      e1 = c[(m + 1) % 4 ?? 0];
+      ex = e1.0 - e0.0; ey = e1.1 - e0.1; ez = e1.2 - e0.2;
+      if ex * ex + ey * ey + ez * ez < 0.0000000001 { continue; }
+      vx = hx - e0.0; vy = hy - e0.1; vz = hz - e0.2;
+      cx = ey * vz - ez * vy;
+      cy = ez * vx - ex * vz;
+      cz = ex * vy - ey * vx;
+      if cx * nx + cy * ny + cz * nz < -0.0000001 { inside = false; }
+    }
+    if inside {
+      best = i;
+      bt = t;
+    }
+  }
+  (best, if best >= 0 { bt } else { 0.0 })
+}
+
+// --- Two faces in one place ---
+//
+// Two pieces never take the same place: where they touch, the faces between them are inside the whole
+// and are not drawn; where one would reach into the other, it is cut from it (`wall_quads` cuts the
+// openings from a wall, `hex_roof` a roof's gaps, a floor its holes).  A face drawn where another is —
+// in its plane, over part of it — is a drawing fault: the two take the same pixels, and which shows
+// flickers from frame to frame (owner, 2026-12-04).  `quads_overlaps` finds every such pair, so a
+// composition is checked to have none.
+
+/// A pair of faces in one place (`quads_overlaps`): their numbers in the quads, the area they share
+/// (square metres, for metre corners) and whether they face the same way (else back to back: two
+/// pieces touching, each drawing the face between them).
+pub struct Overlap {
+  pub ov_a:    integer,
+  pub ov_b:    integer,
+  pub ov_area: float,
+  pub ov_same: boolean,
+}
+
+// A face's plane, turned one way for every face in it (its normal's first component that is not 0
+// positive): the normal rounded to a thousandth as its key, how far the plane lies from 0 along it,
+// the face's number, and whether the face looks the plane's way.
+struct FacePlane {
+  fp_key:  text,
+  fp_d:    float,
+  fp_i:    integer,
+  fp_same: boolean,
+  fp_axis: integer,
+  fp_n:    (float, float, float),
+  fp_area: float,
+}
+
+// Quad i's distinct corners (a triangle's last corner twice counts once).
+fn quad_corners(q: const Quads, i: integer) -> vector<(float, float, float)> {
+  out: vector<(float, float, float)> = [];
+  for c in 0..4 {
+    p = (q.qd_xyz[i * 12 + c * 3] ?? 0.0, q.qd_xyz[i * 12 + c * 3 + 1] ?? 0.0, q.qd_xyz[i * 12 + c * 3 + 2] ?? 0.0);
+    dup = false;
+    for o in out { if o.0 == p.0 && o.1 == p.1 && o.2 == p.2 { dup = true; } }
+    if !dup { out += [p]; }
+  }
+  out
+}
+
+// A face's corners on the plane its normal is most along: the other two of x, y and z, wound
+// anticlockwise.
+fn face_flat(c: const vector<(float, float, float)>, axis: integer) -> vector<(float, float)> {
+  f: vector<(float, float)> = [for p in c { if axis == 0 { (p.1, p.2) } else if axis == 1 { (p.2, p.0) } else { (p.0, p.1) } }];
+  a = 0.0;
+  for k in 0..len(f) {
+    p = f[k]!;
+    r = f[(k + 1) % len(f) ?? 0]!;
+    a += p.0 * r.1 - r.0 * p.1;
+  }
+  if a >= 0.0 { return f; }
+  [for k in 0..len(f) { f[len(f) - 1 - k]! }]
+}
+
+// The area of a polygon, wound anticlockwise.
+fn flat_area(f: const vector<(float, float)>) -> float {
+  a = 0.0;
+  for k in 0..len(f) {
+    p = f[k]!;
+    r = f[(k + 1) % len(f) ?? 0]!;
+    a += p.0 * r.1 - r.0 * p.1;
+  }
+  a * 0.5
+}
+
+// Whether two polygons' boxes do not overlap.
+fn flat_apart(f: const vector<(float, float)>, g: const vector<(float, float)>) -> boolean {
+  fx0 = 1000000.0; fy0 = 1000000.0; fx1 = -1000000.0; fy1 = -1000000.0;
+  for p in f { if p.0 < fx0 { fx0 = p.0; } if p.1 < fy0 { fy0 = p.1; } if p.0 > fx1 { fx1 = p.0; } if p.1 > fy1 { fy1 = p.1; } }
+  gx0 = 1000000.0; gy0 = 1000000.0; gx1 = -1000000.0; gy1 = -1000000.0;
+  for p in g { if p.0 < gx0 { gx0 = p.0; } if p.1 < gy0 { gy0 = p.1; } if p.0 > gx1 { gx1 = p.0; } if p.1 > gy1 { gy1 = p.1; } }
+  gx0 >= fx1 || fx0 >= gx1 || gy0 >= fy1 || fy0 >= gy1
+}
+
+// The part of polygon `f` inside convex polygon `by` (both anticlockwise): `f` clipped by each of
+// `by`'s edges in turn.
+fn flat_clip(f: const vector<(float, float)>, by: const vector<(float, float)>) -> vector<(float, float)> {
+  cur = f;
+  for k in 0..len(by) {
+    if len(cur) == 0 { return cur; }
+    e0 = by[k]!;
+    e1 = by[(k + 1) % len(by) ?? 0]!;
+    side = fn(p: (float, float)) -> float { (e1.0 - e0.0) * (p.1 - e0.1) - (e1.1 - e0.1) * (p.0 - e0.0) };
+    next: vector<(float, float)> = [];
+    for j in 0..len(cur) {
+      p = cur[j]!;
+      r = cur[(j + 1) % len(cur) ?? 0]!;
+      sp = side(p);
+      sr = side(r);
+      if sp >= 0.0 { next += [p]; }
+      if (sp >= 0.0) != (sr >= 0.0) {
+        t = sp / (sp - sr) ?? 0.0;
+        next += [(p.0 + (r.0 - p.0) * t, p.1 + (r.1 - p.1) * t)];
+      }
+    }
+    cur = next;
+  }
+  cur
+}
+
+// Every face of q with its plane (`FacePlane`), by plane: the normal's key, and along it by how far out,
+// so the faces near one plane lie together.
+fn face_planes(q: const Quads) -> vector<FacePlane> {
+  planes: vector<FacePlane> = [];
+  for i in 0..q.qd_n {
+    c = quad_corners(q, i);
+    if len(c) < 3 { continue; }
+    // the normal by Newell's sum, so a face whose first corners lie in a line has one too
+    nx = 0.0; ny = 0.0; nz = 0.0;
+    for k in 0..len(c) {
+      p = c[k]!;
+      r = c[(k + 1) % len(c) ?? 0]!;
+      nx += (p.1 - r.1) * (p.2 + r.2);
+      ny += (p.2 - r.2) * (p.0 + r.0);
+      nz += (p.0 - r.0) * (p.1 + r.1);
+    }
+    l = sqrt(nx * nx + ny * ny + nz * nz) ?? 0.0;
+    if l < SCALE_EPS * span2(c) { continue; }
+    nx = nx / l ?? 0.0; ny = ny / l ?? 0.0; nz = nz / l ?? 0.0;
+    same = if nx > 0.0005 { true } else if nx < -0.0005 { false } else if ny > 0.0005 { true } else if ny < -0.0005 { false } else { nz > 0.0 };
+    if !same { nx = 0.0 - nx; ny = 0.0 - ny; nz = 0.0 - nz; }
+    p0 = c[0]!;
+    ax = if nx >= ny && nx >= nz && nx >= 0.0 - ny && nx >= 0.0 - nz { 0 } else if ny * ny >= nz * nz { 1 } else { 2 };
+    planes += [FacePlane { fp_key: "{round(nx * 1000.0) as integer ?? 0},{round(ny * 1000.0) as integer ?? 0},{round(nz * 1000.0) as integer ?? 0}",
+                           fp_d: nx * p0.0 + ny * p0.1 + nz * p0.2, fp_i: i, fp_same: same, fp_axis: ax, fp_n: (nx, ny, nz), fp_area: l * 0.5 }];
+  }
+  // by plane: the normal's key, and along it by how far out, so the faces near one plane lie together
+  planes.sort_by(fn(f: FacePlane) -> float { f.fp_d });
+  planes.sort_by(fn(f: FacePlane) -> text { f.fp_key });
+  planes
+}
+
+/// How near two faces' planes lie to be one, a part of the smaller face's size (the root of its area):
+/// 2 mm for faces of a square metre — a depth buffer cannot tell two faces that close apart either.
+pub const NEAR = 0.002;
+/// How much two faces in one plane share to be in one place, a part of the smaller face's area.
+pub const LEAST = 0.0001;
+/// What of a face composing leaves, or two faces back to back share, is none under this part of the
+/// face's area (the smaller face's, for two).
+pub const PIECE_NONE = 0.00000001;
+
+// @FR-HE-Scale: two faces are in one place by their own sizes, so a drawing at any scale composes alike
+// How near faces a and b lie to be in one plane (`near` a part of the smaller one's size), and how
+// much they share to be in one place (`least` a part of the smaller one's area).
+fn near_of(a: const FacePlane, b: const FacePlane, near: float) -> float {
+  near * (sqrt(if a.fp_area < b.fp_area { a.fp_area } else { b.fp_area }) ?? 0.0)
+}
+fn least_of(a: const FacePlane, b: const FacePlane, least: float) -> float {
+  least * (if a.fp_area < b.fp_area { a.fp_area } else { b.fp_area })
+}
+
+/// Every pair of faces of `q` in one place: in one plane — their planes within `near` of each other,
+/// a part of the smaller face's size (`NEAR`) — and sharing more than `least` of the smaller one's
+/// area (`LEAST`).  Faces that only meet along an edge share none.  A composition with none of these
+/// draws nothing twice.  Each judged by the faces' own sizes, it answers the same pairs for the same
+/// faces at any scale.
+pub fn quads_overlaps(q: const Quads, near: float = NEAR, least: float = LEAST) -> vector<Overlap> {
+  planes = face_planes(q);
+  out: vector<Overlap> = [];
+  for a in 0..len(planes) {
+    pa = planes[a]!;
+    fa: vector<(float, float)> = [];
+    for b in a + 1..len(planes) {
+      pb = planes[b]!;
+      // no face further along can lie nearer than a's own size allows
+      if pb.fp_key != pa.fp_key || pb.fp_d - pa.fp_d > near * (sqrt(pa.fp_area) ?? 0.0) { break; }
+      if pb.fp_d - pa.fp_d > near_of(pa, pb, near) { continue; }
+      if len(fa) == 0 { fa = face_flat(quad_corners(q, pa.fp_i), pa.fp_axis); }
+      fb = face_flat(quad_corners(q, pb.fp_i), pa.fp_axis);
+      // a first look: their boxes on the plane
+      if flat_apart(fa, fb) { continue; }
+      ar = flat_area(flat_clip(fb, fa));
+      if ar > least_of(pa, pb, least) { out += [Overlap { ov_a: pa.fp_i, ov_b: pb.fp_i, ov_area: ar, ov_same: pa.fp_same == pb.fp_same }]; }
+    }
+  }
+  out
+}
+
+// The part of polygon `f` on one side of the line from e0 to e1: its left (`left`), else its right.
+fn half_clip(f: const vector<(float, float)>, e0: (float, float), e1: (float, float), left: boolean) -> vector<(float, float)> {
+  out: vector<(float, float)> = [];
+  for j in 0..len(f) {
+    p = f[j]!;
+    r = f[(j + 1) % len(f) ?? 0]!;
+    sp = (e1.0 - e0.0) * (p.1 - e0.1) - (e1.1 - e0.1) * (p.0 - e0.0);
+    sr = (e1.0 - e0.0) * (r.1 - e0.1) - (e1.1 - e0.1) * (r.0 - e0.0);
+    kp = if left { sp >= 0.0 } else { sp <= 0.0 };
+    kr = if left { sr >= 0.0 } else { sr <= 0.0 };
+    if kp { out += [p]; }
+    if kp != kr {
+      t = sp / (sp - sr) ?? 0.0;
+      out += [(p.0 + (r.0 - p.0) * t, p.1 + (r.1 - p.1) * t)];
+    }
+  }
+  out
+}
+
+// A convex polygon on a plane, anticlockwise.
+struct FlatPiece {
+  fl: vector<(float, float)>,
+}
+
+// What of convex polygon `f` lies outside convex polygon `by` (both anticlockwise), as convex pieces:
+// the part of it right of each of `by`'s edges in turn, the rest going on to the next edge.
+// A piece under `none` of area is no piece.
+fn flat_less(f: const vector<(float, float)>, by: const vector<(float, float)>, none: float) -> vector<FlatPiece> {
+  out: vector<FlatPiece> = [];
+  rem = f;
+  for k in 0..len(by) {
+    e0 = by[k]!;
+    e1 = by[(k + 1) % len(by) ?? 0]!;
+    outside = half_clip(rem, e0, e1, false);
+    if len(outside) >= 3 && flat_area(outside) > none { out += [FlatPiece { fl: outside }]; }
+    rem = half_clip(rem, e0, e1, true);
+    if len(rem) < 3 || flat_area(rem) <= none { return out; }
+  }
+  out
+}
+
+// Whether part `p` is one of `ps`.
+fn part_of(p: integer, ps: const vector<integer>) -> boolean {
+  for x in ps { if x == p { return true; } }
+  false
+}
+
+// The faces of q back to back with face i: their numbers.
+struct Against {
+  ag: vector<integer>,
+}
+
+/// `q` composed: every face less what it shares with a face lying back to back on it — two pieces
+/// touching, the faces between them inside the whole, which are not drawn (owner, 2026-12-04: the
+/// inside faces optimised away).  Both faces lose what they share, each measured against the other as
+/// it was given.  A face of a part in `clear` (glass: seen through) takes nothing away and loses
+/// nothing; faces over each other, facing the same way, are left as they are — a piece reaching into
+/// another, which its producer cuts (`quads_overlaps` finds them).  A face with nothing against it is
+/// copied as it is; one that loses part is answered as convex pieces of its plane, of its material and
+/// part, and of its picture.  Faces are back to back as `quads_overlaps` finds them in one place, by
+/// their own sizes (`near` as `NEAR`), and a piece under `PIECE_NONE` of its face's area is none: the
+/// drawing composed at any scale is the full-size one composed, scaled.  Answers new quads.
+pub fn quads_compose(q: const Quads, clear: const vector<integer> = [PART_GLASS], near: float = NEAR) -> Quads {
+  planes = face_planes(q);
+  at: vector<integer> = [for _ in 0..q.qd_n { -1 }];
+  for k in 0..len(planes) { at[planes[k].fp_i] = k; }
+  against: vector<Against> = [for _ in 0..q.qd_n { Against { ag: [] } }];
+  for a in 0..len(planes) {
+    pa = planes[a]!;
+    if part_of(q.qd_part[pa.fp_i] ?? 0, clear) { continue; }
+    fa = face_flat(quad_corners(q, pa.fp_i), pa.fp_axis);
+    for b in a + 1..len(planes) {
+      pb = planes[b]!;
+      if pb.fp_key != pa.fp_key || pb.fp_d - pa.fp_d > near * (sqrt(pa.fp_area) ?? 0.0) { break; }
+      if pb.fp_d - pa.fp_d > near_of(pa, pb, near) { continue; }
+      if pb.fp_same == pa.fp_same || part_of(q.qd_part[pb.fp_i] ?? 0, clear) { continue; }
+      fb = face_flat(quad_corners(q, pb.fp_i), pa.fp_axis);
+      if flat_apart(fa, fb) { continue; }
+      if flat_area(flat_clip(fb, fa)) <= least_of(pa, pb, PIECE_NONE) { continue; }
+      against[pa.fp_i].ag += [pb.fp_i];
+      against[pb.fp_i].ag += [pa.fp_i];
+    }
+  }
+  out = quads_new();
+  for i in 0..q.qd_n {
+    cut = against[i].ag;
+    k = at[i] ?? -1;
+    if len(cut) == 0 || k < 0 {
+      quad_copy(out, q, i);
+      continue;
+    }
+    pl = planes[k]!;
+    pieces: vector<FlatPiece> = [FlatPiece { fl: face_flat(quad_corners(q, i), pl.fp_axis) }];
+    for j in cut {
+      by = face_flat(quad_corners(q, j), pl.fp_axis);
+      next: vector<FlatPiece> = [];
+      for pc in pieces { next += flat_less(pc.fl, by, pl.fp_area * PIECE_NONE); }
+      pieces = next;
+    }
+    // back on the face's plane: the coordinate its normal is most along, from the plane
+    (nx, ny, nz) = pl.fp_n;
+    d = pl.fp_d;
+    lift = fn(u: (float, float)) -> (float, float, float) {
+      if pl.fp_axis == 0 { ((d - ny * u.0 - nz * u.1) / nx ?? 0.0, u.0, u.1) }
+      else if pl.fp_axis == 1 { (u.1, (d - nx * u.1 - nz * u.0) / ny ?? 0.0, u.0) }
+      else { (u.0, u.1, (d - nx * u.0 - ny * u.1) / nz ?? 0.0) }
+    };
+    sg = if pl.fp_same { 1.0 } else { -1.0 };
+    facing = (nx * sg, ny * sg, nz * sg);
+    m = q.qd_mat[i] ?? 0;
+    pt = q.qd_part[i] ?? 0;
+    for pc in pieces {
+      v = pc.fl;
+      // a fan of quads from its first corner, a triangle (its last corner twice) to end an odd one
+      j = 1;
+      while j + 1 < len(v) {
+        a3 = lift(v[0]!);
+        b3 = lift(v[j]!);
+        c3 = lift(v[j + 1]!);
+        d3 = if j + 2 < len(v) { lift(v[j + 2]!) } else { c3 };
+        quad_add(out, a3, b3, c3, d3, facing, m, pt);
+        lay_like(out, out.qd_n - 1, q, i);
+        bend_like(out, out.qd_n - 1, q, i);
+        j += 2;
+      }
+    }
+  }
+  out
 }
 
 /// A point of a frame: `t` along (ux, uy) from (ox, oy), `n` across it (to its right, (uy, -ux)), z up.
@@ -912,10 +1543,707 @@ pub fn box_add(q: Quads, ox: float, oy: float, ux: float, uy: float, t0: float, 
   quad_add(q, p001, p101, p111, p011, (0.0, 0.0, 1.0), mat, part);
 }
 
-// The features on surface `surf` that lie in t0 .. t1, in order along it: (from, to, sill, head).
+/// A beam in a frame: `t.0` .. `t.1` along (ux, uy) from (ox, oy), `n.0` .. `n.1` across (to its right),
+/// its bottom and top rising straight from `z0` (bottom, top) at `t.0` to `z1` at `t.1` — a box whose
+/// top and bottom may slope along it (a raked rail, a gable's coping, a piece of an arch); its six
+/// sides, wound as `box_add` winds a box's.
+pub fn beam_add(q: Quads, ox: float, oy: float, ux: float, uy: float, t: (float, float), n: (float, float),
+                z0: (float, float), z1: (float, float), mat: integer, part: integer) {
+  (t0, t1) = t;
+  (n0, n1) = n;
+  if t1 - t0 <= 0.0 || n1 - n0 <= 0.0 { return; }
+  nx = uy;
+  ny = 0.0 - ux;
+  p000 = frame_point(ox, oy, ux, uy, t0, n0, z0.0); p100 = frame_point(ox, oy, ux, uy, t1, n0, z1.0);
+  p010 = frame_point(ox, oy, ux, uy, t0, n1, z0.0); p110 = frame_point(ox, oy, ux, uy, t1, n1, z1.0);
+  p001 = frame_point(ox, oy, ux, uy, t0, n0, z0.1); p101 = frame_point(ox, oy, ux, uy, t1, n0, z1.1);
+  p011 = frame_point(ox, oy, ux, uy, t0, n1, z0.1); p111 = frame_point(ox, oy, ux, uy, t1, n1, z1.1);
+  quad_add(q, p000, p100, p101, p001, (0.0 - nx, 0.0 - ny, 0.0), mat, part);
+  quad_add(q, p010, p110, p111, p011, (nx, ny, 0.0), mat, part);
+  quad_add(q, p000, p010, p011, p001, (0.0 - ux, 0.0 - uy, 0.0), mat, part);
+  quad_add(q, p100, p110, p111, p101, (ux, uy, 0.0), mat, part);
+  quad_add(q, p000, p100, p110, p010, (0.0, 0.0, -1.0), mat, part);
+  quad_add(q, p001, p101, p111, p011, (0.0, 0.0, 1.0), mat, part);
+}
+
+/// A member along an arch in a frame — over `a` .. `b` along (ux, uy) from (ox, oy), the arch whose
+/// crown is `crown`, `rise` over its sides, as `feature_set_arch` cuts one (`feature_head`) — from
+/// `z.0` to `z.1` over the arch (an opening's frame under it: (-0.08, 0); a ring of stones over it:
+/// (0, 0.2)), `n.0` .. `n.1` across: a `beam_add` for each straight piece of it, so its pieces meet
+/// where the arch bends.
+pub fn arch_add(q: Quads, ox: float, oy: float, ux: float, uy: float, a: float, b: float, crown: float, rise: float,
+                z: (float, float), n: (float, float), mat: integer, part: integer) {
+  if b - a <= 0.0 { return; }
+  r = if rise > (b - a) * 0.5 { (b - a) * 0.5 } else { rise };
+  if r <= 0.0 {
+    beam_add(q, ox, oy, ux, uy, (a, b), n, (crown + z.0, crown + z.1), (crown + z.0, crown + z.1), mat, part);
+    return;
+  }
+  for j in 0..ARCH_PIECES {
+    ta = arch_t(a, b, j);
+    tb = arch_t(a, b, j + 1);
+    za = arch_z(a, b, crown, r, ta);
+    zb = arch_z(a, b, crown, r, tb);
+    beam_add(q, ox, oy, ux, uy, (ta, tb), n, (za + z.0, za + z.1), (zb + z.0, zb + z.1), mat, part);
+  }
+}
+
+// --- The vocabulary a detail is built from (COMPOSITION.md § Hundreds of kinds) ---
+//
+// A detail's routine places these and nothing else: a frame, and in it runs (a section along a path),
+// prisms (a plan from its foot up to its top), faces (any flat polygon) and stations (points spaced
+// along a path).  Each closes its own solid, so `quads_compose` can take away what touches.
+
+/// A detail's own frame: its origin (`fr_x`, `fr_y`, `fr_z`) and its way on the plan (`fr_ux`, `fr_uy`,
+/// a unit).  A point in it is (x, y, z): `x` along its way, `y` to the left of it, `z` up — the world's
+/// axes turned and moved, so `frame_new(0, 0, 0, 1, 0)` is the world itself.  (`box_add`, `beam_add`
+/// and `arch_add` take theirs the older way, `n` to the right.)
+pub struct Frame {
+  pub fr_x: float,
+  pub fr_y: float,
+  pub fr_z: float,
+  pub fr_ux: float,
+  pub fr_uy: float,
+}
+
+/// A frame at (x, y, z), its way (ux, uy) made a unit — (1, 0) if it has no length.
+pub fn frame_new(x: float, y: float, z: float, ux: float, uy: float) -> Frame {
+  l = sqrt(ux * ux + uy * uy) ?? 0.0;
+  if l < 0.000001 { return Frame { fr_x: x, fr_y: y, fr_z: z, fr_ux: 1.0, fr_uy: 0.0 }; }
+  Frame { fr_x: x, fr_y: y, fr_z: z, fr_ux: ux / l ?? 1.0, fr_uy: uy / l ?? 0.0 }
+}
+
+/// The world's point of the frame's point (x, y, z).
+pub fn frame_at(fr: const Frame, x: float, y: float, z: float) -> (float, float, float) {
+  (fr.fr_x + fr.fr_ux * x - fr.fr_uy * y, fr.fr_y + fr.fr_uy * x + fr.fr_ux * y, fr.fr_z + z)
+}
+
+/// The world's way of the frame's way (dx, dy, dz).
+pub fn frame_way(fr: const Frame, dx: float, dy: float, dz: float) -> (float, float, float) {
+  (fr.fr_ux * dx - fr.fr_uy * dy, fr.fr_uy * dx + fr.fr_ux * dy, dz)
+}
+
+/// A frame in a frame: at its point (x, y, z), its way (ux, uy) in it — a porch's post in the porch's.
+pub fn frame_in(fr: const Frame, x: float, y: float, z: float, ux: float, uy: float) -> Frame {
+  o = frame_at(fr, x, y, z);
+  w = frame_way(fr, ux, uy, 0.0);
+  frame_new(o.0, o.1, o.2, w.0, w.1)
+}
+
+// @FR-HE-Scale: a routine drawing a shape at scale s draws the full-size one's faces times s
+/// How small a thing is against the size it is judged by to count as none: a polygon's area against
+/// the square of its size, a turn's sine, a side against its polygon (squared).  A part, not a
+/// length, so the faces a routine draws at one scale are the faces it draws at any other, scaled.
+pub const SCALE_EPS = 0.0000001;
+
+// The square of the diagonal of the box round some points: a polygon's size, squared.
+fn span2(pts: const vector<(float, float, float)>) -> float {
+  if len(pts) == 0 { return 0.0; }
+  p0 = pts[0] ?? (0.0, 0.0, 0.0);
+  x0 = p0.0; x1 = p0.0; y0 = p0.1; y1 = p0.1; z0 = p0.2; z1 = p0.2;
+  for p in pts {
+    if p.0 < x0 { x0 = p.0; }
+    if p.0 > x1 { x1 = p.0; }
+    if p.1 < y0 { y0 = p.1; }
+    if p.1 > y1 { y1 = p.1; }
+    if p.2 < z0 { z0 = p.2; }
+    if p.2 > z1 { z1 = p.2; }
+  }
+  (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0)
+}
+
+// A polygon's normal by Newell's: its length twice the polygon's area.
+fn newell(pts: const vector<(float, float, float)>) -> (float, float, float) {
+  nx = 0.0;
+  ny = 0.0;
+  nz = 0.0;
+  n = len(pts);
+  for k in 0..n {
+    a = pts[k] ?? (0.0, 0.0, 0.0);
+    b = pts[(k + 1) % n ?? 0] ?? a;
+    nx += (a.1 - b.1) * (a.2 + b.2);
+    ny += (a.2 - b.2) * (a.0 + b.0);
+    nz += (a.0 - b.0) * (a.1 + b.1);
+  }
+  (nx, ny, nz)
+}
+
+// The turn at b, from a to c, on a flat polygon's plane: positive turning left.
+fn flat_turn(a: (float, float), b: (float, float), c: (float, float)) -> float {
+  (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0)
+}
+
+// Whether p lies inside the triangle a, b, c (turning left), its edges included.
+fn in_triangle(p: (float, float), a: (float, float), b: (float, float), c: (float, float)) -> boolean {
+  flat_turn(a, b, p) >= 0.0 && flat_turn(b, c, p) >= 0.0 && flat_turn(c, a, p) >= 0.0
+}
+
+/// A flat polygon — its corners in order, either way round, any shape that does not cross itself —
+/// into `q`, facing `out` — or, `out` (0, 0, 0), the side its corners turn counter-clockwise seen
+/// from: a convex one a fan of quads (two triangles to a quad), any other cut ear by ear into
+/// triangles (each a quad with its last corner twice).  A corner on the straight line between its
+/// neighbours, or on the one before it, is left out, and a polygon of no area draws nothing — each
+/// judged against the polygon's own size, so the polygon drawn at any scale draws the same faces
+/// scaled (@FR-HE-Scale).
+pub fn face_add(q: Quads, pts: const vector<(float, float, float)>, out: (float, float, float), mat: integer, part: integer) {
+  (nx, ny, nz) = newell(pts);
+  way = if out.0 == 0.0 && out.1 == 0.0 && out.2 == 0.0 { (nx, ny, nz) } else { out };
+  ax = if nx < 0.0 { 0.0 - nx } else { nx };
+  ay = if ny < 0.0 { 0.0 - ny } else { ny };
+  az = if nz < 0.0 { 0.0 - nz } else { nz };
+  // its size: the square of its box's diagonal; no area, or a corner on a line, is small against it
+  size = span2(pts);
+  if ax + ay + az < SCALE_EPS * size { return; }
+  // on the plane of the two axes it is least square to, turning the way its normal says
+  sg = if az >= ax && az >= ay { nz } else if ay >= ax { ny } else { nx };
+  flat: vector<(float, float)> = [];
+  for p in pts {
+    f = if az >= ax && az >= ay { (p.0, p.1) } else if ay >= ax { (p.2, p.0) } else { (p.1, p.2) };
+    flat += [if sg < 0.0 { (f.0, 0.0 - f.1) } else { f }];
+  }
+  // its corners less those that do not turn
+  ix: vector<integer> = [for k in 0..len(pts) { k }];
+  cut = true;
+  while cut && len(ix) >= 3 {
+    cut = false;
+    m = len(ix);
+    for k in 0..m {
+      a = flat[ix[(k + m - 1) % m ?? 0] ?? 0] ?? (0.0, 0.0);
+      b = flat[ix[k] ?? 0] ?? a;
+      c = flat[ix[(k + 1) % m ?? 0] ?? 0] ?? a;
+      dx = b.0 - a.0;
+      dy = b.1 - a.1;
+      ex = c.0 - b.0;
+      ey = c.1 - b.1;
+      t = flat_turn(a, b, c);
+      // a turn whose sine is under SCALE_EPS is none, and a side under a hundred-thousandth of the
+      // polygon's size (its square under a thousandth of SCALE_EPS's part of the size's) no side
+      if t * t <= SCALE_EPS * SCALE_EPS * (dx * dx + dy * dy) * (ex * ex + ey * ey) || dx * dx + dy * dy < 0.001 * SCALE_EPS * size {
+        ix.remove(k);
+        cut = true;
+        break;
+      }
+    }
+  }
+  m = len(ix);
+  if m < 3 { return; }
+  convex = true;
+  for k in 0..m {
+    if flat_turn(flat[ix[(k + m - 1) % m ?? 0] ?? 0] ?? (0.0, 0.0), flat[ix[k] ?? 0] ?? (0.0, 0.0), flat[ix[(k + 1) % m ?? 0] ?? 0] ?? (0.0, 0.0)) < 0.0 { convex = false; }
+  }
+  corner = fn(k: integer) -> (float, float, float) { pts[ix[k] ?? 0] ?? (0.0, 0.0, 0.0) };
+  if convex {
+    k = 1;
+    while k + 1 < m {
+      if k + 2 < m { quad_add(q, corner(0), corner(k), corner(k + 1), corner(k + 2), way, mat, part); }
+      else { quad_add(q, corner(0), corner(k), corner(k + 1), corner(k + 1), way, mat, part); }
+      k += 2;
+    }
+    return;
+  }
+  // ear by ear: a corner turning left with no other corner in its triangle
+  while len(ix) > 3 {
+    m = len(ix);
+    found = -1;
+    for k in 0..m {
+      ia = ix[(k + m - 1) % m ?? 0] ?? 0;
+      ib = ix[k] ?? 0;
+      ic = ix[(k + 1) % m ?? 0] ?? 0;
+      a = flat[ia] ?? (0.0, 0.0);
+      b = flat[ib] ?? a;
+      c = flat[ic] ?? a;
+      if flat_turn(a, b, c) <= 0.0 { continue; }
+      clear = true;
+      for j in ix {
+        if j == ia || j == ib || j == ic { continue; }
+        if in_triangle(flat[j] ?? a, a, b, c) { clear = false; break; }
+      }
+      if clear { found = k; break; }
+    }
+    if found < 0 { return; }
+    ia = ix[(found + m - 1) % m ?? 0] ?? 0;
+    ib = ix[found] ?? 0;
+    ic = ix[(found + 1) % m ?? 0] ?? 0;
+    pc = pts[ic] ?? (0.0, 0.0, 0.0);
+    quad_add(q, pts[ia] ?? pc, pts[ib] ?? pc, pc, pc, way, mat, part);
+    ix.remove(found);
+  }
+  pc = corner(2);
+  quad_add(q, corner(0), corner(1), pc, pc, way, mat, part);
+}
+
+/// A run in frame `fr`: a section — a polygon in (`a` across, to the left of the way; `b` up), either
+/// way round, any shape that does not cross itself — carried along `path` (the frame's points), every
+/// section upright, square to the path on the plan where it runs straight and mitred where it turns,
+/// so the run keeps its section's width either side of a turn: a box, a rail, a sill, a coping, a
+/// cornice, a gutter, a member along an arch.  Its sides and, unless the path is `closed` (a string
+/// course round a building), its two ends: `mat`, `part`.  A step of the path that does not move on
+/// the plan takes the way of its neighbour; a path that never moves on the plan draws nothing (that is
+/// a prism).
+pub fn run_add(q: Quads, fr: const Frame, path: const vector<(float, float, float)>, section: const vector<(float, float)>,
+               mat: integer, part: integer, closed: boolean = false) {
+  n = len(path);
+  m = len(section);
+  if n < 2 || m < 3 { return; }
+  area = 0.0;
+  for j in 0..m {
+    a = section[j] ?? (0.0, 0.0);
+    b = section[(j + 1) % m ?? 0] ?? a;
+    area += a.0 * b.1 - b.0 * a.1;
+  }
+  sg = if area < 0.0 { -1.0 } else { 1.0 };
+  // each step's way on the plan, a unit; (0, 0) for a step that does not move, then its neighbour's
+  steps = if closed { n } else { n - 1 };
+  ways: vector<(float, float)> = [];
+  for i in 0..steps {
+    pa = path[i] ?? (0.0, 0.0, 0.0);
+    pb = path[(i + 1) % n ?? 0] ?? pa;
+    dx = pb.0 - pa.0;
+    dy = pb.1 - pa.1;
+    l = sqrt(dx * dx + dy * dy) ?? 0.0;
+    ways += [if l < 0.000001 { (0.0, 0.0) } else { (dx / l ?? 0.0, dy / l ?? 0.0) }];
+  }
+  for i in 1..steps { w = ways[i] ?? (0.0, 0.0); if w.0 == 0.0 && w.1 == 0.0 { ways[i] = ways[i - 1] ?? w; } }
+  for i in 0..steps - 1 {
+    k = steps - 2 - i;
+    w = ways[k] ?? (0.0, 0.0);
+    if w.0 == 0.0 && w.1 == 0.0 { ways[k] = ways[k + 1] ?? w; }
+  }
+  w0 = ways[0] ?? (0.0, 0.0);
+  if w0.0 == 0.0 && w0.1 == 0.0 { return; }
+  // each station's across: the mitre of the left of the way in and of the way out, as long as keeps
+  // the section's width square to both (held in at a turn sharper than about 156 degrees)
+  cs: vector<(float, float, float)> = [];
+  for i in 0..n {
+    win = if i > 0 { ways[i - 1] ?? w0 } else if closed { ways[steps - 1] ?? w0 } else { w0 };
+    wout = if i < steps { ways[i] ?? w0 } else { ways[steps - 1] ?? w0 };
+    mx = 0.0 - win.1 - wout.1;
+    my = win.0 + wout.0;
+    ml = sqrt(mx * mx + my * my) ?? 0.0;
+    if ml < 0.000001 { mx = 0.0 - win.1; my = win.0; ml = 1.0; }
+    mx = mx / ml ?? 0.0;
+    my = my / ml ?? 0.0;
+    c = mx * (0.0 - win.1) + my * win.0;
+    if c < 0.2 { c = 0.2; }
+    p = path[i] ?? (0.0, 0.0, 0.0);
+    for s in section {
+      cs += [frame_at(fr, p.0 + mx * s.0 / c ?? 0.0, p.1 + my * s.0 / c ?? 0.0, p.2 + s.1)];
+    }
+  }
+  for i in 0..steps {
+    i2 = (i + 1) % n ?? 0;
+    w = ways[i] ?? w0;
+    for j in 0..m {
+      j2 = (j + 1) % m ?? 0;
+      a = section[j] ?? (0.0, 0.0);
+      b = section[j2] ?? a;
+      // the section's edge faces (db, -da) out when the section runs counter-clockwise
+      oa = sg * (b.1 - a.1);
+      ob = sg * (a.0 - b.0);
+      out = frame_way(fr, 0.0 - w.1 * oa, w.0 * oa, ob);
+      c0 = cs[i * m + j] ?? (0.0, 0.0, 0.0);
+      quad_add(q, c0, cs[i2 * m + j] ?? c0, cs[i2 * m + j2] ?? c0, cs[i * m + j2] ?? c0, out, mat, part);
+    }
+  }
+  if !closed {
+    we = ways[steps - 1] ?? w0;
+    face_add(q, [for j in 0..m { cs[j] ?? (0.0, 0.0, 0.0) }], frame_way(fr, 0.0 - w0.0, 0.0 - w0.1, 0.0), mat, part);
+    face_add(q, [for j in 0..m { cs[(n - 1) * m + j] ?? (0.0, 0.0, 0.0) }], frame_way(fr, we.0, we.1, 0.0), mat, part);
+  }
+}
+
+/// A prism in frame `fr`: the polygon `plan` (the frame's (x, y), either way round, any shape that does
+/// not cross itself) from its foot up to its top — `foot` and `top` one height for every corner, or one
+/// a corner, each of them flat: a post, a pillar, a column, a chimney whose foot follows a roof.  Its
+/// sides `part`; its top `top_part` and its foot `foot_part`, each `part` when -1 and not drawn when 0
+/// (a foot standing in what it is cut into).
+pub fn prism_add(q: Quads, fr: const Frame, plan: const vector<(float, float)>, foot: const vector<float>, top: const vector<float>,
+                 mat: integer, part: integer, top_part: integer = -1, foot_part: integer = -1) {
+  m = len(plan);
+  if m < 3 || len(foot) < 1 || len(top) < 1 { return; }
+  area = 0.0;
+  for k in 0..m {
+    a = plan[k] ?? (0.0, 0.0);
+    b = plan[(k + 1) % m ?? 0] ?? a;
+    area += a.0 * b.1 - b.0 * a.1;
+  }
+  sg = if area < 0.0 { -1.0 } else { 1.0 };
+  f0 = foot[0] ?? 0.0;
+  t0 = top[0] ?? 0.0;
+  lo: vector<(float, float, float)> = [];
+  hi: vector<(float, float, float)> = [];
+  for k in 0..m {
+    p = plan[k] ?? (0.0, 0.0);
+    lo += [frame_at(fr, p.0, p.1, if len(foot) == 1 { f0 } else { foot[k] ?? f0 })];
+    hi += [frame_at(fr, p.0, p.1, if len(top) == 1 { t0 } else { top[k] ?? t0 })];
+  }
+  for k in 0..m {
+    k2 = (k + 1) % m ?? 0;
+    a = plan[k] ?? (0.0, 0.0);
+    b = plan[k2] ?? a;
+    out = frame_way(fr, sg * (b.1 - a.1), sg * (a.0 - b.0), 0.0);
+    c0 = lo[k] ?? (0.0, 0.0, 0.0);
+    quad_add(q, c0, lo[k2] ?? c0, hi[k2] ?? c0, hi[k] ?? c0, out, mat, part);
+  }
+  tp = if top_part < 0 { part } else { top_part };
+  fp = if foot_part < 0 { part } else { foot_part };
+  if tp > 0 { face_add(q, hi, (0.0, 0.0, 1.0), mat, tp); }
+  if fp > 0 { face_add(q, lo, (0.0, 0.0, -1.0), mat, fp); }
+}
+
+/// Stations evenly spaced along `path` (the frame's points) by its length on the plan, as near `pitch`
+/// apart as a whole number of spaces comes, one space at least: at both its ends and between (`ends`:
+/// a fence's posts), or each in the middle of its space (the balusters between two posts).  Each (x,
+/// y, z, ux, uy): its point, its height along the path there, and the path's way on the plan there.
+pub fn stations_along(path: const vector<(float, float, float)>, pitch: float, ends: boolean = true)
+    -> vector<(float, float, float, float, float)> {
+  out: vector<(float, float, float, float, float)> = [];
+  n = len(path);
+  if n < 2 || pitch <= 0.0 { return out; }
+  ls: vector<float> = [];
+  total = 0.0;
+  for i in 0..n - 1 {
+    a = path[i] ?? (0.0, 0.0, 0.0);
+    b = path[i + 1] ?? a;
+    l = sqrt((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1)) ?? 0.0;
+    ls += [l];
+    total += l;
+  }
+  if total < 0.000001 { return out; }
+  k = round(total / pitch ?? 1.0) as integer;
+  if k < 1 { k = 1; }
+  count = if ends { k + 1 } else { k };
+  seg = 0;
+  from = 0.0;
+  for s in 0..count {
+    d = if ends { total * (s as float) / (k as float) ?? 0.0 } else { total * ((s as float) + 0.5) / (k as float) ?? 0.0 };
+    while seg < n - 2 && d > from + (ls[seg] ?? 0.0) + 0.0000001 { from += ls[seg] ?? 0.0; seg += 1; }
+    l = ls[seg] ?? 0.0;
+    a = path[seg] ?? (0.0, 0.0, 0.0);
+    b = path[seg + 1] ?? a;
+    f = if l > 0.0 { (d - from) / l ?? 0.0 } else { 0.0 };
+    out += [(a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f, a.2 + (b.2 - a.2) * f, (b.0 - a.0) / l ?? 1.0, (b.1 - a.1) / l ?? 0.0)];
+  }
+  out
+}
+
+// --- A tile as a solid ---
+
+/// How much of each pixel of a picture `px` (row by row, its top row first) is solid: 1 for every one
+/// but those of colour `clear`, 0 for those (a scene's picture marks its clear pixels with one colour:
+/// `scene3d::NONE`).
+pub fn tile_cover(px: const vector<i32>, clear: integer) -> vector<float> {
+  [for p in px { if (p as integer) == clear { 0.0 } else { 1.0 } }]
+}
+
+/// How much of each pixel is solid from its alpha, 0 (clear) to 255 (solid): a drawing with soft,
+/// anti-aliased edges gives its outline's slopes and curves (`tile_add`).
+pub fn tile_cover_alpha(alpha: const vector<integer>) -> vector<float> {
+  [for a in alpha { (if a < 0 { 0.0 } else if a > 255 { 1.0 } else { (a as float) / 255.0 ?? 0.0 }) }]
+}
+
+// A pixel covered more than this is whole, less than this empty: half a step of an 8-bit alpha.
+const COVER_WHOLE = 0.998;
+const COVER_NONE = 0.002;
+
+// A pixel's solid part in its own square — across 0 .. 1 to the right, down 0 .. 1 — and the way
+// (across, down) its cut faces out of it; a whole pixel's the square, an empty one's nothing.
+struct TilePiece {
+  tp: vector<(float, float)>,
+  tp_whole: boolean,
+  tp_out: (float, float),
+}
+
+// The polygon p cut to where (x - 0.5) a + (y - 0.5) b >= s.
+fn cut_square(p: const vector<(float, float)>, a: float, b: float, s: float) -> vector<(float, float)> {
+  out: vector<(float, float)> = [];
+  n = len(p);
+  for k in 0..n {
+    e0 = p[k]!;
+    e1 = p[(k + 1) % n ?? 0]!;
+    s0 = (e0.0 - 0.5) * a + (e0.1 - 0.5) * b - s;
+    s1 = (e1.0 - 0.5) * a + (e1.1 - 0.5) * b - s;
+    if s0 >= 0.0 { out += [e0]; }
+    if (s0 > 0.0 && s1 < 0.0) || (s0 < 0.0 && s1 > 0.0) {
+      f = s0 / (s0 - s1) ?? 0.0;
+      out += [(e0.0 + (e1.0 - e0.0) * f, e0.1 + (e1.1 - e0.1) * f)];
+    }
+  }
+  out
+}
+
+fn flat_area2(p: const vector<(float, float)>) -> float {
+  a = 0.0;
+  n = len(p);
+  for k in 0..n {
+    e0 = p[k]!;
+    e1 = p[(k + 1) % n ?? 0]!;
+    a += e0.0 * e1.1 - e1.0 * e0.1;
+  }
+  if a < 0.0 { 0.0 - a * 0.5 } else { a * 0.5 }
+}
+
+// Pixel (i, j)'s solid part: whole, empty, or — covered in part — the square cut by a straight line
+// square to the way its cover rises across its neighbours (Sobel's, the tile's edge pixels standing
+// for what lies past it), so the parts of an anti-aliased edge's pixels line up into its slope, and
+// moved until the part's area is its cover.  A part pixel whose cover rises no way is cut level, its
+// part at its foot.
+fn tile_piece(cover: const vector<float>, cols: integer, rows: integer, i: integer, j: integer) -> TilePiece {
+  c = cover[j * cols + i] ?? 0.0;
+  sq = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+  if c >= COVER_WHOLE { return TilePiece { tp: sq, tp_whole: true, tp_out: (0.0, 0.0) }; }
+  if c <= COVER_NONE { return TilePiece { tp: [], tp_whole: false, tp_out: (0.0, 0.0) }; }
+  at = fn(x: integer, y: integer) -> float {
+    cover[(if y < 0 { 0 } else if y >= rows { rows - 1 } else { y }) * cols + (if x < 0 { 0 } else if x >= cols { cols - 1 } else { x })] ?? 0.0
+  };
+  gx = at(i + 1, j - 1) + 2.0 * at(i + 1, j) + at(i + 1, j + 1) - at(i - 1, j - 1) - 2.0 * at(i - 1, j) - at(i - 1, j + 1);
+  gy = at(i - 1, j + 1) + 2.0 * at(i, j + 1) + at(i + 1, j + 1) - at(i - 1, j - 1) - 2.0 * at(i, j - 1) - at(i + 1, j - 1);
+  gl = sqrt(gx * gx + gy * gy) ?? 0.0;
+  a = if gl > 0.000001 { gx / gl ?? 0.0 } else { 0.0 };
+  b = if gl > 0.000001 { gy / gl ?? 1.0 } else { 1.0 };
+  // the line's place: the part's area falls from 1 to 0 as it moves across the square
+  lo = -0.75;
+  hi = 0.75;
+  for _ in 0..48 {
+    mid = (lo + hi) * 0.5;
+    if flat_area2(cut_square(sq, a, b, mid)) > c { lo = mid; } else { hi = mid; }
+  }
+  TilePiece { tp: cut_square(sq, a, b, (lo + hi) * 0.5), tp_whole: false, tp_out: (0.0 - a, 0.0 - b) }
+}
+
+// Where a pixel's part lies along one side of its square — 0 its left (x 0), 1 its right, 2 its top
+// (y 0), 3 its foot — as (from, to) along it; (1, 0) for nowhere.
+fn piece_span(pc: const TilePiece, side: integer) -> (float, float) {
+  lo = 1.0;
+  hi = 0.0;
+  for e in pc.tp {
+    on = if side == 0 { e.0 < 0.000001 } else if side == 1 { e.0 > 0.999999 } else if side == 2 { e.1 < 0.000001 } else { e.1 > 0.999999 };
+    if !on { continue; }
+    v = if side < 2 { e.1 } else { e.0 };
+    if v < lo { lo = v; }
+    if v > hi { hi = v; }
+  }
+  if hi - lo < 0.000001 { (1.0, 0.0) } else { (lo, hi) }
+}
+
+// What of `own` the neighbour's `nb` does not cover: none, one or two stretches.
+fn span_less(own: (float, float), nb: (float, float)) -> vector<(float, float)> {
+  if own.1 - own.0 < 0.000001 { return []; }
+  if nb.1 - nb.0 < 0.000001 || nb.0 >= own.1 || nb.1 <= own.0 { return [own]; }
+  out: vector<(float, float)> = [];
+  if nb.0 - own.0 > 0.000001 { out += [(own.0, nb.0)]; }
+  if own.1 - nb.1 > 0.000001 { out += [(nb.1, own.1)]; }
+  out
+}
+
+// @FR-HE-Tile: a tile's solid pixels are its shape; what is clear is open, a part-covered pixel cut
+/// A tile as a solid, standing upright in `fr`: its pixels' cover (`cover`, 0 clear to 1 solid, `cols`
+/// a row, row by row from its top; `tile_cover` reads a picture's, `tile_cover_alpha` an image's alpha),
+/// any number of them, across `size` — (wide along the frame's way, high, thick) — from the frame's
+/// point along its way and up, half its thickness each side of the way.  Each pixel's solid part is
+/// pushed through the thickness, so what is clear is open: a whole pixel is its square, as drawn, so
+/// hard pixel art keeps its steps; a pixel covered in part is cut by a straight line across it, so an
+/// anti-aliased edge becomes the slope or the curve it draws.  The front (to the frame's right) and the
+/// back are the whole pixels gathered into rectangles and each part pixel's part; the sides are
+/// wherever a part meets what is clear, those on one line one face — closed, faced out, nothing in one
+/// place, as much inside as the pixels' cover.  The tile's picture is laid over it (`quads_lay`), 0 to
+/// 1 across and up its front; a side shows the pixels it is the edge of — a cut the soft pixels it
+/// runs through, a side on the pixels' edges the solid ones beside it.  Answers how many faces it
+/// added.
+pub fn tile_add(q: Quads, fr: const Frame, cover: const vector<float>, cols: integer,
+                size: (float, float, float), mat: integer, part: integer) -> integer {
+  (w, h, d) = size;
+  n = len(cover);
+  if cols < 1 || n < cols || w <= 0.0 || h <= 0.0 || d <= 0.0 { return 0; }
+  rows = n / cols ?? 0;
+  pw = w / (cols as float) ?? 0.0;
+  ph = h / (rows as float) ?? 0.0;
+  hd = d * 0.5;
+  pieces: vector<TilePiece> = [for k in 0..rows * cols { tile_piece(cover, cols, rows, k % cols ?? 0, k / cols ?? 0) }];
+  from = q.qd_n;
+  // the front and the back: the whole pixels in rectangles, each as wide as its row runs and as deep
+  // as the rows under it run as wide; each part pixel's part on its own
+  open: vector<boolean> = [for pc in pieces { pc.tp_whole }];
+  for j in 0..rows {
+    i = 0;
+    while i < cols {
+      if !(open[j * cols + i] ?? false) { i += 1; continue; }
+      i1 = i;
+      while i1 < cols && (open[j * cols + i1] ?? false) { i1 += 1; }
+      j1 = j + 1;
+      while j1 < rows {
+        whole = true;
+        for k in i..i1 { if !(open[j1 * cols + k] ?? false) { whole = false; } }
+        if !whole { break; }
+        j1 += 1;
+      }
+      for jj in j..j1 { for k in i..i1 { open[jj * cols + k] = false; } }
+      x0 = (i as float) * pw;
+      x1 = (i1 as float) * pw;
+      z0 = h - (j1 as float) * ph;
+      z1 = h - (j as float) * ph;
+      for sd in [-1.0, 1.0] {
+        quad_add(q, frame_at(fr, x0, sd * hd, z0), frame_at(fr, x1, sd * hd, z0), frame_at(fr, x1, sd * hd, z1),
+                 frame_at(fr, x0, sd * hd, z1), frame_way(fr, 0.0, sd, 0.0), mat, part);
+      }
+      i = i1;
+    }
+  }
+  for k in 0..len(pieces) {
+    pc = pieces[k]!;
+    if pc.tp_whole || len(pc.tp) < 3 { continue; }
+    pi = (k % cols ?? 0) as float;
+    pj = (k / cols ?? 0) as float;
+    for sd in [-1.0, 1.0] {
+      face_add(q, [for e in pc.tp { frame_at(fr, (pi + e.0) * pw, sd * hd, h - (pj + e.1) * ph) }], frame_way(fr, 0.0, sd, 0.0), mat, part);
+    }
+  }
+  quads_lay(q, from, frame_at(fr, 0.0, 0.0, 0.0), frame_way(fr, w, 0.0, 0.0), (0.0, 0.0, h));
+  none = TilePiece { tp: [], tp_whole: false, tp_out: (0.0, 0.0) };
+  pc_at = fn(i: integer, j: integer) -> TilePiece { if i < 0 || j < 0 || i >= cols || j >= rows { none } else { pieces[j * cols + i] ?? none } };
+  // the sides on the pixels' edges: along each row what of its pixels' tops no part over them covers
+  // (and of their feet, under), down each column what of their left and right sides no part beside
+  // them covers; one face a run, its picture moved half a pixel into the pixels it is the edge of
+  for j in 0..rows {
+    for e in [-1, 1] {
+      run = (0.0, -1.0);
+      for i in 0..cols {
+        for sp in span_less(piece_span(pc_at(i, j), if e < 0 { 2 } else { 3 }), piece_span(pc_at(i, j + e), if e < 0 { 3 } else { 2 })) {
+          a = (i as float) + sp.0;
+          b = (i as float) + sp.1;
+          if run.1 >= run.0 && a - run.1 < 0.000001 { run = (run.0, b); continue; }
+          if run.1 >= run.0 { tile_row_side(q, fr, run, j, e, (pw, ph), hd, (w, h), mat, part); }
+          run = (a, b);
+        }
+      }
+      if run.1 >= run.0 { tile_row_side(q, fr, run, j, e, (pw, ph), hd, (w, h), mat, part); }
+    }
+  }
+  for i in 0..cols {
+    for e in [-1, 1] {
+      run = (0.0, -1.0);
+      for j in 0..rows {
+        for sp in span_less(piece_span(pc_at(i, j), if e < 0 { 0 } else { 1 }), piece_span(pc_at(i + e, j), if e < 0 { 1 } else { 0 })) {
+          a = (j as float) + sp.0;
+          b = (j as float) + sp.1;
+          if run.1 >= run.0 && a - run.1 < 0.000001 { run = (run.0, b); continue; }
+          if run.1 >= run.0 { tile_col_side(q, fr, run, i, e, (pw, ph), hd, (w, h), mat, part); }
+          run = (a, b);
+        }
+      }
+      if run.1 >= run.0 { tile_col_side(q, fr, run, i, e, (pw, ph), hd, (w, h), mat, part); }
+    }
+  }
+  // the cuts: each part pixel's line, in the tile's pixels (across, down), from a to b with its part on
+  // the right of the way; a cut that carries on another's line from where that one ends is one face
+  // with it, so a straight slope is one face however many pixels it crosses
+  cuts: vector<(float, float, float, float, float, float)> = [];
+  cut_at: vector<integer> = [for _ in 0..rows * cols { -1 }];
+  for k in 0..len(pieces) {
+    pc = pieces[k]!;
+    if pc.tp_whole || len(pc.tp) < 3 { continue; }
+    pi = (k % cols ?? 0) as float;
+    pj = (k / cols ?? 0) as float;
+    (ox, oy) = pc.tp_out;
+    m = len(pc.tp);
+    for c in 0..m {
+      e0 = pc.tp[c]!;
+      e1 = pc.tp[(c + 1) % m ?? 0]!;
+      // the cut: the one edge not on the square's sides
+      if (e0.0 < 0.000001 && e1.0 < 0.000001) || (e0.0 > 0.999999 && e1.0 > 0.999999)
+         || (e0.1 < 0.000001 && e1.1 < 0.000001) || (e0.1 > 0.999999 && e1.1 > 0.999999) { continue; }
+      // from a to b with the part on the right: the way (-oy, ox) turned from its outward way
+      tx = 0.0 - oy;
+      ty = ox;
+      fw = (e1.0 - e0.0) * tx + (e1.1 - e0.1) * ty >= 0.0;
+      a = if fw { e0 } else { e1 };
+      b = if fw { e1 } else { e0 };
+      cut_at[k] = len(cuts);
+      cuts += [(pi + a.0, pj + a.1, pi + b.0, pj + b.1, ox, oy)];
+    }
+  }
+  // each cut's next on its line: in a pixel round its end, starting where it ends, facing its way
+  next: vector<integer> = [for _ in 0..len(cuts) { -1 }];
+  has_prev: vector<boolean> = [for _ in 0..len(cuts) { false }];
+  for k in 0..len(cuts) {
+    ct = cuts[k]!;
+    ci = floor((ct.0 + ct.2) * 0.5) as integer;
+    cj = floor((ct.1 + ct.3) * 0.5) as integer;
+    for dj in -1..2 {
+      for di in -1..2 {
+        if (di == 0 && dj == 0) || ci + di < 0 || cj + dj < 0 || ci + di >= cols || cj + dj >= rows { continue; }
+        o = cut_at[(cj + dj) * cols + ci + di] ?? -1;
+        if o < 0 || next[k] >= 0 { continue; }
+        oc = cuts[o]!;
+        if oc.0 - ct.2 > 0.000001 || ct.2 - oc.0 > 0.000001 || oc.1 - ct.3 > 0.000001 || ct.3 - oc.1 > 0.000001 { continue; }
+        if oc.4 * ct.4 + oc.5 * ct.5 < 0.9999999 { continue; }
+        // on one line: the other's end on this one's line
+        if ((oc.2 - ct.0) * ct.4 + (oc.3 - ct.1) * ct.5) > 0.000001 || ((oc.2 - ct.0) * ct.4 + (oc.3 - ct.1) * ct.5) < -0.000001 { continue; }
+        next[k] = o;
+        has_prev[o] = true;
+      }
+    }
+  }
+  done: vector<boolean> = [for _ in 0..len(cuts) { false }];
+  for start in 0..len(cuts) {
+    if has_prev[start] ?? false { continue; }
+    k = start;
+    first = cuts[start]!;
+    last = first;
+    while k >= 0 && !(done[k] ?? true) {
+      done[k] = true;
+      last = cuts[k]!;
+      k = next[k] ?? -1;
+    }
+    tile_cut_side(q, fr, (first.0, first.1), (last.2, last.3), (first.4, first.5), (pw, ph), hd, (w, h), mat, part);
+  }
+  // a line of cuts closed on itself: each that is left on its own
+  for k in 0..len(cuts) {
+    if done[k] ?? true { continue; }
+    ct = cuts[k]!;
+    tile_cut_side(q, fr, (ct.0, ct.1), (ct.2, ct.3), (ct.4, ct.5), (pw, ph), hd, (w, h), mat, part);
+  }
+  q.qd_n - from
+}
+
+// A side of a tile along row j's top (`e` -1) or foot (1), over `run` (pixels across).
+fn tile_row_side(q: Quads, fr: const Frame, run: (float, float), j: integer, e: integer, px: (float, float), hd: float,
+                 wh: (float, float), mat: integer, part: integer) {
+  z = wh.1 - ((if e < 0 { j } else { j + 1 }) as float) * px.1;
+  tile_side(q, fr, (run.0 * px.0, z), (run.1 * px.0, z), hd, frame_way(fr, 0.0, 0.0, 0.0 - (e as float)),
+            (0.0, (0.0 - (e as float)) * px.1 * 0.5), wh, mat, part);
+}
+
+// A side of a tile down column i's left (`e` -1) or right (1), over `run` (pixels down).
+fn tile_col_side(q: Quads, fr: const Frame, run: (float, float), i: integer, e: integer, px: (float, float), hd: float,
+                 wh: (float, float), mat: integer, part: integer) {
+  x = ((if e < 0 { i } else { i + 1 }) as float) * px.0;
+  tile_side(q, fr, (x, wh.1 - run.1 * px.1), (x, wh.1 - run.0 * px.1), hd, frame_way(fr, e as float, 0.0, 0.0),
+            ((e as float) * px.0 * 0.5, 0.0), wh, mat, part);
+}
+
+// A side of a tile along a cut from a to b (pixels across, down), facing `o` (across, down): it runs
+// inside the pixels it cuts, so its picture shows them where it stands.
+fn tile_cut_side(q: Quads, fr: const Frame, a: (float, float), b: (float, float), o: (float, float), px: (float, float), hd: float,
+                 wh: (float, float), mat: integer, part: integer) {
+  tile_side(q, fr, (a.0 * px.0, wh.1 - a.1 * px.1), (b.0 * px.0, wh.1 - b.1 * px.1), hd,
+            frame_way(fr, o.0 / px.0 ?? 0.0, 0.0, 0.0 - o.1 / px.1 ?? 0.0), (0.0, 0.0), wh, mat, part);
+}
+
+// A side of a tile in `fr`: from (a.0 along, a.1 up) to (b.0, b.1) through the thickness (-hd .. hd),
+// facing `out`, its picture the tile's (`wh` its width and height) moved by `shift` (along, up).
+fn tile_side(q: Quads, fr: const Frame, a: (float, float), b: (float, float), hd: float, out: (float, float, float),
+             shift: (float, float), wh: (float, float), mat: integer, part: integer) {
+  quad_add(q, frame_at(fr, a.0, 0.0 - hd, a.1), frame_at(fr, b.0, 0.0 - hd, b.1), frame_at(fr, b.0, hd, b.1),
+           frame_at(fr, a.0, hd, a.1), out, mat, part);
+  quads_lay(q, q.qd_n - 1, frame_at(fr, shift.0, 0.0, shift.1), frame_way(fr, wh.0, 0.0, 0.0), (0.0, 0.0, wh.1));
+}
+
+// The features on surface `surf` that lie in t0 .. t1, in order along it: (from, to, sill, head, the
+// rise of its arch).
 fn openings_on(f: const Features, surf: integer, t0: float, t1: float, z0: float, z1: float)
-    -> vector<(float, float, float, float)> {
-  out: vector<(float, float, float, float)> = [];
+    -> vector<(float, float, float, float, float)> {
+  out: vector<(float, float, float, float, float)> = [];
   for i in 0..f.fe_n {
     if (f.fe_surf[i] ?? 0) != surf { continue; }
     a = f.fe_s0[i] ?? 0.0;
@@ -928,19 +2256,20 @@ fn openings_on(f: const Features, surf: integer, t0: float, t1: float, z0: float
     if za < z0 { za = z0; }
     if zb > z1 { zb = z1; }
     if b - a <= 0.0 || zb - za <= 0.0 { continue; }
+    r = arch_rise(a, b, za, zb, f.fe_arch[i] ?? 0.0);
     // in its place along the surface, built anew: loft 2026.11 emptied a vector before the
     // expression that reassigns it had read it (`out = [.. out[j] ..]`), and this package
     // takes lofts from 2026.7
-    placed: vector<(float, float, float, float)> = [];
+    placed: vector<(float, float, float, float, float)> = [];
     put = false;
     for o in out {
       if !put && a < o.0 {
-        placed += [(a, b, za, zb)];
+        placed += [(a, b, za, zb, r)];
         put = true;
       }
       placed += [o];
     }
-    if !put { placed += [(a, b, za, zb)]; }
+    if !put { placed += [(a, b, za, zb, r)]; }
     out = placed;
   }
   out
@@ -976,46 +2305,123 @@ fn top_cuts(tops: const vector<float>, a: float, b: float) -> vector<float> {
   out
 }
 
-// A face's strip from height `zb` up to the wall's top, from a to b along it, on its side `n` across:
-// cut where the top bends, so each piece is flat.
-fn strip_up(q: Quads, ox: float, oy: float, ux: float, uy: float, a: float, b: float, n: float, zb: float,
-            tops: const vector<float>, z1: float, out: (float, float, float), mat: integer) {
+/// How many flat pieces a wall on an arc is drawn in, all the way round: every piece's ends lie at a
+/// whole number of turns / ARC_PIECES, so two walls on one circle (a tower's ring and its battlements)
+/// and the two faces of one wall break at the same angles.
+pub const ARC_PIECES = 48;
+
+// The line a wall stands on: a straight surface's (origin, way along) or an arc's (centre, radius).
+// Measured along as `surf_param` measures it: on an arc, the angle times the radius, -πr .. πr.
+struct WallLine {
+  wl_arc: boolean,
+  wl_ox: float,
+  wl_oy: float,
+  wl_ux: float,
+  wl_uy: float,
+  wl_r: float
+}
+
+fn wall_line(sf: const Surfaces, surf: integer) -> WallLine {
+  a = sf.sf_a[surf] ?? 0.0;
+  b = sf.sf_b[surf] ?? 0.0;
+  c = sf.sf_c[surf] ?? 0.0;
+  if (sf.sf_kind[surf] ?? 0) == 1 {
+    return WallLine { wl_arc: false, wl_ox: c * a, wl_oy: c * b, wl_ux: 0.0 - b, wl_uy: a, wl_r: 0.0 };
+  }
+  WallLine { wl_arc: true, wl_ox: a, wl_oy: b, wl_ux: 0.0, wl_uy: 0.0, wl_r: c }
+}
+
+// The point t along the line, n across it (+ the surface's normal side), at height z.
+fn wl_point(g: const WallLine, t: float, n: float, z: float) -> (float, float, float) {
+  if !g.wl_arc { return frame_point(g.wl_ox, g.wl_oy, g.wl_ux, g.wl_uy, t, n, z); }
+  an = t / g.wl_r ?? 0.0;
+  rad = g.wl_r + n;
+  (g.wl_ox + rad * cos(an), g.wl_oy + rad * sin(an), z)
+}
+
+// The way along the line at t (a unit vector on the plan); its normal is to the right of it.
+fn wl_way(g: const WallLine, t: float) -> (float, float) {
+  if !g.wl_arc { return (g.wl_ux, g.wl_uy); }
+  an = t / g.wl_r ?? 0.0;
+  (0.0 - sin(an), cos(an))
+}
+
+// a to b along the line, cut where an arc's pieces end ([a, b] on a straight line).
+fn wl_cuts(g: const WallLine, a: float, b: float) -> vector<float> {
+  out: vector<float> = [a];
+  if g.wl_arc && b > a {
+    step = 2.0 * PI * g.wl_r / (ARC_PIECES as float);
+    k = floor(a / step ?? 0.0) as integer + 1;
+    for _ in 0..ARC_PIECES * 2 {
+      t = (k as float) * step;
+      if t >= b - 0.000001 { break; }
+      if t > a + 0.000001 { out += [t]; }
+      k += 1;
+    }
+  }
+  out += [b];
+  out
+}
+
+// A quad between t = a and b on the line, from (na, za0)..(na, za1) at a to the same at b: a face's
+// strip (`n` one value) or a top or a sill (n from one side to the other); facing `out`.
+fn wl_quad(q: Quads, g: const WallLine, p0: (float, float, float), p1: (float, float, float), p2: (float, float, float),
+           p3: (float, float, float), out: (float, float, float), mat: integer, part: integer) {
+  quad_add(q, wl_point(g, p0.0, p0.1, p0.2), wl_point(g, p1.0, p1.1, p1.2), wl_point(g, p2.0, p2.1, p2.2),
+           wl_point(g, p3.0, p3.1, p3.2), out, mat, part);
+}
+
+// The face's way out at t on side `n` (its sign): the normal there, or its opposite.
+fn wl_out(g: const WallLine, t: float, side: float) -> (float, float, float) {
+  (wx, wy) = wl_way(g, t);
+  (wy * side, 0.0 - wx * side, 0.0)
+}
+
+// A face's strip from its foot up to the wall's top, from a to b along it, on its side `n` across: its
+// foot `zb` — at a and at b, straight between (over an arch's piece) — and cut where the top bends, so
+// each piece is flat.
+fn strip_up(q: Quads, g: const WallLine, a: float, b: float, n: float, zb: (float, float),
+            tops: const vector<float>, z1: float, side: float, mat: integer) {
   cuts = top_cuts(tops, a, b);
   for k in 0..len(cuts) - 1 {
     p = cuts[k] ?? a;
     r = cuts[k + 1] ?? b;
-    quad_add(q, frame_point(ox, oy, ux, uy, p, n, zb), frame_point(ox, oy, ux, uy, r, n, zb),
-             frame_point(ox, oy, ux, uy, r, n, top_at(tops, r, z1)), frame_point(ox, oy, ux, uy, p, n, top_at(tops, p, z1)),
-             out, mat, PART_FACE);
+    zp = zb.0 + (zb.1 - zb.0) * (p - a) / (b - a) ?? zb.0;
+    zr = zb.0 + (zb.1 - zb.0) * (r - a) / (b - a) ?? zb.1;
+    wl_quad(q, g, (p, n, zp), (r, n, zr), (r, n, top_at(tops, r, z1)), (p, n, top_at(tops, p, z1)),
+            wl_out(g, (p + r) * 0.5, side), mat, PART_FACE);
   }
 }
 
-/// The wall standing on straight surface `surf` from height z0 to z1, `thick` across, as
-/// quads of material `mat`: its two faces, with its openings (the `Features` on the
-/// surface) left out of them, its top, its two ends, and each opening's sides, sill and head
-/// through it.  Its + side runs from `out0` to `out1` along the surface (`surf_param`'s
+// @FR-HE-Wall-Arc: a wall on an arc is the straight wall's, bent round its centre in ARC_PIECES a turn
+/// The wall standing on surface `surf` — straight, or an arc (a round tower's ring, a turret's) — from
+/// height z0 to z1, `thick` across, as quads of material `mat`: its two faces, with its openings (the
+/// `Features` on the surface) left out of them, its top, its two ends, and each opening's sides, sill
+/// and head through it.  Its + side runs from `out0` to `out1` along the surface (`surf_param`'s
 /// measure), its - side from `in0` to `in1`: equal for a square end; for a wall that meets
 /// the next at a corner, each side runs on to where that side of the next wall meets it, so
 /// the two ends are one mitre and the corner closes with no gap and no overlap.  The
-/// openings are taken where they lie within both sides; they are not to overlap each other.
+/// openings are taken where they lie within both sides, one over another as well (a window over a
+/// door); they are not to overlap each other.  An opening that reaches the wall's top leaves the
+/// top open over it: a crenel in battlements.
 /// With `tops` — (t, z) pairs in order along the surface — its top follows them instead of z1,
 /// straight between them: a wall rising under a roof's gable end, or over a door to a gable's peak
 /// (tile-world-game LIBRARY_MOVE.md, Move 1 step 1g); the caller gives the roof's heights.
-/// Answers how many quads were added; none for a surface that is not straight.
+/// On an arc its + side is the outside, `surf_param` measures from -πr to πr (an opening does not
+/// cross that seam), each face is flat between the angles a whole number of turns / ARC_PIECES and
+/// says which circle it is drawn for (`quad_bend`), its openings' sides are square to the arc
+/// (radial), and a wall all the way round (both sides from -πr to πr) is closed: it has no ends.
+/// Answers how many quads were added.
 pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer, out0: float, out1: float,
                   in0: float, in1: float, z0: float, z1: float, thick: float, mat: integer,
                   tops: const vector<float> = []) -> integer {
-  if surf <= 0 || surf >= sf.sf_n || (sf.sf_kind[surf] ?? 0) != 1 { return 0; }
+  if surf <= 0 || surf >= sf.sf_n { return 0; }
+  kind = sf.sf_kind[surf] ?? 0;
+  if kind != 1 && kind != 2 { return 0; }
   if z1 - z0 <= 0.0 || thick <= 0.0 { return 0; }
+  if kind == 2 && (sf.sf_c[surf] ?? 0.0) <= thick * 0.5 { return 0; }
   before = q.qd_n;
-  nx = sf.sf_a[surf] ?? 0.0;
-  ny = sf.sf_b[surf] ?? 0.0;
-  c = sf.sf_c[surf] ?? 0.0;
-  // the frame: along the surface (-ny, nx), across it its normal, which is to the right of that
-  ux = 0.0 - ny;
-  uy = nx;
-  ox = c * nx;
-  oy = c * ny;
+  g = wall_line(sf, surf);
   h = thick * 0.5;
   lo = if out0 > in0 { out0 } else { in0 };
   hi = if out1 < in1 { out1 } else { in1 };
@@ -1023,68 +2429,177 @@ pub fn wall_quads(q: Quads, sf: const Surfaces, f: const Features, surf: integer
   zt = z1;
   for k in 0..len(tops) / 2 { if (tops[k * 2 + 1] ?? z1) > zt { zt = tops[k * 2 + 1] ?? zt; } }
   ops = openings_on(f, surf, lo, hi, z0, zt);
-  // the two faces, in strips round the openings
+  // @FR-HE-Openings: every opening is cut wherever it stands, openings over each other too
+  // the two faces, in bands between every opening's sides: in each, the wall from its foot up to its
+  // top less every opening across the band, lowest first — so a window over a door is cut as the door is
   for side in [1.0, -1.0] {
     n = h * side;
+    side_from = q.qd_n;
     l = if side > 0.0 { out0 } else { in0 };
     r = if side > 0.0 { out1 } else { in1 };
-    out = (nx * side, ny * side, 0.0);
-    at = l;
+    edges: vector<float> = wl_cuts(g, l, r);
     for op in ops {
-      if op.0 > at { strip_up(q, ox, oy, ux, uy, at, op.0, n, z0, tops, z1, out, mat); }
-      if op.2 > z0 {
-        quad_add(q, frame_point(ox, oy, ux, uy, op.0, n, z0), frame_point(ox, oy, ux, uy, op.1, n, z0),
-                 frame_point(ox, oy, ux, uy, op.1, n, op.2), frame_point(ox, oy, ux, uy, op.0, n, op.2), out, mat, PART_FACE);
+      for e in [op.0, op.1] { if e > l && e < r { edges += [e]; } }
+      // an arched head bends at its pieces' ends: a band each, straight over it
+      if op.4 > 0.0 {
+        for j in 1..ARCH_PIECES {
+          e = arch_t(op.0, op.1, j);
+          if e > l && e < r { edges += [e]; }
+        }
       }
-      if op.3 < top_at(tops, op.0, z1) || op.3 < top_at(tops, op.1, z1) {
-        strip_up(q, ox, oy, ux, uy, op.0, op.1, n, op.3, tops, z1, out, mat);
-      }
-      at = op.1;
     }
-    if r > at { strip_up(q, ox, oy, ux, uy, at, r, n, z0, tops, z1, out, mat); }
+    edges.sort();
+    for k in 0..len(edges) - 1 {
+      a = edges[k] ?? l;
+      b = edges[k + 1] ?? r;
+      if b - a < 0.000001 { continue; }
+      out = wl_out(g, (a + b) * 0.5, side);
+      // the openings across this band, by their sills
+      across: vector<(float, float, float, float, float)> = [];
+      for op in ops {
+        if op.0 > a + 0.000001 || op.1 < b - 0.000001 { continue; }
+        placed: vector<(float, float, float, float, float)> = [];
+        put = false;
+        for o in across {
+          if !put && op.2 < o.2 { placed += [op]; put = true; }
+          placed += [o];
+        }
+        if !put { placed += [op]; }
+        across = placed;
+      }
+      // the wall's height so far at the band's two sides: over an opening, its head there
+      za = z0;
+      zb = z0;
+      for op in across {
+        if op.2 > za {
+          wl_quad(q, g, (a, n, za), (b, n, zb), (b, n, op.2), (a, n, op.2), out, mat, PART_FACE);
+        }
+        ha = arch_z(op.0, op.1, op.3, op.4, a);
+        hb = arch_z(op.0, op.1, op.3, op.4, b);
+        if ha > za { za = ha; }
+        if hb > zb { zb = hb; }
+      }
+      if len(across) == 0 || za < top_at(tops, a, z1) || zb < top_at(tops, b, z1) {
+        strip_up(q, g, a, b, n, (za, zb), tops, z1, side, mat);
+      }
+    }
+    // @FR-HE-Bend: on an arc, every face of this side is drawn for the circle `n` off the arc's
+    if g.wl_arc {
+      for i in side_from..q.qd_n { bend_at(q, i, g.wl_ox, g.wl_oy, g.wl_r + n); }
+    }
   }
-  // its top, cut where it bends (each side running on to its own end), and its two ends
+  // its top, cut where it bends and where an arc's pieces end (each side running on to its own end),
+  // less where an opening reaches it
   tl = if out0 < in0 { out0 } else { in0 };
   tr = if out1 > in1 { out1 } else { in1 };
   cuts = top_cuts(tops, tl, tr);
+  for e in wl_cuts(g, tl, tr) { if e > tl + 0.000001 && e < tr - 0.000001 { cuts += [e]; } }
+  for op in ops {
+    if op.4 > 0.0 || op.3 < zt - 0.000001 { continue; }
+    for e in [op.0, op.1] { if e > tl + 0.000001 && e < tr - 0.000001 { cuts += [e]; } }
+  }
+  cuts.sort();
   for k in 0..len(cuts) - 1 {
     pa = cuts[k] ?? tl;
     pb = cuts[k + 1] ?? tr;
+    if pb - pa < 0.000001 { continue; }
+    open = false;
+    for op in ops {
+      if op.0 <= pa + 0.000001 && op.1 >= pb - 0.000001 && op.3 >= top_at(tops, pa, z1) - 0.000001 && op.3 >= top_at(tops, pb, z1) - 0.000001 { open = true; }
+    }
+    if open { continue; }
     oa = if pa < out0 { out0 } else if pa > out1 { out1 } else { pa };
     ob = if pb < out0 { out0 } else if pb > out1 { out1 } else { pb };
     ia = if pa < in0 { in0 } else if pa > in1 { in1 } else { pa };
     ib = if pb < in0 { in0 } else if pb > in1 { in1 } else { pb };
     if ob - oa < 0.000001 && ib - ia < 0.000001 { continue; }
-    quad_add(q, frame_point(ox, oy, ux, uy, oa, h, top_at(tops, oa, z1)), frame_point(ox, oy, ux, uy, ob, h, top_at(tops, ob, z1)),
-             frame_point(ox, oy, ux, uy, ib, 0.0 - h, top_at(tops, ib, z1)), frame_point(ox, oy, ux, uy, ia, 0.0 - h, top_at(tops, ia, z1)),
-             (0.0, 0.0, 1.0), mat, PART_TOP);
+    wl_quad(q, g, (oa, h, top_at(tops, oa, z1)), (ob, h, top_at(tops, ob, z1)),
+            (ib, 0.0 - h, top_at(tops, ib, z1)), (ia, 0.0 - h, top_at(tops, ia, z1)), (0.0, 0.0, 1.0), mat, PART_TOP);
   }
-  quad_add(q, frame_point(ox, oy, ux, uy, out0, h, z0), frame_point(ox, oy, ux, uy, in0, 0.0 - h, z0),
-           frame_point(ox, oy, ux, uy, in0, 0.0 - h, top_at(tops, in0, z1)), frame_point(ox, oy, ux, uy, out0, h, top_at(tops, out0, z1)),
-           (0.0 - ux, 0.0 - uy, 0.0), mat, PART_END);
-  quad_add(q, frame_point(ox, oy, ux, uy, out1, h, z0), frame_point(ox, oy, ux, uy, in1, 0.0 - h, z0),
-           frame_point(ox, oy, ux, uy, in1, 0.0 - h, top_at(tops, in1, z1)), frame_point(ox, oy, ux, uy, out1, h, top_at(tops, out1, z1)),
-           (ux, uy, 0.0), mat, PART_END);
-  // each opening's sides, sill and head, through the wall
+  // its two ends, unless it closes on itself round an arc
+  round = g.wl_arc && out1 - out0 >= 2.0 * PI * g.wl_r - 0.0001 && in1 - in0 >= 2.0 * PI * g.wl_r - 0.0001;
+  if !round {
+    (ex, ey) = wl_way(g, (out0 + in0) * 0.5);
+    wl_quad(q, g, (out0, h, z0), (in0, 0.0 - h, z0), (in0, 0.0 - h, top_at(tops, in0, z1)), (out0, h, top_at(tops, out0, z1)),
+            (0.0 - ex, 0.0 - ey, 0.0), mat, PART_END);
+    (fx, fy) = wl_way(g, (out1 + in1) * 0.5);
+    wl_quad(q, g, (out1, h, z0), (in1, 0.0 - h, z0), (in1, 0.0 - h, top_at(tops, in1, z1)), (out1, h, top_at(tops, out1, z1)),
+            (fx, fy, 0.0), mat, PART_END);
+  }
+  // each opening's sides, sill and head, through the wall: an arched head piece by piece, and on an
+  // arc a sill or a head cut where the arc's pieces end
   for op in ops {
-    quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.2), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.2),
-             frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.3), frame_point(ox, oy, ux, uy, op.0, h, op.3),
-             (ux, uy, 0.0), mat, PART_REVEAL);
-    quad_add(q, frame_point(ox, oy, ux, uy, op.1, h, op.2), frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.2),
-             frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.3), frame_point(ox, oy, ux, uy, op.1, h, op.3),
-             (0.0 - ux, 0.0 - uy, 0.0), mat, PART_REVEAL);
+    sa = arch_z(op.0, op.1, op.3, op.4, op.0);
+    sb = arch_z(op.0, op.1, op.3, op.4, op.1);
+    (ax, ay) = wl_way(g, op.0);
+    (bx, by) = wl_way(g, op.1);
+    wl_quad(q, g, (op.0, h, op.2), (op.0, 0.0 - h, op.2), (op.0, 0.0 - h, sa), (op.0, h, sa), (ax, ay, 0.0), mat, PART_REVEAL);
+    wl_quad(q, g, (op.1, h, op.2), (op.1, 0.0 - h, op.2), (op.1, 0.0 - h, sb), (op.1, h, sb), (0.0 - bx, 0.0 - by, 0.0), mat, PART_REVEAL);
+    pieces = wl_cuts(g, op.0, op.1);
     if op.2 > z0 {
-      quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.2), frame_point(ox, oy, ux, uy, op.1, h, op.2),
-               frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.2), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.2),
-               (0.0, 0.0, 1.0), mat, PART_REVEAL);
+      for k in 0..len(pieces) - 1 {
+        ta = pieces[k] ?? op.0;
+        tb = pieces[k + 1] ?? op.1;
+        wl_quad(q, g, (ta, h, op.2), (tb, h, op.2), (tb, 0.0 - h, op.2), (ta, 0.0 - h, op.2), (0.0, 0.0, 1.0), mat, PART_REVEAL);
+      }
     }
-    if op.3 < top_at(tops, op.0, z1) || op.3 < top_at(tops, op.1, z1) {
-      quad_add(q, frame_point(ox, oy, ux, uy, op.0, h, op.3), frame_point(ox, oy, ux, uy, op.1, h, op.3),
-               frame_point(ox, oy, ux, uy, op.1, 0.0 - h, op.3), frame_point(ox, oy, ux, uy, op.0, 0.0 - h, op.3),
-               (0.0, 0.0, -1.0), mat, PART_REVEAL);
+    if op.4 <= 0.0 {
+      if op.3 < top_at(tops, op.0, z1) || op.3 < top_at(tops, op.1, z1) {
+        for k in 0..len(pieces) - 1 {
+          ta = pieces[k] ?? op.0;
+          tb = pieces[k + 1] ?? op.1;
+          wl_quad(q, g, (ta, h, op.3), (tb, h, op.3), (tb, 0.0 - h, op.3), (ta, 0.0 - h, op.3), (0.0, 0.0, -1.0), mat, PART_REVEAL);
+        }
+      }
+      continue;
+    }
+    for j in 0..ARCH_PIECES {
+      ja = arch_t(op.0, op.1, j);
+      jb = arch_t(op.0, op.1, j + 1);
+      bits = wl_cuts(g, ja, jb);
+      for k in 0..len(bits) - 1 {
+        ta = bits[k] ?? ja;
+        tb = bits[k + 1] ?? jb;
+        za = arch_z(op.0, op.1, op.3, op.4, ta);
+        zb = arch_z(op.0, op.1, op.3, op.4, tb);
+        if za >= top_at(tops, ta, z1) && zb >= top_at(tops, tb, z1) { continue; }
+        // facing down, and along the wall the way the piece falls
+        (wx, wy) = wl_way(g, (ta + tb) * 0.5);
+        sl = (zb - za) / (tb - ta) ?? 0.0;
+        ln = sqrt(sl * sl + 1.0) ?? 1.0;
+        wl_quad(q, g, (ta, h, za), (tb, h, zb), (tb, 0.0 - h, zb), (ta, 0.0 - h, za),
+                (wx * sl / ln ?? 0.0, wy * sl / ln ?? 0.0, -1.0 / ln ?? -1.0), mat, PART_REVEAL);
+      }
     }
   }
   q.qd_n - before
+}
+
+// @FR-HE-Leaf: a door's leaf turns about one hinge, towards its wall's - side
+/// Door `i`'s leaf, for a wall `thick` across, as `feature_quads` hangs it: shut, it lies between the
+/// frame's posts flush with the wall's - face, `LEAF_PLAY` clear of the posts, the head and the sill,
+/// and it turns about its edge at the first post, there on that face.  Answers that hinge (x, y), the
+/// leaf's direction shut (a unit vector from the hinge across the opening), its width, and its foot and
+/// head (z).  It opens towards the - side: anticlockwise seen
+/// from above, a quarter turn standing it square to the wall — what a caller poses it by (a hinge
+/// joint, `hex_body`) and stops a body against.  All zero for a feature on a surface that is not
+/// straight.
+pub fn feature_leaf(sf: const Surfaces, f: const Features, i: integer, thick: float) -> (float, float, float, float, float, float, float) {
+  if i < 0 || i >= f.fe_n { return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+  surf = f.fe_surf[i] ?? 0;
+  if surf <= 0 || surf >= sf.sf_n || (sf.sf_kind[surf] ?? 0) != 1 { return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+  nx = sf.sf_a[surf] ?? 0.0;
+  ny = sf.sf_b[surf] ?? 0.0;
+  c = sf.sf_c[surf] ?? 0.0;
+  ux = 0.0 - ny;
+  uy = nx;
+  a = f.fe_s0[i] ?? 0.0;
+  b = f.fe_s1[i] ?? 0.0;
+  if a > b { (a, b) = (b, a); }
+  fw = FRAME_WIDTH;
+  pl = LEAF_PLAY;
+  hinge = frame_point(c * nx, c * ny, ux, uy, a + fw + pl, 0.0 - thick * 0.5, 0.0);
+  (hinge.0, hinge.1, ux, uy, b - a - (fw + pl) * 2.0, (f.fe_z0[i] ?? 0.0) + pl, (f.fe_z1[i] ?? 0.0) - fw - pl)
 }
 
 /// Feature `i` as something that stands in its opening, for a wall `thick` across: a door
@@ -1121,15 +2636,12 @@ pub fn feature_quads(q: Quads, sf: const Surfaces, f: const Features, i: integer
     box_add(q, ox, oy, ux, uy, a, a + fw, 0.0 - h, h, za, zb, frame, PART_FRAME);
     box_add(q, ox, oy, ux, uy, b - fw, b, 0.0 - h, h, za, zb, frame, PART_FRAME);
     box_add(q, ox, oy, ux, uy, a + fw, b - fw, 0.0 - h, h, zb - fw, zb, frame, PART_FRAME);
-    // the leaf: shut, it lies between the posts flush with the wall's - face; it turns about
-    // its edge at the first post, there on that face, towards the - side: its own direction
-    // (ux, uy) turned anticlockwise seen from above, as the - side lies anticlockwise of it
+    // the leaf (`feature_leaf`), turned `open` of a quarter turn anticlockwise seen from above
+    (hx, hy, lux, luy, lw, lz0, lz1) = feature_leaf(sf, f, i, thick);
     turn = open * PI * 0.5;
-    lw = b - a - fw * 2.0;
-    hinge = frame_point(ox, oy, ux, uy, a + fw, 0.0 - h, 0.0);
-    lx = ux * cos(turn) - uy * sin(turn);
-    ly = uy * cos(turn) + ux * sin(turn);
-    box_add(q, hinge.0, hinge.1, lx, ly, 0.0, lw, 0.0, LEAF_THICK, za, zb - fw, inside, PART_LEAF);
+    lx = lux * cos(turn) - luy * sin(turn);
+    ly = luy * cos(turn) + lux * sin(turn);
+    box_add(q, hx, hy, lx, ly, 0.0, lw, 0.0, LEAF_THICK, lz0, lz1, inside, PART_LEAF);
   } else {
     sd = SASH_DEPTH * 0.5;
     box_add(q, ox, oy, ux, uy, a, a + fw, 0.0 - sd, sd, za, zb, frame, PART_FRAME);

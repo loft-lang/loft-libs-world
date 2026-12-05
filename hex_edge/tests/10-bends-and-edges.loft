@@ -1,0 +1,226 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A round wall as more than its drawing.  Its faces are flat, but each one says which circle it is
+// drawn for (`quad_bend`, @FR-HE-Bend), and copying or composing a face keeps that.  On the plan, a
+// wall's surface claims the hex edges it separates (`edges_surface`, @FR-HE-Edges-Surface): a ring
+// closes every way out of its middle and answers its exact radial normal, a range of it closes only
+// that range, and surfaces in metres claim the same edges as the lattice's own units scaled.  A
+// doorway a storey up is no way through on the ground's plan (`apply_features` with `foot`).  Every
+// expected value is worked out by hand from the geometry written beside it.
+use hex_edge::*;
+use hex_field::*;
+
+fn near(a: float, b: float, eps: float) -> boolean { a - b < eps && b - a < eps }
+
+fn corner(q: const Quads, i: integer, k: integer) -> (float, float, float) {
+  at = i * 12 + k * 3;
+  (q.qd_xyz[at] ?? 0.0, q.qd_xyz[at + 1] ?? 0.0, q.qd_xyz[at + 2] ?? 0.0)
+}
+
+// How far a point lies from (10, 20) on the plan.
+fn from_centre(p: (float, float, float)) -> float {
+  sqrt((p.0 - 10.0) * (p.0 - 10.0) + (p.1 - 20.0) * (p.1 - 20.0)) ?? 0.0
+}
+
+// The ring of 09-round-walls: round (10, 20), its surface at radius 4, 1 thick (faces at 4.5 and
+// 3.5), 0 to 3 high, a door 1.2 wide at angle 0 (its middle at 0 along) from 0 to 2.2.
+fn ring() -> Quads {
+  q = quads_new();
+  sf = surfaces_new();
+  f = features_new();
+  id = surf_arc(sf, 10.0, 20.0, 4.0);
+  _ = feature_add(f, id, -0.6, 0.6, 0.0, 2.2, FEAT_DOOR, 1);
+  _ = wall_quads(q, sf, f, id, -4.0 * PI, 4.0 * PI, -4.0 * PI, 4.0 * PI, 0.0, 3.0, 1.0, 1);
+  q
+}
+
+// Every face of a ring's sides is drawn for its own circle: the outer side's for radius 4.5 round
+// (10, 20), the inner side's for 3.5, and each of its corners lies on it (a face's ends are points
+// of the circle).  Its tops, its doorway's sides and head are flat.  A straight wall's faces are flat.
+fn test_a_round_walls_faces_know_their_circle() {
+  q = ring();
+  bent = 0;
+  for i in 0..q.qd_n {
+    (cx, cy, r) = quad_bend(q, i);
+    if (q.qd_part[i] ?? 0) == PART_FACE {
+      want = if from_centre(corner(q, i, 0)) > 4.0 { 4.5 } else { 3.5 };
+      assert(near(cx, 10.0, 0.000001) && near(cy, 20.0, 0.000001) && near(r, want, 0.000001),
+             "face {i} drawn for ({cx}, {cy}) radius {r}, not radius {want}");
+      for k in 0..4 { assert(near(from_centre(corner(q, i, k)), want, 0.0001), "face {i} corner {k} off its circle"); }
+      bent += 1;
+    } else {
+      assert(r == 0.0, "part {q.qd_part[i] ?? 0} face {i} is flat, got radius {r}");
+    }
+  }
+  // 48 pieces a side round, the door's band cut out of each side: at least 2 x 47
+  assert(bent >= 94, "the two sides' faces, got {bent}");
+  sf = surfaces_new();
+  f = features_new();
+  s = surfaces_new();
+  line = surf_straight(s, 0.0, 1.0, 0.0);
+  w = quads_new();
+  _ = wall_quads(w, s, f, line, 0.0, 5.0, 0.0, 5.0, 0.0, 3.0, 0.4, 1);
+  for i in 0..w.qd_n { (_, _, r) = quad_bend(w, i); assert(r == 0.0, "a straight wall's face {i} is flat"); }
+  assert(sf.sf_n == 1, "nothing added to an unused table");
+}
+
+// A copied face keeps its circle.  So does a composed one: a face laid back to back over half of
+// the ring's first outer face takes that half away, and the half that stays is answered as pieces
+// that are still drawn for radius 4.5 — every face composing answers whose middle lies within 0.05
+// of that circle is drawn for it, and there are at least as many as before.
+fn test_copying_and_composing_keep_a_faces_circle() {
+  q = ring();
+  c = quads_new();
+  for i in 0..q.qd_n { quad_copy(c, q, i); }
+  for i in 0..q.qd_n {
+    (_, _, a) = quad_bend(q, i);
+    (_, _, b) = quad_bend(c, i);
+    assert(a == b, "copy of face {i}: radius {b}, not {a}");
+  }
+  first = -1;
+  before = 0;
+  for i in 0..q.qd_n {
+    (_, _, r) = quad_bend(q, i);
+    if r == 4.5 {
+      before += 1;
+      if first < 0 { first = i; }
+    }
+  }
+  a = corner(q, first, 0);
+  b = corner(q, first, 1);
+  cc = corner(q, first, 2);
+  d = corner(q, first, 3);
+  m1 = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5, (a.2 + b.2) * 0.5);
+  m2 = ((d.0 + cc.0) * 0.5, (d.1 + cc.1) * 0.5, (d.2 + cc.2) * 0.5);
+  mid = ((a.0 + cc.0) * 0.5, (a.1 + cc.1) * 0.5);
+  // facing the centre: the back of the outer face
+  quad_add(q, a, m1, m2, d, (10.0 - mid.0, 20.0 - mid.1, 0.0), 1, PART_FACE);
+  out = quads_compose(q);
+  after = 0;
+  for i in 0..out.qd_n {
+    sx = 0.0; sy = 0.0; sz = 0.0;
+    for k in 0..4 { p = corner(out, i, k); sx += p.0; sy += p.1; sz += p.2; }
+    if (out.qd_part[i] ?? 0) == PART_FACE && near(from_centre((sx * 0.25, sy * 0.25, sz * 0.25)), 4.5, 0.05) {
+      (_, _, r) = quad_bend(out, i);
+      assert(r == 4.5, "composed outer face {i}: radius {r}");
+      after += 1;
+    }
+  }
+  assert(after >= before, "the cut face still answered as pieces: {after} against {before}");
+}
+
+// The ring round the lattice's origin (cell 0, 0's centre), radius 5 in the lattice's unit, claims
+// edges all round it: a sweep from the middle stops within one cell of radius 5 (a crossing is half
+// a cell step, 0.866, from the centres either side) in each of 24 headings, at an edge whose normal
+// is the ring's, radial there.  Claimed only from 0 to 5π along (angles 0 to π: the north half),
+// the sweeps north stop and the sweeps south run their whole 9; claimed from 2.5π to 7.5π — past
+// the seam at 5π, a range a turn may take — the sweeps west stop and the sweeps east run on.
+fn test_a_ring_on_the_lattice_closes_every_way_out() {
+  sf = surfaces_new();
+  id = surf_arc(sf, 0.0, 0.0, 5.0);
+  e = edgeset_new(-12, -12, 25, 25);
+  n = edges_surface(e, sf, id, -5.0 * PI, 5.0 * PI, 1);
+  assert(n > 0 && n == edgeset_surf_count(e), "claimed {n}, the set holds {edgeset_surf_count(e)}");
+  for h in 0..24 {
+    a = (h as float) * PI / 12.0 + 0.01;
+    (t, cq, cr, d) = sweep_path(e, 0.0, 0.0, 9.0 * cos(a), 9.0 * sin(a));
+    assert(d >= 0, "heading {h}: no edge stops it");
+    assert(t * 9.0 > 4.1 && t * 9.0 < 5.9, "heading {h}: stopped at {t * 9.0}");
+    (hit, nx, ny) = collide(e, sf, cq, cr, nb_q(cq, cr, d), nb_r(cq, cr, d));
+    (px, py) = edge_point(cq, cr, nb_q(cq, cr, d), nb_r(cq, cr, d));
+    l = sqrt(px * px + py * py) ?? 1.0;
+    assert(hit && near(nx, px / l ?? 0.0, 0.000001) && near(ny, py / l ?? 0.0, 0.000001), "heading {h}: normal ({nx}, {ny})");
+  }
+  half = edgeset_new(-12, -12, 25, 25);
+  _ = edges_surface(half, sf, id, 0.0, 5.0 * PI, 1);
+  for h in 0..24 {
+    a = (h as float) * PI / 12.0 + 0.13;
+    (t, _, _, d) = sweep_path(half, 0.0, 0.0, 9.0 * cos(a), 9.0 * sin(a));
+    if a < PI - 0.3 && a > 0.3 { assert(d >= 0 && t < 1.0, "north heading {h} stops"); }
+    if a > PI + 0.3 && a < 2.0 * PI - 0.3 { assert(d < 0 && t == 1.0, "south heading {h} runs on, got {t}"); }
+  }
+  // the west half, π/2 to 3π/2: 2.5π to 7.5π along, past the seam at 5π (along runs -5π .. 5π)
+  west = edgeset_new(-12, -12, 25, 25);
+  _ = edges_surface(west, sf, id, 2.5 * PI, 7.5 * PI, 1);
+  for h in 0..24 {
+    a = (h as float) * PI / 12.0 + 0.13;
+    (t, _, _, d) = sweep_path(west, 0.0, 0.0, 9.0 * cos(a), 9.0 * sin(a));
+    if a > PI * 0.5 + 0.3 && a < PI * 1.5 - 0.3 { assert(d >= 0 && t < 1.0, "west heading {h} stops"); }
+    if a < PI * 0.5 - 0.3 || a > PI * 1.5 + 0.3 { assert(d < 0 && t == 1.0, "east heading {h} runs on, got {t}"); }
+  }
+}
+
+// Surfaces in metres, the lattice's unit 0.866 m long (tile-world's cells 1.5 m apart), claim the
+// edges the same surfaces in the lattice's unit do: the ring of radius 5 units is one of 4.33 m, the
+// line x = 2 units from y = -3 to 3 one at x = 1.732 m from -2.6 to 2.6 m — crossing the ring, so
+// the edges both reach are settled by
+// distance, in metres, and must come out the same.  No centre lies on either (3k² + m² = 100 and
+// k = 2/0.866… have no lattice answer), so no rounding decides a side.
+fn test_in_metres_a_wall_claims_the_lattices_edges_scaled() {
+  u = 0.8660254037844386;
+  s1 = surfaces_new();
+  r1 = surf_arc(s1, 0.0, 0.0, 5.0);
+  l1 = surf_straight(s1, 1.0, 0.0, 2.0);
+  e1 = edgeset_new(-12, -12, 25, 25);
+  _ = edges_surface(e1, s1, r1, -5.0 * PI, 5.0 * PI, 1);
+  _ = edges_surface(e1, s1, l1, -3.0, 3.0, 2);
+  s2 = surfaces_new();
+  r2 = surf_arc(s2, 0.0, 0.0, 5.0 * u);
+  l2 = surf_straight(s2, 1.0, 0.0, 2.0 * u);
+  e2 = edgeset_new(-12, -12, 25, 25);
+  _ = edges_surface(e2, s2, r2, -5.0 * u * PI, 5.0 * u * PI, 1, u);
+  _ = edges_surface(e2, s2, l2, -3.0 * u, 3.0 * u, 2, u);
+  assert(edgeset_equal(e1, e2), "the same edges in metres as in lattice units");
+  e3 = edgeset_new(-12, -12, 25, 25);
+  _ = edges_surface(e3, s2, r2, -5.0 * u * PI, 5.0 * u * PI, 1);
+  assert(!edgeset_equal(e1, e3), "metres read as lattice units claim a smaller ring");
+}
+
+// A door at the ground (angle 0, 0 along, its sill at 0) and a doorway a storey up (angle π/2, 5π/2
+// along, its sill at 9) on the ring of radius 5: applied for the ground's plan (sills no higher than
+// 0.45), the edge a sweep east stops at is the door's material, the edge north stays stone; applied
+// with no foot, both are doorways.
+fn test_a_doorway_up_a_storey_is_no_way_through_at_the_ground() {
+  sf = surfaces_new();
+  id = surf_arc(sf, 0.0, 0.0, 5.0);
+  m = materials_new();
+  stone = material_add(m, true, 3.0, 1.0, 0.2, 0.0, 0.3);
+  door = material_add(m, false, 3.0, 0.0, 1.0, 1.0, 0.0);
+  f = features_new();
+  _ = feature_add(f, id, -1.0, 1.0, 0.0, 2.2, FEAT_DOOR, door);
+  up = 5.0 * PI * 0.5;
+  _ = feature_add(f, id, up - 1.0, up + 1.0, 9.0, 11.2, FEAT_DOOR, door);
+  for foot in [0.45, 1000000.0] {
+    e = edgeset_new(-12, -12, 25, 25);
+    _ = edges_surface(e, sf, id, -5.0 * PI, 5.0 * PI, stone);
+    _ = apply_features(e, sf, f, -12, -12, 25, 25, 1.0, foot);
+    (_, eq, er, ed) = sweep_path(e, 0.0, 0.0, 9.0, 0.01);
+    (_, nq, nr, nd) = sweep_path(e, 0.0, 0.0, 0.01, 9.0);
+    assert(ed >= 0 && nd >= 0, "both sweeps stop at the ring");
+    assert(edge_mat(e, eq, er, nb_q(eq, er, ed), nb_r(eq, er, ed)) == door, "foot {foot}: east is the door");
+    want = if foot < 1.0 { stone } else { door };
+    assert(edge_mat(e, nq, nr, nb_q(nq, nr, nd), nb_r(nq, nr, nd)) == want, "foot {foot}: north is {want}");
+  }
+}
+
+// On an arc a wall's range may start anywhere and run a turn, so an opening may lie past ±πr
+// (`wall_quads` takes it there): a door at 45° on the ring of radius 4.1 m, stated a turn on or a
+// turn back (45° ± 360° along), opens on the plan exactly the edges it opens stated at 45°.
+fn test_an_opening_past_the_seam_opens_its_edges() {
+  u = 0.8660254037844386;
+  sets: vector<EdgeSet> = [];
+  for turns in [0.0, 1.0, -1.0] {
+    sf = surfaces_new();
+    f = features_new();
+    id = surf_arc(sf, 0.0, 0.0, 4.1);
+    t = (PI * 0.25 + turns * 2.0 * PI) * 4.1;
+    _ = feature_add(f, id, t - 0.6, t + 0.6, 0.0, 2.6, FEAT_DOOR, 2);
+    e = edgeset_new(-10, -10, 21, 21);
+    _ = edges_surface(e, sf, id, -4.1 * PI, 4.1 * PI, 1, u);
+    hits = apply_features(e, sf, f, -10, -10, 21, 21, u, 0.0);
+    assert(hits > 0, "{turns} turns on: the door opens edges, got {hits}");
+    sets += [e];
+  }
+  assert(edgeset_equal(sets[0]!, sets[1]!) && edgeset_equal(sets[0]!, sets[2]!), "the same edges, a turn on or back");
+}

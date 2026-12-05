@@ -192,23 +192,45 @@ fn test_a_door_is_a_frame_and_a_leaf_that_turns_towards_the_inside() {
   n = feature_quads(shut, sf, f, door, 0.5, 9, 0.0);
   // the frame: two posts and a head, six sides each; the leaf: six
   assert(n == 24 && count_part(shut, PART_FRAME) == 18 && count_part(shut, PART_LEAF) == 6, "a door is 18 + 6 quads, got {n}");
-  // shut: between the posts (1 + 0.08 .. 2 - 0.08), on the - face (y = 0.25) and LEAF_THICK
-  // into the wall, from the floor to under the head (2.1 - 0.08)
+  // shut: between the posts (1 + 0.08 .. 2 - 0.08) with LEAF_PLAY (0.005) each side, on the - face
+  // (y = 0.25) and LEAF_THICK into the wall, from the floor to under the head (2.1 - 0.08), the play
+  // clear of both: 1.085 .. 1.915, 0.005 .. 2.015
   l = bounds(shut, PART_LEAF);
-  assert(near(l.0, 1.08) && near(l.3, 1.92), "the shut leaf spans between the posts");
+  assert(near(l.0, 1.085) && near(l.3, 1.915), "the shut leaf spans between the posts, clear of them");
   assert(near(l.1, 0.25 - LEAF_THICK) && near(l.4, 0.25), "the shut leaf lies flush with the - face");
-  assert(near(l.2, 0.0) && near(l.5, 2.02), "the leaf stands from the floor to the head");
-  // open a quarter turn: about its edge at (1.08, 0.25) towards the - side (north), its width
-  // 2 - 2 x 0.08 = 0.84 now along y, its thickness along x
+  assert(near(l.2, 0.005) && near(l.5, 2.015), "the leaf stands from over the floor to under the head");
+  // open a quarter turn: about its edge at (1.085, 0.25) towards the - side (north), its width
+  // 2 - 2 x 0.085 = 0.83 now along y, its thickness along x
   open = quads_new();
   _ = feature_quads(open, sf, f, door, 0.5, 9, 1.0);
   o = bounds(open, PART_LEAF);
-  assert(near(o.0, 1.08) && near(o.3, 1.08 + LEAF_THICK), "the open leaf stands at its hinge, its thickness into the opening");
-  assert(near(o.1, 0.25) && near(o.4, 0.25 + 0.84), "the open leaf reaches 0.84 into the room");
+  assert(near(o.0, 1.085) && near(o.3, 1.085 + LEAF_THICK), "the open leaf stands at its hinge, its thickness into the opening");
+  assert(near(o.1, 0.25) && near(o.4, 0.25 + 0.83), "the open leaf reaches 0.83 into the room");
   for i in 0..open.qd_n {
     if (open.qd_part[i] ?? 0) == PART_LEAF { assert((open.qd_mat[i] ?? 0) == 3, "the leaf is of the feature's material"); }
     if (open.qd_part[i] ?? 0) == PART_FRAME { assert((open.qd_mat[i] ?? 0) == 9, "the frame is of the frame's material"); }
   }
+}
+
+fn test_a_door_s_leaf_is_answered_as_it_is_hung() {
+  // the same door (1 .. 2 on the south wall, y = 0, its - side north, 0.5 thick): hinged LEAF_PLAY
+  // (0.005) off the first post's inner edge on the - face, (1.085, 0.25); shut along +x, 0.83 wide, from
+  // 0.005 to 0.005 under the head (2.015).  A window has a leaf of nothing; so does a feature out of range.
+  sf = south_wall();
+  f = features_new();
+  door = feature_add(f, 1, 1.0, 2.0, 0.0, 2.1, FEAT_DOOR, 3);
+  (hx, hy, ux, uy, w, z0, z1) = feature_leaf(sf, f, door, 0.5);
+  assert(near(hx, 1.085) && near(hy, 0.25), "hinged at (1.085, 0.25), got ({hx}, {hy})");
+  assert(near(ux, 1.0) && near(uy, 0.0), "shut along +x, got ({ux}, {uy})");
+  assert(near(w, 0.83) && near(z0, 0.005) && near(z1, 2.015), "0.83 wide, 0.005 .. 2.015 high, got {w}, {z0} .. {z1}");
+  // what feature_quads draws, turned a quarter, is that leaf turned about that hinge: its far edge
+  // at the hinge plus 0.83 north
+  open = quads_new();
+  _ = feature_quads(open, sf, f, door, 0.5, 9, 1.0);
+  o = bounds(open, PART_LEAF);
+  assert(near(o.1, hy) && near(o.4, hy + w), "the drawn leaf turns about the answered hinge");
+  (_, _, _, _, nw, _, _) = feature_leaf(sf, f, 99, 0.5);
+  assert(near(nw, 0.0), "no feature, no leaf");
 }
 
 fn test_a_window_is_a_frame_glass_bars_and_two_sills() {
@@ -247,6 +269,107 @@ fn test_three_openings_on_one_wall_are_taken_in_order_whatever_order_they_were_a
   assert(near(area_facing(q, PART_FACE, (0.0, -1.0, 0.0)), 7.5 + 1.0 + 1.0 + 0.45), "the + face round three openings is 9.95");
 }
 
+// Whether a face quad on the + side (y < 0) covers the point (x, z) of the wall.
+fn face_covers(q: const Quads, x: float, z: float) -> boolean {
+  for i in 0..q.qd_n {
+    if (q.qd_part[i] ?? 0) != PART_FACE || corner(q, i, 0).1 > -0.1 { continue; }
+    lo_x = 9.0; hi_x = -9.0; lo_z = 9.0; hi_z = -9.0;
+    for k in 0..4 {
+      p = corner(q, i, k);
+      if p.0 < lo_x { lo_x = p.0; } if p.0 > hi_x { hi_x = p.0; }
+      if p.2 < lo_z { lo_z = p.2; } if p.2 > hi_z { hi_z = p.2; }
+    }
+    if x > lo_x && x < hi_x && z > lo_z && z < hi_z { return true; }
+  }
+  false
+}
+
+fn test_an_opening_over_another_is_cut_as_well() {
+  // @FR-HE-Openings.  A wall 6 high: a door at 1 .. 2 up to 2.1, and over it, on the floor above, a
+  // window at 1.5 .. 2.5 from 3 to 4 — over the door along the wall, not beside it.  The + face is the
+  // wall's 4 x 6 = 24 less the door's 2.1 and the window's 1: 20.9; no face covers either's middle
+  sf = south_wall();
+  f = features_new();
+  _ = feature_add(f, 1, 1.0, 2.0, 0.0, 2.1, FEAT_DOOR, 3);
+  _ = feature_add(f, 1, 1.5, 2.5, 3.0, 4.0, FEAT_WINDOW, 3);
+  q = quads_new();
+  _ = wall_quads(q, sf, f, 1, 0.0, 4.0, 0.0, 4.0, 0.0, 6.0, 0.5, 7);
+  assert(near(area_facing(q, PART_FACE, (0.0, -1.0, 0.0)), 20.9), "the + face 20.9: {area_facing(q, PART_FACE, (0.0, -1.0, 0.0))}");
+  assert(!face_covers(q, 1.5, 1.0) && !face_covers(q, 2.0, 3.5) && !face_covers(q, 1.75, 3.5), "neither opening is covered");
+  assert(face_covers(q, 1.25, 3.5) && face_covers(q, 2.25, 2.5) && face_covers(q, 1.75, 5.0), "the wall stands round both");
+}
+
+// Whether a face quad on the + side (y < 0) has the point (x, z) of the wall inside it: on the inside of
+// each of its edges, seen from the + side (its corners wound anticlockwise there).
+fn face_at(q: const Quads, x: float, z: float) -> boolean {
+  for i in 0..q.qd_n {
+    if (q.qd_part[i] ?? 0) != PART_FACE || corner(q, i, 0).1 > -0.1 { continue; }
+    inside = true;
+    for k in 0..4 {
+      p = corner(q, i, k);
+      r = corner(q, i, (k + 1) % 4 ?? 0);
+      if (r.0 - p.0) * (z - p.2) - (r.2 - p.2) * (x - p.0) <= 0.0 { inside = false; }
+    }
+    if inside { return true; }
+  }
+  false
+}
+
+fn test_an_arched_head_is_cut_along_its_arch() {
+  // a door 1 .. 3 up to 2.5, its head arched 0.5 (`feature_set_arch`): the circle through its sides at
+  // 2.0 and its middle at 2.5 — radius (1 + 0.25) / 1 = 1.25 about z 1.25 — so 0.25 apart along the
+  // wall its points stand 0, 0.25, 0.395644, 0.474745, 0.5 over the springing.  The + face is the wall's
+  // 12 less the 2 x 2 under the springing and the 0.25 x (2 x (0.25 + 0.395644 + 0.474745) + 0.5) =
+  // 0.685194 under the arch: 7.314806
+  sf = south_wall();
+  f = features_new();
+  d = feature_add(f, 1, 1.0, 3.0, 0.0, 2.5, FEAT_DOOR, 3);
+  feature_set_arch(f, d, 0.5);
+  assert(near(feature_head(f, d, 1.0), 2.0) && near(feature_head(f, d, 2.0), 2.5) && near(feature_head(f, d, 1.5), 2.395644 + 0.0000004), "its head 2.0 at its side, 2.5 in its middle, 2.3956439 at 1.5");
+  assert(near(feature_head(f, d, 1.1), 2.1), "straight between its points: 2.1 at 1.1, got {feature_head(f, d, 1.1)}");
+  q = quads_new();
+  _ = wall_quads(q, sf, f, 1, 0.0, 4.0, 0.0, 4.0, 0.0, 3.0, 0.5, 7);
+  fa = area_facing(q, PART_FACE, (0.0, -1.0, 0.0));
+  assert(fa - 7.314806 < 0.000001 && 7.314806 - fa < 0.000001, "the + face 7.314806: {fa}");
+  // the wall stands over the arch and not under it: at 1.1 the arch is 2.1, at 1.9 2.489898
+  assert(face_at(q, 1.1, 2.15) && !face_at(q, 1.1, 2.05) && face_at(q, 1.9, 2.495) && !face_at(q, 1.9, 2.485), "the face follows the arch");
+  // its sides up to the springing, and under the arch eight pieces through the wall: 2.0 .. 2.5
+  assert(count_part(q, PART_REVEAL) == 10, "two sides and eight pieces of head: {count_part(q, PART_REVEAL)}");
+  r = bounds(q, PART_REVEAL);
+  assert(near(r.5, 2.5) && near(r.1, -0.25) && near(r.4, 0.25), "the head reaches 2.5, through the wall");
+  // a square head is cut as before: the same door unarched, 12 - 5 = 7
+  g = features_new();
+  _ = feature_add(g, 1, 1.0, 3.0, 0.0, 2.5, FEAT_DOOR, 3);
+  sq = quads_new();
+  _ = wall_quads(sq, sf, g, 1, 0.0, 4.0, 0.0, 4.0, 0.0, 3.0, 0.5, 7);
+  assert(near(area_facing(sq, PART_FACE, (0.0, -1.0, 0.0)), 7.0), "square, 7");
+}
+
+fn test_a_member_along_an_arch_meets_it_piece_by_piece() {
+  // `arch_add` over the same arch, from 0.08 under it to it, through the wall: eight beams of six sides;
+  // its top the arch the cut has, its underside 0.08 lower: 1.92 at the sides, 2.5 at the crown
+  q = quads_new();
+  arch_add(q, 0.0, 0.0, 1.0, 0.0, 1.0, 3.0, 2.5, 0.5, (-0.08, 0.0), (-0.25, 0.25), 9, PART_FRAME);
+  assert(q.qd_n == 48, "eight pieces: {q.qd_n}");
+  b = bounds(q, PART_FRAME);
+  assert(near(b.0, 1.0) && near(b.3, 3.0) && near(b.2, 1.92) && near(b.5, 2.5), "1 .. 3 along, 1.92 .. 2.5 up: {b.0} .. {b.3}, {b.2} .. {b.5}");
+  // every top corner lies on the arch the opening is cut to
+  f = features_new();
+  d = feature_add(f, 1, 1.0, 3.0, 0.0, 2.5, FEAT_DOOR, 3);
+  feature_set_arch(f, d, 0.5);
+  for i in 0..q.qd_n {
+    for k in 0..4 {
+      p = corner(q, i, k);
+      h = feature_head(f, d, p.0);
+      assert(near(p.2, h) || near(p.2, h - 0.08), "corner ({p.0}, {p.2}) on the arch {h} or 0.08 under it");
+    }
+  }
+  // unarched it is one beam
+  flat = quads_new();
+  arch_add(flat, 0.0, 0.0, 1.0, 0.0, 1.0, 3.0, 2.5, 0.0, (-0.08, 0.0), (-0.25, 0.25), 9, PART_FRAME);
+  assert(flat.qd_n == 6, "one beam");
+}
+
 fn test_a_wall_under_a_gable_rises_to_the_roof_and_its_top_follows_it() {
   // a gable end 4 long (x -2 .. 2 on the line y = 0) from 0 up to its eaves at 3, and on up under
   // the roof to its peak 5 at x = 0: its + face a rectangle 4 x 3 and a triangle 4 x 2 / 2 = 4 —
@@ -271,11 +394,15 @@ fn test_a_wall_under_a_gable_rises_to_the_roof_and_its_top_follows_it() {
 }
 
 fn main() {
+  test_an_opening_over_another_is_cut_as_well();
+  test_an_arched_head_is_cut_along_its_arch();
+  test_a_member_along_an_arch_meets_it_piece_by_piece();
   test_a_plain_wall_is_two_faces_a_top_and_two_ends_each_facing_out();
   test_a_door_leaves_its_opening_out_of_both_faces_and_lines_it_with_reveals();
   test_a_window_has_a_sill_and_a_head_through_the_wall();
   test_two_walls_meeting_at_a_corner_close_it_with_one_mitre();
   test_a_door_is_a_frame_and_a_leaf_that_turns_towards_the_inside();
+  test_a_door_s_leaf_is_answered_as_it_is_hung();
   test_a_window_is_a_frame_glass_bars_and_two_sills();
   test_three_openings_on_one_wall_are_taken_in_order_whatever_order_they_were_added();
   test_a_wall_under_a_gable_rises_to_the_roof_and_its_top_follows_it();

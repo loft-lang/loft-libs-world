@@ -1,0 +1,130 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A spiral stair (`spiral_steps`, `spiral_height_at`, `spiral_landing`, `spiral_add`, @FR-HD-Spiral):
+// whole steps that make its rise while it turns, the helix a walk stands on, the landings a doorway is
+// centred on, its wedges and its newel.  Every expected value is worked out by hand from the fixture.
+//
+// The fixture: a newel round (2, 3) of radius 0.2, steps reaching 1.2 from it, from a floor at 0 up to
+// one at 1.8, its first step's front edge heading east (0), rising 2.4 a whole turn, anticlockwise:
+// 1.8 / 0.18 = 10 steps of 0.18, turning 2π · 1.8 / 2.4 = 270° in all, 27° each.  The walk's helix
+// stands a rise over the front edges: at a heading φ past east, 0.18 + 2.4 · φ / 360°.
+use hex_draw::*;
+use hex_edge;
+
+const EPS = 0.0001;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+fn deg(d: float) -> float { d * PI / 180.0 }
+
+fn fixture(pitch: float) -> Spiral {
+  Spiral { sp_x: 2.0, sp_y: 3.0, sp_newel: 0.2, sp_r: 1.2, sp_z0: 0.0, sp_z1: 1.8, sp_a0: 0.0, sp_pitch: pitch }
+}
+
+// (x, y) at heading `d` degrees, `r` from the middle.
+fn at(d: float, r: float) -> (float, float) { (2.0 + r * cos(deg(d)), 3.0 + r * sin(deg(d))) }
+
+fn test_ten_steps_of_a_rise_turn_three_quarters() {
+  (n, r, da) = spiral_steps(fixture(2.4));
+  assert(n == 10, "steps {n}");
+  assert(near(r, 0.18), "rise {r}");
+  assert(near(da, deg(27.0)), "turn {da}");
+}
+
+// At 90°: on step 3 (81° .. 108°, its top 4 · 0.18 = 0.72), the helix 0.18 + 2.4 / 4 = 0.78 — the top
+// and at most a rise over it.  At 260° (the last step, 243° .. 270°): 0.18 + 2.4 · 260 / 360 = 1.913,
+// over the top floor, so 1.8.  At 300°: past the last step, off the stair; inside the newel and past the
+// reach, off it.
+fn test_the_walk_stands_a_rise_over_the_step_under_it() {
+  sp = fixture(2.4);
+  (x, y) = at(90.0, 0.7);
+  (on, z) = spiral_height_at(sp, x, y, 0.0);
+  assert(on && near(z, 0.78), "at 90°: {on} {z}");
+  assert(z >= 0.72 && z <= 0.72 + 0.18, "between step 3's top and a rise over it");
+  (x2, y2) = at(260.0, 0.7);
+  (on2, z2) = spiral_height_at(sp, x2, y2, 1.5);
+  assert(on2 && near(z2, 1.8), "at 260°: {on2} {z2}");
+  (x3, y3) = at(300.0, 0.7);
+  (on3, _z3) = spiral_height_at(sp, x3, y3, 0.0);
+  assert(!on3, "past the last step");
+  (x4, y4) = at(90.0, 0.1);
+  (on4, _z4) = spiral_height_at(sp, x4, y4, 0.0);
+  assert(!on4, "inside the newel");
+  (x5, y5) = at(90.0, 1.3);
+  (on5, _z5) = spiral_height_at(sp, x5, y5, 0.0);
+  assert(!on5, "past the reach");
+}
+
+// A stair of two turns (0 .. 4.8 at 2.4 a turn, 27 steps of 4.8 / 27 = 0.177778, 640° in all): at 90°
+// two turns, 0.177778 + 0.6 = 0.777778 and 2.4 more, 3.177778; the one nearest the feet is answered.
+fn test_the_turn_nearest_the_feet_is_answered() {
+  sp = Spiral { sp_x: 2.0, sp_y: 3.0, sp_newel: 0.2, sp_r: 1.2, sp_z0: 0.0, sp_z1: 4.8, sp_a0: 0.0, sp_pitch: 2.4 };
+  (x, y) = at(90.0, 0.7);
+  (_a, low) = spiral_height_at(sp, x, y, 0.5);
+  (_b, high) = spiral_height_at(sp, x, y, 3.0);
+  (_c, top) = spiral_height_at(sp, x, y, 40.0);
+  assert(near(low, 4.8 / 27.0 + 0.6), "low turn {low}");
+  assert(near(high, 4.8 / 27.0 + 3.0), "high turn {high}");
+  assert(near(top, high), "no turn over the stair: {top}");
+}
+
+// The landings: at the floor it starts from, the floor before the first step, -13.5°; at the top, the
+// last step's middle, 9.5 · 27 = 256.5°.  Turning clockwise, the same the other way: -256.5°.
+fn test_a_landing_is_the_middle_of_the_step_that_reaches_it() {
+  assert(near(spiral_landing(fixture(2.4), 0.0), deg(-13.5)), "bottom {spiral_landing(fixture(2.4), 0.0)}");
+  assert(near(spiral_landing(fixture(2.4), 1.8), deg(256.5)), "top {spiral_landing(fixture(2.4), 1.8)}");
+  assert(near(spiral_landing(fixture(-2.4), 1.8), deg(-256.5)), "clockwise {spiral_landing(fixture(-2.4), 1.8)}");
+}
+
+// The wedges: ten tops, at 0.18, 0.36 .. 1.8, together the 270° sector between the newel and the reach
+// as drawn — each step's outer end in 4 pieces (27° over 7.5° a piece, rounded up) of 6.75°, its inner
+// one chord: 40 · ½ · 1.2² · sin 6.75° less 10 · ½ · 0.2² · sin 27°.  The newel's top at 1.8, a 48-gon
+// of radius 0.2: ½ · 48 · 0.2² · sin 7.5°.
+fn test_the_wedges_make_the_sector_and_the_newel_stands_to_the_top() {
+  q = hex_edge::quads_new();
+  spiral_add(q, fixture(2.4), 7);
+  tops: vector<float> = [];
+  area = 0.0;
+  newel = 0.0;
+  for i in 0..q.qd_n {
+    if (q.qd_part[i] ?? 0) != PART_ITEM_TOP { continue; }
+    k = i * 12;
+    z = q.qd_xyz[k + 2] ?? 0.0;
+    // a quad's area on the plan (its corners are level): the shoelace over its four corners
+    s = 0.0;
+    for m in 0..4 {
+      ax = q.qd_xyz[k + m * 3] ?? 0.0;
+      ay = q.qd_xyz[k + m * 3 + 1] ?? 0.0;
+      bx = q.qd_xyz[k + ((m + 1) % 4) * 3] ?? 0.0;
+      by = q.qd_xyz[k + ((m + 1) % 4) * 3 + 1] ?? 0.0;
+      s += ax * by - bx * ay;
+    }
+    s = if s < 0.0 { 0.0 - s * 0.5 } else { s * 0.5 };
+    // the newel's top: every corner within 0.2 of the middle
+    inside = true;
+    for m in 0..4 {
+      dx = (q.qd_xyz[k + m * 3] ?? 0.0) - 2.0;
+      dy = (q.qd_xyz[k + m * 3 + 1] ?? 0.0) - 3.0;
+      if dx * dx + dy * dy > 0.04 + EPS { inside = false; }
+    }
+    if inside && near(z, 1.8) { newel += s; continue; }
+    area += s;
+    seen = false;
+    for t in tops { if near(t, z) { seen = true; } }
+    if !seen { tops += [z]; }
+  }
+  assert(len(tops) == 10, "tops at {len(tops)} heights");
+  lo = 10.0;
+  hi = -10.0;
+  for t in tops {
+    if t < lo { lo = t; }
+    if t > hi { hi = t; }
+    k = round(t / 0.18) as integer;
+    assert(near(t, (k as float) * 0.18), "a top at {t}, not a whole rise");
+  }
+  assert(near(lo, 0.18) && near(hi, 1.8), "tops from {lo} to {hi}");
+  want = 40.0 * 0.5 * 1.44 * sin(deg(6.75)) - 10.0 * 0.5 * 0.04 * sin(deg(27.0));
+  assert(near(area, want), "steps' tops {area}, want {want}");
+  assert(near(newel, 0.5 * 48.0 * 0.04 * sin(deg(7.5))), "newel's top {newel}");
+}

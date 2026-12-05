@@ -1,0 +1,158 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A building's shell (`shell_of`, `shell_of_cells`, `shell_wall_quads`, `shell_roof_tops`,
+// `slab_quads`; @FR-HD-Shell): its outline the outer walls' outer face, their thickness inside it,
+// a wall rising to the roof over it, a floor a slab less its holes.  Every expected value is worked
+// out by hand from the fixture.
+//
+// The fixture: a building 4 east by 3 north, its outline (0, 0), (4, 0), (4, 3), (0, 3), walls 0.2
+// thick.  Wall i runs from corner i - 1 to corner i: wall 0 is the west wall, from (0, 3) to (0, 0).
+use hex_draw::*;
+use hex_edge;
+use hex_roof;
+use hex_way;
+use hex_field;
+use hex_form;
+
+const EPS = 0.00001;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+fn xs() -> vector<float> { [0.0, 4.0, 4.0, 0.0] }
+fn ys() -> vector<float> { [0.0, 0.0, 3.0, 3.0] }
+
+fn at(p: (float, float), x: float, y: float) -> boolean { near(p.0, x) && near(p.1, y) }
+
+// The plan's area of quad k (a triangle's last corner twice adds nothing).
+fn plan_area(q: const hex_edge::Quads, k: integer) -> float {
+  a = 0.0;
+  for c in 0..4 {
+    d = (c + 1) % 4 ?? 0;
+    a += (q.qd_xyz[k * 12 + c * 3] ?? 0.0) * (q.qd_xyz[k * 12 + d * 3 + 1] ?? 0.0) - (q.qd_xyz[k * 12 + d * 3] ?? 0.0) * (q.qd_xyz[k * 12 + c * 3 + 1] ?? 0.0);
+  }
+  if a < 0.0 { -0.5 * a } else { 0.5 * a }
+}
+
+fn test_the_outline_is_the_walls_outer_face_their_thickness_inside() {
+  // corner 0, where the west wall meets the south one: outside (0, 0), inside (0.2, 0.2), their
+  // middles (0.1, 0.1); the west wall's normal west; the same either way round
+  for way in [1, -1] {
+    sf = hex_edge::surfaces_new();
+    sh = if way > 0 { shell_of(sf, xs(), ys(), 0.2) } else { shell_of(sf, [0.0, 0.0, 4.0, 4.0], [0.0, 3.0, 3.0, 0.0], 0.2) };
+    assert(len(sh.sh_surf) == 4, "four walls");
+    o = sh.sh_outer[0]!;
+    i = sh.sh_inner[0]!;
+    m = sh.sh_mid[0]!;
+    assert(at(o, 0.0, 0.0) && at(i, 0.2, 0.2) && at(m, 0.1, 0.1), "corner 0 outside (0, 0), inside (0.2, 0.2), middle (0.1, 0.1): {o.0}, {o.1}; {i.0}, {i.1}; {m.0}, {m.1}");
+    for k in 0..4 {
+      p = sh.sh_inner[k]!;
+      assert((near(p.0, 0.2) || near(p.0, 3.8)) && (near(p.1, 0.2) || near(p.1, 2.8)), "inner corner {k} 0.2 in from both its walls: {p.0}, {p.1}");
+    }
+  }
+  sf = hex_edge::surfaces_new();
+  sh = shell_of(sf, xs(), ys(), 0.2);
+  assert(at(sh.sh_normal[0]!, -1.0, 0.0), "wall 0 faces west");
+}
+
+fn test_a_box_of_cells_shell_is_its_outline_at_the_unit_asked() {
+  // a box of cells (hex_form's plan 5 by 4, as tests/01 has it): its outline four walls square to
+  // each other (@FR-HW-Clear), so its shell four walls; at a unit twice as long every outer corner
+  // twice as far out, and each inner corner 0.2 inside both its walls' outer faces whatever the unit
+  cells = hex_field::hexset_chunk(-20, -20, 41, 41);
+  types = hex_field::labels_new(-20, -20, 41, 41);
+  draw_floor(hex_form::plan_new(0, 0, 5, 4, 0, false), cells, types, 1);
+  sf = hex_edge::surfaces_new();
+  one = shell_of_cells(sf, cells, 1.0, 0.2);
+  two = shell_of_cells(sf, cells, 2.0, 0.2);
+  assert(len(one.sh_surf) == 4 && len(two.sh_surf) == 4, "four walls: {len(one.sh_surf)}, {len(two.sh_surf)}");
+  for k in 0..4 {
+    a = one.sh_outer[k]!;
+    b = two.sh_outer[k]!;
+    assert(near(b.0, 2.0 * a.0) && near(b.1, 2.0 * a.1), "corner {k} twice as far out: ({a.0}, {a.1}), ({b.0}, {b.1})");
+    for sh in [one, two] {
+      i = sh.sh_inner[k]!;
+      o = sh.sh_outer[k]!;
+      for w in [k, (k + 1) % 4 ?? 0] {
+        nw = sh.sh_normal[w]!;
+        assert(near((o.0 - i.0) * nw.0 + (o.1 - i.1) * nw.1, 0.2), "inner corner {k} 0.2 inside wall {w}");
+      }
+    }
+  }
+}
+
+fn test_a_wall_is_drawn_between_its_mitres_its_inside_face_its_own() {
+  // the west wall from 0 to 2.5: its outer face at x 0 from y 0 to 3, its inner face at x 0.2 from
+  // 0.2 to 2.8 — of the inside's material 9, the rest 1
+  sf = hex_edge::surfaces_new();
+  sh = shell_of(sf, xs(), ys(), 0.2);
+  q = hex_edge::quads_new();
+  _ = shell_wall_quads(q, sf, hex_edge::features_new(), sh, 0, (0.0, 2.5), (1, 9));
+  outer = false;
+  inner = false;
+  for k in 0..q.qd_n {
+    if (q.qd_part[k] ?? 0) != hex_edge::PART_FACE { continue; }
+    x = q.qd_xyz[k * 12] ?? 0.0;
+    lo = 9.0; hi = -9.0;
+    for c in 0..4 { y = q.qd_xyz[k * 12 + c * 3 + 1] ?? 0.0; if y < lo { lo = y; } if y > hi { hi = y; } }
+    if near(x, 0.0) { outer = near(lo, 0.0) && near(hi, 3.0) && (q.qd_mat[k] ?? 0) == 1; }
+    if near(x, 0.2) { inner = near(lo, 0.2) && near(hi, 2.8) && (q.qd_mat[k] ?? 0) == 9; }
+  }
+  assert(outer && inner, "outer face 0 .. 3 of 1, inner 0.2 .. 2.8 of 9");
+}
+
+fn test_a_wall_s_top_follows_the_roof_over_it() {
+  // a ridge east-west through y 1.5, past both ends, peak 4, slope 1: along the west wall's outer
+  // face (x 0) the roof is 2.5 at y 0 and 3, 4.0 at y 1.5 — three pairs, 3 apart along the wall
+  sf = hex_edge::surfaces_new();
+  sh = shell_of(sf, xs(), ys(), 0.2);
+  t = hex_way::track_new();
+  hex_way::track_straight(t, -1.0, 1.5, 5.0, 1.5);
+  tops = shell_roof_tops(sf, sh, 0, t, 4.0, 1.0, hex_roof::roof_details_new());
+  assert(len(tops) == 6, "three pairs: {len(tops) / 2}");
+  assert(near(tops[1] ?? 0.0, 2.5) && near(tops[3] ?? 0.0, 4.0) && near(tops[5] ?? 0.0, 2.5), "2.5, 4.0, 2.5: {tops}");
+  assert(near((tops[4] ?? 0.0) - (tops[0] ?? 0.0), 3.0) && (tops[2] ?? 0.0) > (tops[0] ?? 0.0), "in order, 3 along");
+}
+
+fn test_a_floor_is_a_slab_less_its_hole() {
+  // over the walls' middles (0.1 .. 3.9 by 0.1 .. 2.9: 10.64) less a hole 1 x 1 at its height: its
+  // top 9.64 of material 7, its underside 9.64 of 8 at -0.2, its edges round the outline (13.2 long)
+  // and the hole (4) of 6
+  sf = hex_edge::surfaces_new();
+  sh = shell_of(sf, xs(), ys(), 0.2);
+  hole = hex_roof::RoofFaces { rfc_n: [4], rfc_xyz: [1.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 2.0, 0.0, 1.0, 2.0, 0.0], rfc_seg: [0], rfc_side: [1] };
+  flat = hex_roof::RoofFit { rf_kind: hex_roof::ROOF_PLANE, rf_x: 0.0, rf_y: 0.0, rf_z: 0.0, rf_slope: 0.0, rf_res: 0.0 };
+  q = hex_edge::quads_new();
+  slab_quads(q, flat, [for p in sh.sh_mid { p.0 }], [for p in sh.sh_mid { p.1 }], hole, 0.2, (7, 8, 6));
+  top = 0.0;
+  under = 0.0;
+  edge = 0.0;
+  for k in 0..q.qd_n {
+    m = q.qd_mat[k] ?? 0;
+    if m == 7 { top += plan_area(q, k); }
+    if m == 8 {
+      under += plan_area(q, k);
+      assert(near(q.qd_xyz[k * 12 + 2] ?? 0.0, -0.2), "the underside 0.2 down");
+    }
+    if m == 6 {
+      // a band's length: its two corners furthest apart on the plan
+      best = 0.0;
+      for a in 0..4 { for b in 0..4 {
+        dx = (q.qd_xyz[k * 12 + a * 3] ?? 0.0) - (q.qd_xyz[k * 12 + b * 3] ?? 0.0);
+        dy = (q.qd_xyz[k * 12 + a * 3 + 1] ?? 0.0) - (q.qd_xyz[k * 12 + b * 3 + 1] ?? 0.0);
+        if dx * dx + dy * dy > best { best = dx * dx + dy * dy; }
+      } }
+      edge += sqrt(best) ?? 0.0;
+    }
+  }
+  assert(near(top, 9.64) && near(under, 9.64), "top and underside 9.64: {top}, {under}");
+  assert(near(edge, 17.2), "edges 13.2 round the outline and 4 round the hole: {edge}");
+}
+
+fn main() {
+  test_the_outline_is_the_walls_outer_face_their_thickness_inside();
+  test_a_box_of_cells_shell_is_its_outline_at_the_unit_asked();
+  test_a_wall_is_drawn_between_its_mitres_its_inside_face_its_own();
+  test_a_wall_s_top_follows_the_roof_over_it();
+  test_a_floor_is_a_slab_less_its_hole();
+}

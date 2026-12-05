@@ -17,7 +17,7 @@ categories  = ["geometry"]
 # That is the whole reason for the version: nothing about the API or the data
 # moved, and both pins say so.
 api_compatible_with  = "0.1.0"   # oldest own release this is a drop-in for
-data_compatible_with = "0.1.0"   # oldest own release whose stored data this reads
+data_compatible_with = "0.1.12"   # DECLARED BREAK: its records hold hex_edge's Features, which gained fe_arch (hex_edge 0.2.10)
 width32 = true   # its tests pass in a 32-bit program (loft --width 32); the library CI runs them there
 [library]
 entry = "src/hex_roof.loft"

@@ -1,0 +1,107 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A balustrade (`balustrade_quads`, @FR-HD-Balustrade): posts, a handrail on top, a rail at its foot
+// and upright balusters with gaps between them — seen through, and nothing of it over its top line,
+// level or raked; a walk meets its line (`Guard`) in place of its faces.  Every expected value is worked out by hand from the fixture beside it.
+use hex_draw::*;
+use hex_edge;
+
+const EPS = 0.00001;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+// A level one along +x from (0, 0) to (1, 0), its foot at 0 and its top at 1.
+fn level(posts: integer) -> hex_edge::Quads {
+  q = hex_edge::quads_new();
+  _ = balustrade_quads(q, (0.0, 0.0, 0.0, 1.0), (1.0, 0.0, 0.0, 1.0), 8, posts);
+  q
+}
+
+// The lowest and highest x of every corner.
+fn x_span(q: const hex_edge::Quads) -> (float, float) {
+  lo = 9.0;
+  hi = -9.0;
+  for v in 0..q.qd_n * 4 {
+    x = q.qd_xyz[v * 3] ?? 0.0;
+    if x < lo { lo = x; }
+    if x > hi { hi = x; }
+  }
+  (lo, hi)
+}
+
+fn test_a_level_one_is_posts_rails_and_balusters_with_gaps() {
+  // posts 0.07 square at both ends (x -0.035 .. 0.035 and 0.965 .. 1.035); between them 0.93 open:
+  // round(0.93 / 0.12) = 8 balusters, their middles 0.11625 apart from 0.093125; with the two rails
+  // twelve boxes, 72 faces, of material 8 and the part a walk passes
+  q = level(3);
+  assert(q.qd_n == 72, "twelve boxes: {q.qd_n} faces");
+  for i in 0..q.qd_n { assert((q.qd_mat[i] ?? 0) == 8 && (q.qd_part[i] ?? 0) == PART_ITEM_GUARD, "material 8, PART_ITEM_GUARD"); }
+  // a baluster's top is a face 0.04 square, flat at the handrail's middle (1 - 0.025)
+  tops: vector<float> = [];
+  for i in 0..q.qd_n {
+    flat = true;
+    lo = 9.0;
+    hi = -9.0;
+    for c in 0..4 {
+      if !near(q.qd_xyz[i * 12 + c * 3 + 2] ?? 0.0, 0.975) { flat = false; }
+      x = q.qd_xyz[i * 12 + c * 3] ?? 0.0;
+      if x < lo { lo = x; }
+      if x > hi { hi = x; }
+    }
+    if flat && near(hi - lo, 0.04) { tops += [(lo + hi) * 0.5]; }
+  }
+  assert(len(tops) == 8, "eight balusters: {len(tops)}");
+  for j in 0..8 {
+    assert(near(tops[j] ?? 0.0, 0.035 + ((j as float) + 0.5) * 0.11625), "baluster {j} at {0.035 + ((j as float) + 0.5) * 0.11625}: {tops[j] ?? 0.0}");
+  }
+  // seen through: between two balusters 0.07625 open, under a hand's width
+  gap = (tops[1] ?? 0.0) - (tops[0] ?? 0.0) - BAL_SIDE;
+  assert(gap > 0.07 && gap < 0.1, "a gap of 0.07625: {gap}");
+}
+
+fn test_its_posts_stand_where_it_is_asked() {
+  // no posts: 1.0 open, 8 balusters, 10 boxes from x 0 to 1; a post at its start or its end: 0.965
+  // open, still 8, 11 boxes, reaching 0.035 past that end
+  none = level(0);
+  first = level(1);
+  last = level(2);
+  a = x_span(none);
+  b = x_span(first);
+  c = x_span(last);
+  assert(none.qd_n == 60 && near(a.0, 0.0) && near(a.1, 1.0), "no posts: 60 faces from 0 to 1: {none.qd_n}, {a.0} .. {a.1}");
+  assert(first.qd_n == 66 && near(b.0, -0.035) && near(b.1, 1.0), "a post at its start: {first.qd_n}, {b.0} .. {b.1}");
+  assert(last.qd_n == 66 && near(c.0, 0.0) && near(c.1, 1.035), "a post at its end: {last.qd_n}, {c.0} .. {c.1}");
+}
+
+fn test_a_raked_one_has_nothing_over_its_top_line() {
+  // along +x from (0, 0) to (2, 0), its foot from 1 down to 0 and its top from 2 down to 1: every
+  // corner between the foot's line and the top's, z = 1 - x / 2 and 2 - x / 2 where it stands; the
+  // highest the first post's far corner, on the top line 0.035 before its start (2.0175)
+  q = hex_edge::quads_new();
+  g = balustrade_quads(q, (0.0, 0.0, 1.0, 2.0), (2.0, 0.0, 0.0, 1.0), 8);
+  hi = -9.0;
+  for v in 0..q.qd_n * 4 {
+    x = q.qd_xyz[v * 3] ?? 0.0;
+    z = q.qd_xyz[v * 3 + 2] ?? 0.0;
+    assert(z <= 2.0 - x * 0.5 + EPS && z >= 1.0 - x * 0.5 - EPS, "corner {v} at x {x}, z {z} between the lines");
+    if z > hi { hi = z; }
+  }
+  assert(near(hi, 2.0175), "its highest on the top line at -0.035: {hi}");
+  // a walk meets its line, (0, 0) to (2, 0), from its foot's lowest (0) to its top's highest (2)
+  assert(near(g.gd_ax, 0.0) && near(g.gd_ay, 0.0) && near(g.gd_bx, 2.0) && near(g.gd_by, 0.0) && near(g.gd_z0, 0.0) && near(g.gd_z1, 2.0),
+         "its line (0, 0) .. (2, 0), 0 .. 2: ({g.gd_ax}, {g.gd_ay}) .. ({g.gd_bx}, {g.gd_by}), {g.gd_z0} .. {g.gd_z1}");
+}
+
+fn test_one_without_length_adds_nothing() {
+  q = hex_edge::quads_new();
+  g = balustrade_quads(q, (1.0, 1.0, 0.0, 1.0), (1.0, 1.0, 0.0, 1.0), 8);
+  assert(q.qd_n == 0 && near(g.gd_z1, 1.0), "nothing drawn, its line a point: {q.qd_n}");
+}
+
+fn main() {
+  test_a_level_one_is_posts_rails_and_balusters_with_gaps();
+  test_its_posts_stand_where_it_is_asked();
+  test_a_raked_one_has_nothing_over_its_top_line();
+  test_one_without_length_adds_nothing();
+}

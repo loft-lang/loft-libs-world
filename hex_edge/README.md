@@ -22,11 +22,50 @@ Beside `hex_field` (cell sets and their outlines), `hex_way` (centrelines) and `
 - `collide` / `passable` / `sweep_path` / `sweep_path_from` — queries over the marked edges.
 - `edges_cut` / `edges_solid` / `edges_halfplane` — marking an edge set from a region or a
   half-plane.
-- `wall_quads` / `feature_quads` — a wall on a straight surface as something drawn: its two
-  faces round its openings, its top, its ends (square, or mitred into the next wall), the
-  openings' reveals; a door as a frame and a leaf turned open, a window as a frame, glazing
+- `edges_surface` — a wall's surface on the edge set over a range along it (@FR-HE-Edges-Surface):
+  every edge between two cells either side of its line or circle, claimed by `edge_block_arb`, so a
+  tower's ring closes and a curtain stops at its towers; an arc's range may start anywhere and run a
+  turn.  `edge_block_arb`, `apply_features` and it take `unit`, the lattice's unit in the surfaces'
+  measure (a game's metres), and `apply_features` a `foot`: the edge set is one level's plan, so a
+  doorway a storey up opens nothing on the ground's.  Worked by hand in
+  `tests/10-bends-and-edges.loft`.
+- `wall_quads` / `feature_quads` — a wall as something drawn: its two faces round its openings,
+  its top, its ends (square, or mitred into the next wall), the openings' reveals; an opening that
+  reaches the top leaves the top open over it, so battlements are a parapet with crenels.  On a
+  straight surface, or on an arc (@FR-HE-Wall-Arc): a round tower's ring, flat in `ARC_PIECES` pieces
+  a turn, closed when it goes all the way round — worked by hand in `tests/09-round-walls.loft` — each face
+  of its sides saying which circle it is drawn for (`quad_bend`, @FR-HE-Bend), so what meets the wall
+  meets the circle; a door as a frame and a leaf turned open, a window as a frame, glazing
   bars, glass and two sills.  `Quads` names each quad's material and part (`PART_*`), never a
   picture.  Worked by hand in `tests/03-wall-quads.loft`.
+- `quad_picture` — where a face's picture lies at its corners (@FR-HE-Picture): every face lies in
+  one frame, its plane's own fixed to the world (metres across, level, and up the plane), so the
+  pieces `quads_compose` cuts a face into, and faces in one plane, carry one picture across; a piece
+  that turns (a door's leaf) lays its own over its faces with `quads_lay`, and its picture turns with
+  it.  A face is added with `quad_add` and copied, picture and all, with `quad_copy`; how the frame is
+  kept is the library's.  Worked by hand in `tests/07-pictures.loft`.
+- `tile_add` — a drawing as a solid (@FR-HE-Tile): each pixel's cover pushed through a thickness, at
+  any number of pixels and any size.  The drawing is a standard PNG as its designer saved it —
+  `tile_cover_alpha` over its alpha (`imaging::png`, each pixel's `a`) — or, where a small machine
+  ships a reduced picture, `tile_cover` from that picture's clear colour.  A whole pixel is its square, so hard pixel art keeps its steps;
+  a pixel covered in part is cut by a straight line, so a soft, anti-aliased edge becomes the slope or
+  curve it draws.  A ladder, a railing, a gable's outline or a wall with its openings is drawn, not
+  coded.  Worked by hand in `tests/08-tiles.loft`.
+- The vocabulary a building's details are built from (the design: `COMPOSITION.md` at the
+  repository's root): a `Frame` (a detail's origin and way: `x` along, `y` to its left, `z` up);
+  `run_add`, a section carried along a path, upright and mitred where it turns — a rail, a sill, a
+  coping, a cornice, a gutter, a string course round a building; `prism_add`, a plan from its foot
+  to its top, each corner's own — a post, a column, a chimney on a slope; `face_add`, any flat
+  polygon, hollow ones too; `stations_along`, points evenly spaced along a path — posts, balusters,
+  dentils.  Each closes its own solid, so `quads_compose` takes away the faces between two that
+  touch, and `quads_overlaps` finds what still lies in one place.  Worked by hand in
+  `tests/06-vocabulary.loft` and `tests/05-overlaps.loft`.
+- Drawn at any scale (@FR-HE-Scale): a shape drawn s times its size gives the full-size shape's
+  faces times s.  Every "none" a routine judges — a corner on a line or a polygon of no area in
+  `face_add` (`SCALE_EPS`), two faces in one plane and what they share in `quads_overlaps` and
+  `quads_compose` (`NEAR`, `LEAST`, `PIECE_NONE`) — is a part of the faces' own sizes, never a
+  length, so a vehicle drawn small in a game is the one walked round full size, scaled.  Worked by
+  hand in `tests/11-scale.loft`.
 
 A guide: [docs/01-getting-started.loft](docs/01-getting-started.loft).
 

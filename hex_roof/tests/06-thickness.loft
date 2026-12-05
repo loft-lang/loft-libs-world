@@ -1,0 +1,119 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A roof with a thickness (`roof_thickness_faces`, @FR-HR-Thick): every face's underside, and a band
+// down from every edge no other face shares.  Every expected value is worked out by hand from the
+// fixture beside it.
+use hex_roof::*;
+use hex_way::*;
+
+const EPS = 0.00001;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+fn start(r: const RoofFaces, f: integer) -> integer {
+  at = 0;
+  for k in 0..f { at += (r.rfc_n[k] ?? 0) * 3; }
+  at
+}
+
+fn count(r: const RoofFaces, seg: integer) -> integer {
+  n = 0;
+  for f in 0..len(r.rfc_n) { if (r.rfc_seg[f] ?? 0) == seg { n += 1; } }
+  n
+}
+
+// Face f's normal over all its corners (Newell's), not of unit length.
+fn normal(r: const RoofFaces, f: integer) -> (float, float, float) {
+  at = start(r, f);
+  n = r.rfc_n[f] ?? 0;
+  nx = 0.0; ny = 0.0; nz = 0.0;
+  for k in 0..n {
+    j = (k + 1) % n ?? 0;
+    x0 = r.rfc_xyz[at + k * 3] ?? 0.0; y0 = r.rfc_xyz[at + k * 3 + 1] ?? 0.0; z0 = r.rfc_xyz[at + k * 3 + 2] ?? 0.0;
+    x1 = r.rfc_xyz[at + j * 3] ?? 0.0; y1 = r.rfc_xyz[at + j * 3 + 1] ?? 0.0; z1 = r.rfc_xyz[at + j * 3 + 2] ?? 0.0;
+    nx += (y0 - y1) * (z0 + z1);
+    ny += (z0 - z1) * (x0 + x1);
+    nz += (x0 - x1) * (y0 + y1);
+  }
+  (nx, ny, nz)
+}
+
+fn has_corner(r: const RoofFaces, f: integer, x: float, y: float, z: float) -> boolean {
+  at = start(r, f);
+  for k in 0..(r.rfc_n[f] ?? 0) {
+    if near(r.rfc_xyz[at + k * 3] ?? 0.0, x) && near(r.rfc_xyz[at + k * 3 + 1] ?? 0.0, y) && near(r.rfc_xyz[at + k * 3 + 2] ?? 0.0, z) { return true; }
+  }
+  false
+}
+
+// A band's length along the plan: its top edge, its first two corners.
+fn band_length(r: const RoofFaces, f: integer) -> float {
+  a = start(r, f);
+  dx = (r.rfc_xyz[a + 3] ?? 0.0) - (r.rfc_xyz[a] ?? 0.0);
+  dy = (r.rfc_xyz[a + 4] ?? 0.0) - (r.rfc_xyz[a + 1] ?? 0.0);
+  sqrt(dx * dx + dy * dy)
+}
+
+fn test_a_gable_roof_is_closed_round_its_outline_and_under_every_face() {
+  // an outline 8 x 4 about the origin, its ridge along y = 0 past both ends, 5 high, falling 0.5 a
+  // unit, 0.2 thick: an underside under each face, 0.2 under it (3.8 at the eaves, 4.8 under the
+  // ridge); bands round the outline, 2 x (8 + 4) = 24 long on the plan however the faces are cut,
+  // the south eaves' 8 of it facing south; none along the ridge the slopes share.
+  t = track_new();
+  track_straight(t, -10.0, 0.0, 10.0, 0.0);
+  rf = roof_ridge_faces(t, 5.0, 0.5, [-4.0, 4.0, 4.0, -4.0], [-2.0, -2.0, 2.0, 2.0]);
+  th = roof_thickness_faces(rf, 0.2);
+  assert(count(th, ROOF_UNDER) == len(rf.rfc_n), "an underside a face: {count(th, ROOF_UNDER)} of {len(rf.rfc_n)}");
+  round = 0.0;
+  south = 0.0;
+  for f in 0..len(th.rfc_n) {
+    n = normal(th, f);
+    a = start(th, f);
+    if (th.rfc_seg[f] ?? 0) == ROOF_UNDER {
+      assert(n.2 < 0.0, "an underside faces down");
+      for k in 0..(th.rfc_n[f] ?? 0) {
+        y = th.rfc_xyz[a + k * 3 + 1] ?? 0.0;
+        z = th.rfc_xyz[a + k * 3 + 2] ?? 0.0;
+        assert(near(z, 4.8 - 0.5 * (if y < 0.0 { 0.0 - y } else { y })), "underside corner at {y}: {z}");
+      }
+    } else {
+      assert((th.rfc_seg[f] ?? 0) == ROOF_EDGE && near(n.2, 0.0), "a band stands upright");
+      tops = 0;
+      for k in 0..4 { if near(th.rfc_xyz[a + k * 3 + 2] ?? 0.0, 5.0) { tops += 1; } }
+      assert(tops < 2, "no band along the ridge");
+      round += band_length(th, f);
+      if near(th.rfc_xyz[a + 1] ?? 0.0, -2.0) && near(th.rfc_xyz[a + 4] ?? 0.0, -2.0) {
+        assert(n.1 < 0.0 && near(th.rfc_xyz[a + 2] ?? 0.0, 4.0) && near(th.rfc_xyz[a + 8] ?? 0.0, 3.8), "a south eaves band: 4 down to 3.8, facing south");
+        south += band_length(th, f);
+      }
+    }
+  }
+  assert(near(round, 24.0), "bands 24 round the outline, got {round}");
+  assert(near(south, 8.0), "the south eaves' bands 8 long, got {south}");
+}
+
+fn test_an_edge_cut_at_other_places_on_its_neighbours_closes_nothing() {
+  // flat, 1 high: A from (0, 0) to (2, 1); over it B1 (0 .. 1) and B2 (1 .. 2) from y 1 to 2, so A's
+  // top edge meets two edges, and B1 and B2 share x = 1.  Open: A's other three edges, two of B1's and
+  // two of B2's — 7 bands, and 3 undersides.
+  rf = RoofFaces { rfc_n: [4, 4, 4],
+                   rfc_xyz: [0.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 1.0, 1.0, 0.0, 1.0, 1.0,
+                             0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 0.0, 2.0, 1.0,
+                             1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 2.0, 1.0],
+                   rfc_seg: [0, 0, 0], rfc_side: [1, 1, 1] };
+  th = roof_thickness_faces(rf, 0.25);
+  assert(count(th, ROOF_UNDER) == 3 && count(th, ROOF_EDGE) == 7, "3 undersides and 7 bands, got {count(th, ROOF_UNDER)} and {count(th, ROOF_EDGE)}");
+  // A's south band faces south, 1 down to 0.75
+  for f in 0..len(th.rfc_n) {
+    if (th.rfc_seg[f] ?? 0) == ROOF_EDGE && (th.rfc_side[f] ?? -1) == 0 && has_corner(th, f, 0.0, 0.0, 0.75) && has_corner(th, f, 2.0, 0.0, 1.0) {
+      assert(normal(th, f).1 < 0.0, "A's south band faces south");
+    }
+  }
+  assert(len(roof_thickness_faces(rf, 0.0).rfc_n) == 0, "no thickness, nothing added");
+}
+
+fn main() {
+  test_a_gable_roof_is_closed_round_its_outline_and_under_every_face();
+  test_an_edge_cut_at_other_places_on_its_neighbours_closes_nothing();
+}

@@ -1042,15 +1042,22 @@ fn gable_measures(t: const Track, peak: float, slope: float, d: const RoofDetail
   (eaves, top, pitch, back)
 }
 
-// Whether (px, py) lies in a gable detail's own footprint in front of its wall: the gap in the main
-// roof's eaves, as wide as the gable's roof.
-fn in_gable_gap(d: const RoofDetails, i: integer, px: float, py: float) -> boolean {
+// Whether (px, py) lies in a gable detail's own footprint: the gap in the main roof.  In front of its
+// wall, its eaves' gap, as wide as the gable's roof; behind it, what the gable stands over — from the
+// wall's top at its sides back along its valleys to its ridge's end — which its slopes cover from
+// above and its front wall closes, so the main roof there would only be an edge in the wall's plane.
+fn in_gable_gap(d: const RoofDetails, i: integer, slope: float, px: float, py: float) -> boolean {
   nx = d.rd_nx[i] ?? 0.0;
   ny = d.rd_ny[i] ?? 0.0;
   out = (px - (d.rd_x[i] ?? 0.0)) * nx + (py - (d.rd_y[i] ?? 0.0)) * ny;
   along = (px - (d.rd_x[i] ?? 0.0)) * (0.0 - ny) + (py - (d.rd_y[i] ?? 0.0)) * nx;
-  reach = (d.rd_width[i] ?? 0.0) * 0.5 + (d.rd_over[i] ?? 0.0);
-  out > 0.0 && along > 0.0 - reach && along < reach
+  half = (d.rd_width[i] ?? 0.0) * 0.5;
+  reach = half + (d.rd_over[i] ?? 0.0);
+  if out > 0.0 { return along > 0.0 - reach && along < reach; }
+  back = (d.rd_height[i] ?? 0.0) / slope ?? 0.0;
+  if back <= 0.0 || out <= 0.0 - back { return false; }
+  wide = half * (1.0 + out / back);
+  along > 0.0 - wide && along < wide
 }
 
 /// The faces of the roof `roof_ridge` draws with track `t`, `peak` high on its ridges and falling
@@ -1100,9 +1107,21 @@ pub fn roof_ridge_faces(t: const Track, peak: float, slope: float, xs: const vec
     dny = details.rd_ny[i] ?? 0.0;
     dx = details.rd_x[i] ?? 0.0;
     dy = details.rd_y[i] ?? 0.0;
-    reach = (details.rd_width[i] ?? 0.0) * 0.5 + (details.rd_over[i] ?? 0.0);
+    half = (details.rd_width[i] ?? 0.0) * 0.5;
+    reach = half + (details.rd_over[i] ?? 0.0);
     along0 = dx * (0.0 - dny) + dy * dnx;
     la += [dnx, 0.0 - dny, 0.0 - dny]; lb += [dny, dnx, dnx]; lc += [dnx * dx + dny * dy, along0 - reach, along0 + reach];
+    // and its valleys: from the wall's top at either side to its ridge's back end
+    back = (details.rd_height[i] ?? 0.0) / slope ?? 0.0;
+    if back > 0.0 {
+      for e in [-1.0, 1.0] {
+        vx = dx + (0.0 - dny) * e * half;
+        vy = dy + dnx * e * half;
+        ux = (dx - dnx * back) - vx;
+        uy = (dy - dny * back) - vy;
+        la += [0.0 - uy]; lb += [ux]; lc += [(0.0 - uy) * vx + ux * vy];
+      }
+    }
   }
   // the outline in convex pieces, each cut by every line
   pieces = poly_ears(xs, ys);
@@ -1128,7 +1147,7 @@ pub fn roof_ridge_faces(t: const Track, peak: float, slope: float, xs: const vec
       my += (pc.py[k] ?? 0.0) / (n as float) ?? 0.0;
     }
     gap = false;
-    for i in 0..details.rd_n { if (details.rd_kind[i] ?? 0) == DETAIL_GABLE && in_gable_gap(details, i, mx, my) { gap = true; } }
+    for i in 0..details.rd_n { if (details.rd_kind[i] ?? 0) == DETAIL_GABLE && in_gable_gap(details, i, slope, mx, my) { gap = true; } }
     if gap { continue; }
     best = -1;
     bd = 1000000.0;
@@ -1164,6 +1183,190 @@ pub fn roof_detail_faces(t: const Track, peak: float, slope: float, details: con
   out = RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] };
   gable_faces(out, t, peak, slope, details, i);
   out
+}
+
+// @FR-HR-Plane: a plane's faces cover its outline less its holes, every two faces meeting edge to edge
+/// A plane's faces (`fit` a `ROOF_PLANE`, or any fit — its height is `roof_eval`'s) over the outline
+/// (`xs`, `ys`, either way round), less every hole lying on it: a floor and its openings — a stair's
+/// well, a hatch — or a stair's slope, a roof of a single pitch.  `holes` are faces too, convex, their
+/// corners at the plane's height where they open it (a hole elsewhere is another plane's).  The outline
+/// is cut by every hole edge's line, so faces either side of a cut meet along whole edges: give the
+/// answer to `roof_thickness_faces` and a band closes each hole's sides and the outline, and nothing
+/// between two faces.  A convex outline with no hole on it answers itself, one face; segment 0, side 1.
+pub fn roof_plane_faces(fit: RoofFit, xs: const vector<float>, ys: const vector<float>,
+                        holes: const RoofFaces = RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] }) -> RoofFaces {
+  out = RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] };
+  // the holes on this plane: where each starts in `holes`, and its edges' lines as a x + b y = c
+  on: vector<integer> = [];
+  la: vector<float> = [];
+  lb: vector<float> = [];
+  lc: vector<float> = [];
+  at = 0;
+  for h in 0..len(holes.rfc_n) {
+    n = holes.rfc_n[h] ?? 0;
+    flat = n >= 3;
+    for k in 0..n {
+      c = at + k * 3;
+      d = (holes.rfc_xyz[c + 2] ?? 0.0) - roof_eval(fit, holes.rfc_xyz[c] ?? 0.0, holes.rfc_xyz[c + 1] ?? 0.0);
+      if d > 0.01 || d < -0.01 { flat = false; }
+    }
+    if flat {
+      on += [at];
+      for k in 0..n {
+        a = at + k * 3;
+        b = at + ((k + 1) % n ?? 0) * 3;
+        ax = holes.rfc_xyz[a] ?? 0.0; ay = holes.rfc_xyz[a + 1] ?? 0.0;
+        bx = holes.rfc_xyz[b] ?? 0.0; by = holes.rfc_xyz[b + 1] ?? 0.0;
+        if (bx - ax) * (bx - ax) + (by - ay) * (by - ay) < 0.000000000001 { continue; }
+        la += [ay - by]; lb += [bx - ax]; lc += [(ay - by) * ax + (bx - ax) * ay];
+      }
+    }
+    at += n * 3;
+  }
+  // the outline whole when it is convex, else by its ears; every piece cut by every line
+  pieces: vector<RoofPoly> = [];
+  if poly_convex(xs, ys) { pieces += [RoofPoly { px: [for x in xs { x }], py: [for y in ys { y }] }]; } else { pieces = poly_ears(xs, ys); }
+  for k in 0..len(la) {
+    next: vector<RoofPoly> = [];
+    for pc in pieces {
+      for keep in [1.0, -1.0] {
+        part = poly_cut(pc, la[k] ?? 0.0, lb[k] ?? 0.0, lc[k] ?? 0.0, keep);
+        if len(part.px) >= 3 && (poly_area2(part.px, part.py) > 0.000001 || poly_area2(part.px, part.py) < -0.000001) { next += [part]; }
+      }
+    }
+    pieces = next;
+  }
+  for pc in pieces {
+    n = len(pc.px);
+    mx = 0.0;
+    my = 0.0;
+    for k in 0..n {
+      mx += (pc.px[k] ?? 0.0) / (n as float) ?? 0.0;
+      my += (pc.py[k] ?? 0.0) / (n as float) ?? 0.0;
+    }
+    open = false;
+    for h0 in on { if in_face(holes, h0, mx, my) { open = true; } }
+    if open { continue; }
+    ccw = poly_area2(pc.px, pc.py) > 0.0;
+    out.rfc_n += [n];
+    for k in 0..n {
+      m = if ccw { k } else { n - 1 - k };
+      x = pc.px[m] ?? 0.0;
+      y = pc.py[m] ?? 0.0;
+      out.rfc_xyz += [x, y, roof_eval(fit, x, y)];
+    }
+    out.rfc_seg += [0];
+    out.rfc_side += [1];
+  }
+  out
+}
+
+// Whether the outline turns one way at every corner.
+fn poly_convex(xs: const vector<float>, ys: const vector<float>) -> boolean {
+  n = len(xs);
+  if n < 3 { return false; }
+  pos = false;
+  neg = false;
+  for i in 0..n {
+    j = (i + 1) % n ?? 0;
+    k = (i + 2) % n ?? 0;
+    cr = ((xs[j] ?? 0.0) - (xs[i] ?? 0.0)) * ((ys[k] ?? 0.0) - (ys[j] ?? 0.0)) - ((ys[j] ?? 0.0) - (ys[i] ?? 0.0)) * ((xs[k] ?? 0.0) - (xs[j] ?? 0.0));
+    if cr > 0.000000001 { pos = true; }
+    if cr < -0.000000001 { neg = true; }
+  }
+  !(pos && neg)
+}
+
+// Whether (x, y) lies inside the convex face starting at `at` in `rf` (on the plan, either way round).
+fn in_face(rf: const RoofFaces, at: integer, x: float, y: float) -> boolean {
+  // the face's number: the one starting at `at`
+  n = 0;
+  s = 0;
+  for f in 0..len(rf.rfc_n) {
+    if s == at { n = rf.rfc_n[f] ?? 0; }
+    s += (rf.rfc_n[f] ?? 0) * 3;
+  }
+  pos = false;
+  neg = false;
+  for k in 0..n {
+    a = at + k * 3;
+    b = at + ((k + 1) % n ?? 0) * 3;
+    ax = rf.rfc_xyz[a] ?? 0.0; ay = rf.rfc_xyz[a + 1] ?? 0.0;
+    cr = ((rf.rfc_xyz[b] ?? 0.0) - ax) * (y - ay) - ((rf.rfc_xyz[b + 1] ?? 0.0) - ay) * (x - ax);
+    if cr > 0.000000001 { pos = true; }
+    if cr < -0.000000001 { neg = true; }
+  }
+  n >= 3 && !(pos && neg)
+}
+
+/// The segment `roof_thickness_faces` gives a face's underside, and a band along an open edge.
+pub const ROOF_UNDER = -2;
+pub const ROOF_EDGE  = -3;
+
+// @FR-HR-Thick: a roof's thickness closes every open edge and nothing shared
+/// What a roof `thick` thick (measured straight down) adds to its faces `rf`: each face again `thick`
+/// lower, its corners the other way round so it faces down (segment `ROOF_UNDER`, side the face's
+/// number in `rf`), and along every edge no other face shares — the eaves, a gable end's verge, the
+/// sides of a gap — a band from the edge down `thick`, facing out (segment `ROOF_EDGE`, side the face's
+/// number).  An edge is shared when its middle lies on another face's edge, so faces cut at different
+/// places along one line close nothing between them.  Give it the roof's faces and its details'
+/// together (`roof_ridge_faces` with its details' faces): a valley between them is then shared.
+pub fn roof_thickness_faces(rf: const RoofFaces, thick: float) -> RoofFaces {
+  out = RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] };
+  if thick <= 0.0 { return out; }
+  starts: vector<integer> = [];
+  at = 0;
+  for f in 0..len(rf.rfc_n) {
+    starts += [at];
+    at += (rf.rfc_n[f] ?? 0) * 3;
+  }
+  for f in 0..len(rf.rfc_n) {
+    n = rf.rfc_n[f] ?? 0;
+    s = starts[f] ?? 0;
+    out.rfc_n += [n];
+    for k in 0..n {
+      c = s + (n - 1 - k) * 3;
+      out.rfc_xyz += [rf.rfc_xyz[c] ?? 0.0, rf.rfc_xyz[c + 1] ?? 0.0, (rf.rfc_xyz[c + 2] ?? 0.0) - thick];
+    }
+    out.rfc_seg += [ROOF_UNDER];
+    out.rfc_side += [f];
+    for k in 0..n {
+      a = s + k * 3;
+      b = s + ((k + 1) % n ?? 0) * 3;
+      ax = rf.rfc_xyz[a] ?? 0.0; ay = rf.rfc_xyz[a + 1] ?? 0.0; az = rf.rfc_xyz[a + 2] ?? 0.0;
+      bx = rf.rfc_xyz[b] ?? 0.0; by = rf.rfc_xyz[b + 1] ?? 0.0; bz = rf.rfc_xyz[b + 2] ?? 0.0;
+      if (bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az) < 0.000000000001 { continue; }
+      if on_other_edge(rf, starts, f, (ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5) { continue; }
+      // the faces run counter-clockwise seen from above, so out of the roof is to the right of a -> b
+      out.rfc_n += [4];
+      out.rfc_xyz += [bx, by, bz, ax, ay, az, ax, ay, az - thick, bx, by, bz - thick];
+      out.rfc_seg += [ROOF_EDGE];
+      out.rfc_side += [f];
+    }
+  }
+  out
+}
+
+// Whether (x, y, z) lies on an edge of a face of `rf` other than face `f`.
+fn on_other_edge(rf: const RoofFaces, starts: const vector<integer>, f: integer, x: float, y: float, z: float) -> boolean {
+  for g in 0..len(rf.rfc_n) {
+    if g == f { continue; }
+    n = rf.rfc_n[g] ?? 0;
+    s = starts[g] ?? 0;
+    for k in 0..n {
+      a = s + k * 3;
+      b = s + ((k + 1) % n ?? 0) * 3;
+      ax = rf.rfc_xyz[a] ?? 0.0; ay = rf.rfc_xyz[a + 1] ?? 0.0; az = rf.rfc_xyz[a + 2] ?? 0.0;
+      dx = (rf.rfc_xyz[b] ?? 0.0) - ax; dy = (rf.rfc_xyz[b + 1] ?? 0.0) - ay; dz = (rf.rfc_xyz[b + 2] ?? 0.0) - az;
+      l2 = dx * dx + dy * dy + dz * dz;
+      if l2 < 0.000000000001 { continue; }
+      t = ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / l2 ?? -1.0;
+      if t < -0.000001 || t > 1.000001 { continue; }
+      ex = ax + dx * t - x; ey = ay + dy * t - y; ez = az + dz * t - z;
+      if ex * ex + ey * ey + ez * ez < 0.0000000001 { return true; }
+    }
+  }
+  false
 }
 
 fn gable_faces(out: RoofFaces, t: const Track, peak: float, slope: float, details: const RoofDetails, i: integer) {

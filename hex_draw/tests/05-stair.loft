@@ -1,0 +1,149 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A stair (`stair_kind`, `stair_steps`, `stair_height_at`, @FR-HD-Stair): whole steps that make its
+// drop and its run, every step's front edge on the slope a walk stands on, the slab under them, its
+// guard, and the well it opens.  Every expected value is worked out by hand from the fixture.
+//
+// The fixture: a stair whose top end's middle is the origin, in a floor at 2.4, going down along +x
+// 2.4 over 3.43, 1.5 wide (its left, its guard's side, is +y): 13 steps (2.4 / 0.18 = 13.3), each
+// 2.4 / 13 = 0.184615 high and 3.43 / 13 = 0.263846 deep; steps (pd_mat) 7, the rest (pd_mat2) 8.
+use hex_draw::*;
+use hex_edge;
+use hex_roof;
+use hex_way;
+
+const EPS = 0.00001;
+const RISE = 0.18461538461538463;
+
+fn near(a: float, b: float) -> boolean { a - b < EPS && b - a < EPS }
+
+fn under(_x: float, _y: float) -> Surface { Surface { su_z: 2.4, su_nx: 0.0, su_ny: 0.0, su_nz: 1.0, su_host: HOST_FLOOR } }
+
+fn ctx() -> DetailCtx {
+  DetailCtx { dc_surfaces: hex_edge::surfaces_new(), dc_walls: [], dc_track: hex_way::track_new(), dc_peak: 0.0, dc_slope: 0.0, dc_anchors: [] }
+}
+
+fn stair() -> Placed { placed(0, ON_GROUND, 0.0, 0.0, 2.4, 1.0, 0.0, 1.5, 2.4, 3.43, -1, 7, 8) }
+
+fn built() -> DetailOut {
+  out = detail_out_new();
+  c = ctx();
+  details_cut([stair_kind()], c, under, [stair()], out);
+  details_add([stair_kind()], c, under, [stair()], out);
+  out
+}
+
+fn test_whole_steps_make_the_drop_and_the_run() {
+  s = stair_steps(2.4, 3.43);
+  assert(s.0 == 13 && near(s.1, RISE) && near(s.2, 0.2638461538461538), "13 steps of 0.184615 by 0.263846, got {s.0}, {s.1}, {s.2}");
+  assert(near(s.1 * 13.0, 2.4) && near(s.2 * 13.0, 3.43), "they make the drop and the run");
+  t = stair_steps(0.9, 1.2);
+  assert(t.0 == 5 && near(t.1, 0.18) && near(t.2, 0.24), "0.9 over 1.2: 5 of 0.18 by 0.24, got {t.0}");
+  assert(stair_steps(0.05, 1.0).0 == 1, "a drop of less than half a rise is one step");
+}
+
+fn test_a_walk_glides_down_the_slope() {
+  p = stair();
+  top = stair_height_at(p, 0.0, 0.0);
+  foot = stair_height_at(p, 3.43, 0.0);
+  mid = stair_height_at(p, 1.0, -0.7);
+  assert(top.0 && near(top.1, 2.4) && foot.0 && near(foot.1, 0.0), "the floor at its top, the floor at its foot");
+  assert(mid.0 && near(mid.1, 2.4 - 2.4 / 3.43), "at x = 1, 1.700292: {mid.1}");
+  assert(!stair_height_at(p, -0.1, 0.0).0 && !stair_height_at(p, 3.5, 0.0).0, "not past its ends");
+  assert(!stair_height_at(p, 1.0, 0.7).0 && !stair_height_at(p, 1.0, -0.8).0, "not on its guard (y 0.65 .. 0.75), not past its right side");
+}
+
+fn test_a_stair_shows_its_steps_every_front_edge_on_the_slope() {
+  // 12 risers (the first is the floor's edge) and 12 treads (the last is the floor at the foot); a
+  // riser's top on the slope, a tread never over it and at most a rise under it
+  out = built();
+  q = out.do_quads;
+  p = stair();
+  risers = 0;
+  treads = 0;
+  for i in 0..q.qd_n {
+    if (q.qd_mat[i] ?? 0) != 7 { continue; }
+    hi = -1000.0;
+    for k in 0..4 { z = q.qd_xyz[i * 12 + k * 3 + 2] ?? 0.0; if z > hi { hi = z; } }
+    if (q.qd_part[i] ?? 0) == PART_ITEM_TOP { treads += 1; } else { risers += 1; }
+    for k in 0..4 {
+      x = q.qd_xyz[i * 12 + k * 3] ?? 0.0;
+      y = q.qd_xyz[i * 12 + k * 3 + 1] ?? 0.0;
+      z = q.qd_xyz[i * 12 + k * 3 + 2] ?? 0.0;
+      w = stair_height_at(p, x, y);
+      assert(w.0, "a step's corner ({x}, {y}) is on the stair");
+      assert(z <= w.1 + EPS && z >= w.1 - RISE - EPS, "a step's corner at {z}, the slope at {w.1}");
+      if (q.qd_part[i] ?? 0) != PART_ITEM_TOP && near(z, hi) { assert(near(z, w.1), "a riser's top on the slope: {z}, {w.1}"); }
+    }
+  }
+  assert(risers == 12 && treads == 12, "12 risers and 12 treads, got {risers} and {treads}");
+}
+
+fn test_its_slab_hangs_under_its_steps_its_guard_from_the_foot_to_a_rail_s_height() {
+  // the slab's top through the risers' feet, 2.4 - 0.184615 at x = 0 down to 0 at x = 12 * 0.263846; its
+  // underside 0.15 lower: from 2.065385 to -0.15.  The guard a balustrade down the middle of the band
+  // y 0.65 .. 0.75 (@FR-HD-Balustrade): its posts 0.07 square round y 0.7 (before the far end's at x
+  // 3.38, which crosses the well), from the floor at its foot to
+  // a rail's height over its top, 0 to 3.3.  Raked along the steps, its handrail's top is a rail's
+  // height over the walk's slope (2.4 - 0.699708 x): where its foot reaches the floor at the foot, the
+  // slab's underside meeting it at x = (2.4 - 0.184615 - 0.15) / 0.699708 = 2.951779, the rail is at
+  // 0.184615 + 0.15 + 0.9 = 1.234615 — and no corner of it under 2.4 stands over that slope's rail.
+  q = built().do_quads;
+  lo = 1000.0;
+  hi = -1000.0;
+  glo = 1000.0;
+  ghi = -1000.0;
+  gy = 1000.0;
+  raked = false;
+  for i in 0..q.qd_n {
+    for k in 0..4 {
+      y = q.qd_xyz[i * 12 + k * 3 + 1] ?? 0.0;
+      z = q.qd_xyz[i * 12 + k * 3 + 2] ?? 0.0;
+      if (q.qd_part[i] ?? 0) == PART_ITEM_UNDER {
+        if z < lo { lo = z; }
+        if z > hi { hi = z; }
+      } else if (q.qd_mat[i] ?? 0) == 8 && y > 0.6 {
+        if z < glo { glo = z; }
+        if z > ghi { ghi = z; }
+        x = q.qd_xyz[i * 12 + k * 3] ?? 0.0;
+        if y < gy && x < 3.3 { gy = y; }
+        if z < 2.4 - EPS { assert(z <= 2.4 - 0.6997084548104956 * x + 0.9 + EPS, "the raked guard under its rail at x {x}: {z}"); }
+        if near(x, 2.951779) && near(z, 1.234615) { raked = true; }
+      }
+    }
+  }
+  assert(near(lo, -0.15) && near(hi, 2.4 - RISE), "the slab from -0.15 to its top 2.215385: {lo} .. {hi}");
+  assert(near(glo, 0.0) && near(ghi, 3.3) && near(gy, 0.665), "the guard from 0 to 3.3, its posts' face at y 0.665: {glo} .. {ghi}, {gy}");
+  assert(raked, "the raked handrail at 1.234615 where its foot reaches the floor");
+}
+
+fn test_it_opens_its_well_in_its_own_floor_only() {
+  // the floor 5 x 4 at 2.4 (x 0 .. 5, y -2 .. 2) less the well 3.43 x 1.5: 14.855; the floor at 0 whole
+  out = built();
+  level = fn(z: float) -> hex_roof::RoofFit { hex_roof::RoofFit { rf_kind: hex_roof::ROOF_PLANE, rf_x: 0.0, rf_y: 0.0, rf_z: z, rf_slope: 0.0, rf_res: 0.0 } };
+  area = fn(r: hex_roof::RoofFaces) -> float {
+    a = 0.0;
+    at = 0;
+    for f in 0..len(r.rfc_n) {
+      n = r.rfc_n[f] ?? 0;
+      for k in 0..n {
+        j = (k + 1) % n ?? 0;
+        a += (r.rfc_xyz[at + k * 3] ?? 0.0) * (r.rfc_xyz[at + j * 3 + 1] ?? 0.0) - (r.rfc_xyz[at + j * 3] ?? 0.0) * (r.rfc_xyz[at + k * 3 + 1] ?? 0.0);
+      }
+      at += n * 3;
+    }
+    a * 0.5
+  };
+  upper = hex_roof::roof_plane_faces(level(2.4), [0.0, 5.0, 5.0, 0.0], [-2.0, -2.0, 2.0, 2.0], out.do_holes);
+  lower = hex_roof::roof_plane_faces(level(0.0), [0.0, 5.0, 5.0, 0.0], [-2.0, -2.0, 2.0, 2.0], out.do_holes);
+  assert(near(area(upper), 14.855) && near(area(lower), 20.0), "the floor at 2.4 less its well, 14.855; the one at 0 whole: {area(upper)}, {area(lower)}");
+}
+
+fn main() {
+  test_whole_steps_make_the_drop_and_the_run();
+  test_a_walk_glides_down_the_slope();
+  test_a_stair_shows_its_steps_every_front_edge_on_the_slope();
+  test_its_slab_hangs_under_its_steps_its_guard_from_the_foot_to_a_rail_s_height();
+  test_it_opens_its_well_in_its_own_floor_only();
+}

@@ -49,6 +49,25 @@ are equal and, in front of the wall, its roof the roof, so the main roof's eaves
 Straight segments whose ends lie outside the outline or on another segment.  Worked by hand in
 `tests/04-ridge-faces.loft`.
 
+## A roof with a thickness
+
+`roof_thickness_faces(faces, thick)` answers what a roof `thick` thick adds to its faces: each face
+again `thick` lower, facing down (`ROOF_UNDER`), and a band down from every edge no other face shares —
+the eaves, a gable end's verge, the sides of a gap — facing out (`ROOF_EDGE`).  An edge is shared when
+its middle lies on another face's edge, so faces cut at different places along one line close nothing
+between them; given the roof's faces with its details' (`roof_ridge_faces`), a valley closes nothing
+either.  Worked by hand in `tests/06-thickness.loft`.
+
+## A floor, a stair's slope: a plane less its holes
+
+`roof_plane_faces(fit, xs, ys, holes)` answers a plane's faces over an outline less every hole lying on
+it — a floor with a stair's well and a hatch cut from it, a stair's slope, a roof of a single pitch.
+`holes` are convex faces with their corners at the height of the plane they open (`hex_draw`'s details
+answer them, `DetailOut.do_holes`); a hole at another height is another plane's.  The outline is cut
+by every hole edge's line, so the faces meet edge to edge and `roof_thickness_faces` makes a slab of
+them, closed round the outline and every hole and nowhere between two faces.  A convex outline with no
+hole answers itself, one face.  Worked by hand in `tests/07-plane.loft`.
+
 ## A roof's architectural details
 
 As a door or a window is placed on a wall and its shape follows from the wall round it, a roof's detail
@@ -58,6 +77,9 @@ is placed on a building and its shape follows from the roof and the wall round i
 - `DETAIL_GABLE` — a gable over an outer wall, a tile wide and half a tile high as the tile set draws one
   over a door: its front in the wall's plane, its ridge back to where the main roof stands as high, its
   valleys on the main roof, and in front of the wall the main roof's eaves stopping either side of it.
+  Behind the wall the main roof leaves out what the gable stands over, from the wall's top at its sides
+  along its valleys to its ridge's end: the gable's slopes cover it and its wall closes it, so with a
+  thickness no edge band stands in the wall's plane.
 
 `roof_ridge_faces` takes them and answers their faces with the roof's (or leaves them to `roof_detail_faces`,
 for a caller adding each detail's faces itself, as `hex_draw`'s details do); a chimney is an item there,

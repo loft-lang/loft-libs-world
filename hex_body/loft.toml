@@ -1,11 +1,15 @@
 [package]
 name        = "hex_body"
-version     = "0.3.7"
+version     = "0.3.8"
 loft        = ">=2026.8.0"
 repository  = "loft-libs-world"
 description = "The moving body — rigs, revolute joints with computed limits, pure poses, and collision proxies. hexbody's own body model, part of the hex_* family."
 categories  = ["geometry"]
 
+# 0.3.8 declares every routine that only reads a rig `const` (`rig_world_seg`, `rig_joint` and the
+# rest), so a caller holding a const rig — a door leaf in `hex_walk` — passes it without a copy.  No
+# caller changes: a plain value passes to a const parameter as before.
+#
 # 0.2.0 adds the third dimension: `rig_bone3` with an explicit revolute axis and
 # an `oz`, plus `rig_world_seg3`.  The two pins differ, and the reason is worth
 # reading before assuming this is a drop-in.
