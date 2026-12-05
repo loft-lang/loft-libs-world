@@ -7,11 +7,13 @@ description = "A way is an exact centreline plus offsets, never a rasterised ban
 categories  = ["geometry"]
 
 api_compatible_with  = "0.1.0"   # oldest own release this is a drop-in for
-data_compatible_with = "0.1.0"   # oldest own release whose stored data this reads
+data_compatible_with = "0.1.9"   # DECLARED BREAK: hex_edge 0.2.10 reshapes `Features`, and a store
+                                 # holding this package's data is measured with its hex_edge records;
+                                 # `Track` itself is unchanged since 0.1.0.
 width32 = true   # its tests pass in a 32-bit program (loft --width 32); the library CI runs them there
 [library]
 entry = "src/hex_way.loft"
 
 [dependencies]
 hex_field = ">=0.1.11"
-hex_edge  = ">=0.2.6"
+hex_edge  = ">=0.2.10"
