@@ -110,7 +110,7 @@ fn turn_keeps(name: text, cells: HexSet, walls: integer) {
     }
     gained = hexset_count(t.tn_cells) - n;
     if gained < 0 { gained = 0 - gained; }
-    assert(gained <= edges / 2 ?? 0, "{name} at {30 * s}: {gained} cells gained or lost, the boundary {edges} edges");
+    assert(gained <= (edges / 2 ?? 0), "{name} at {30 * s}: {gained} cells gained or lost, the boundary {edges} edges");
     // every centre clearly in or out: no centre within 0.2 of a wall's line between its corners
     for r in hexset_r0(t.tn_cells)..hexset_r0(t.tn_cells) + hexset_h(t.tn_cells) {
       for q in hexset_q0(t.tn_cells)..hexset_q0(t.tn_cells) + hexset_w(t.tn_cells) {
