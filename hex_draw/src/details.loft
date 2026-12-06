@@ -499,7 +499,7 @@ fn stair_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const 
   hw = p.pd_w * 0.5;
   s0 = 0.0 - hw;
   s1 = hw - STAIR_GUARD;
-  q = out.do_quads;
+  q = &out.do_quads;
   falls = (p.pd_nx, p.pd_ny, 0.0);
   // step i: its riser at t0 from the step over it down to its tread, its tread from t0 to t1 — the
   // first's riser is the edge of the floor the well is cut from, the last's tread the floor at the foot
@@ -613,7 +613,7 @@ fn ladder_cut(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const
 // Its two rails, up to a rail's height over the hatch; its rungs `LADDER_RUNG` apart up to the floor
 // over it; and a balustrade round the hatch's three open sides.
 fn ladder_add(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const Placed, _i: integer, out: DetailOut) {
-  q = out.do_quads;
+  q = &out.do_quads;
   hw = p.pd_w * 0.5;
   top = p.pd_z + p.pd_h;
   for sd in [-1.0, 1.0] {
