@@ -1,6 +1,6 @@
 [package]
 name        = "hex_field"
-version     = "0.1.13"
+version     = "0.1.14"
 loft        = ">=2026.7.2"
 repository  = "loft-libs-world"
 description = "Exact-integer hex cell sets and their outlines — the base of the hex_* family."
