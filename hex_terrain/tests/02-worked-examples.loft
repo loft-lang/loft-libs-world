@@ -107,6 +107,7 @@ fn main() {
 // coordinate that crossed the boundary — cell indices, or a walked position in
 // world units — returns a real height from a real place that is not the place
 // you meant.
+#test
 fn test_the_overland_lattice_is_a_third_one_and_it_is_in_metres() {
   p = terrain_params(SEED, TILE);
 
@@ -153,6 +154,7 @@ fn test_the_overland_lattice_is_a_third_one_and_it_is_in_metres() {
 //
 // So: generate the overland map ONCE, at its full extent.  A window is a unit of
 // SAMPLING, never a unit of generation.
+#test
 fn test_sampling_is_pure_but_the_record_depends_on_the_whole_map() {
   p = terrain_params(SEED, TILE);
   ty = types4();
@@ -215,6 +217,7 @@ fn test_sampling_is_pure_but_the_record_depends_on_the_whole_map() {
 // `terrain_relief_pass`, then `terrain_rivers`.  Relief reads the wetness
 // hydrology computed; rivers read the flow and accumulation it computed.  Run
 // them out of order and every one of them answers plausibly from stale data.
+#test
 fn test_hydrology_rewrites_the_heights_and_the_passes_have_an_order() {
   p = terrain_params(SEED, TILE);
   t = ramp(5, 5, true);
@@ -251,6 +254,7 @@ fn test_hydrology_rewrites_the_heights_and_the_passes_have_an_order() {
 //
 // A water-flow cell takes ZERO relief, and that is the rivers-cut-deep-for-free
 // rule: the dry land rises around a course while the course itself stays put.
+#test
 fn test_relief_compounds_by_the_number_of_steep_neighbours() {
   p = terrain_params(SEED, TILE);
   t = cooked(5, 5, true);
@@ -286,6 +290,7 @@ fn test_relief_compounds_by_the_number_of_steep_neighbours() {
 // It is not an error term to be tuned away: it is the same weight that carries
 // the merge.  Author a value expecting to read it back and you will be wrong by
 // a fixed, computable fraction, and by more where the neighbours differ more.
+#test
 fn test_a_cell_centre_does_not_read_the_cells_own_height() {
   p = terrain_params(SEED, TILE);
   t = terrain_new(5, 5);
@@ -321,6 +326,7 @@ fn test_a_cell_centre_does_not_read_the_cells_own_height() {
 // So bound your own queries.  The library has no concept of "outside", which is
 // the same reason a crossed coordinate (@HXT-001) is silent: there is no
 // coordinate this API can refuse.
+#test
 fn test_outside_the_map_is_a_plateau_and_never_a_refusal() {
   p = terrain_params(SEED, TILE);
   t = cooked(5, 5, false);
@@ -348,6 +354,7 @@ fn test_outside_the_map_is_a_plateau_and_never_a_refusal() {
 // At a point on a river both are correct and they answer differently.  Ask the
 // first when you need the shoreline, the second when you need to know whether
 // something can stand there.
+#test
 fn test_the_shoreline_and_the_finished_water_are_two_questions() {
   p = terrain_params(SEED, TILE);
   ty = types4();
@@ -374,6 +381,7 @@ fn test_the_shoreline_and_the_finished_water_are_two_questions() {
 // is a crisp fractal line with a narrow softening zone around it.  `sf_mix`
 // reports how decisively the winner won — 1.0 is well inside a type, 0.5 is the
 // contested line itself.
+#test
 fn test_a_type_boundary_is_a_line_and_the_steeper_type_wins() {
   p = terrain_params(SEED, TILE);
   ty = types4();

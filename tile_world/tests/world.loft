@@ -34,11 +34,13 @@ fn room() -> tile_world::World {
   w
 }
 
+#test
 fn test_empty_world_is_void() {
   w = tile_world::world();
   assert(tile_world::terrain(w, 5, 5, 0) == tile_world::VOID, "an empty world is void");
 }
 
+#test
 fn test_addressing() {
   assert(tile_world::chunk_of(0) == 0 && tile_world::chunk_of(31) == 0, "0 and 31 in chunk 0");
   assert(tile_world::chunk_of(32) == 1 && tile_world::chunk_of(-1) == -1, "32 in 1, -1 in -1");
@@ -48,6 +50,7 @@ fn test_addressing() {
 }
 
 // One cell far out and one on another layer make two chunks; a neighbour adds none.
+#test
 fn test_sparse_layers() {
   w = tile_world::world();
   tile_world::set_terrain(w, -1000000, 7, 0, WINDOW, 12);
@@ -62,6 +65,7 @@ fn test_sparse_layers() {
 
 // Heights add up as declared (a box 1, an undeclared thing 1, a lamp 0); take answers the top
 // and the stack goes when it empties.
+#test
 fn test_stacks() {
   w = room();
   tile_world::place(w, 1, 1, 0, BOX);
@@ -76,6 +80,7 @@ fn test_stacks() {
   assert(len(tile_world::things(w, 1, 1, 0)) == 0 && tile_world::take(w, 1, 1, 0) == 0, "empty");
 }
 
+#test
 fn test_passable() {
   w = room();
   tile_world::place(w, 1, 1, 0, BOX);
@@ -90,6 +95,7 @@ fn test_passable() {
 // A wall down x 2 for y 0 .. 1 leaves a gap at y 2.  From (0, 0) to (4, 0) every shortest walk
 // goes through the gap: 4 steps east, 2 down and 2 back up, 8.
 // @TLW-001 — shortest_path routes around a wall through a single passable gap.
+#test
 fn test_shortest_path_goes_round() {
   w = room();
   tile_world::fill(w, 2, 0, 2, 1, 0, WALL);
@@ -109,6 +115,7 @@ fn test_shortest_path_goes_round() {
   assert(through_gap, "through the gap at (2, 2)");
 }
 
+#test
 fn test_shortest_path_limits() {
   w = room();
   tile_world::fill(w, 2, 0, 2, 2, 0, WALL);
@@ -124,6 +131,7 @@ fn test_shortest_path_limits() {
 
 // Sight: a wall in between blocks; the wall itself is seen; a window and a lamp do not block,
 // a curtain does.
+#test
 fn test_line_of_sight() {
   w = room();
   assert(tile_world::line_of_sight(w, 0, 0, 4, 2, 0), "across the open room");
@@ -143,6 +151,7 @@ fn row(w: const tile_world::World, lights: const vector<(integer, integer)>) -> 
   t
 }
 
+#test
 fn test_shades() {
   w = room();
   none: vector<(integer, integer)> = [];
@@ -163,6 +172,7 @@ fn test_shades() {
 
 // Night: `daylight` false, the open sky gives no light — the cells open to it are as dark as any,
 // and only a lamp or a light the game passes in lights them.
+#test
 fn test_night() {
   w = room();
   none: vector<(integer, integer)> = [];
@@ -186,6 +196,7 @@ fn dim_row(w: const tile_world::World, lights: const vector<(integer, integer)>,
   t
 }
 
+#test
 fn test_dimmed_lights() {
   w = room();
   at0: vector<(integer, integer)> = [(0, 0)];
@@ -200,6 +211,7 @@ fn test_dimmed_lights() {
   assert(dim_row(w, at0, [7]) == "7,7,7,7,7,7,7,", "as dark as the dark: nothing");
 }
 
+#test
 fn test_view() {
   w = room();
   tile_world::place(w, 1, 0, 0, BOX);
@@ -211,6 +223,7 @@ fn test_view() {
 
 // What a world holds, listed: layers lowest first, a layer's chunks in reading order, the
 // cells with things layer by layer in reading order.  Chunks: (-1, 0) holds x -32 .. -1.
+#test
 fn test_enumeration() {
   w = tile_world::world();
   kinds(w);

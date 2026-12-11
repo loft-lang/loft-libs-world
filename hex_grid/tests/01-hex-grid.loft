@@ -8,6 +8,7 @@ fn main() {
   assert(y == 7.5, "odd-r y: 1.5 * row");
 }
 
+#test
 fn test_hex_roundtrip() {
   ok = true;
   for r in 0..9 {
@@ -20,6 +21,7 @@ fn test_hex_roundtrip() {
   assert(ok, "hex_to_px / px_to_hex round-trip = identity");
 }
 
+#test
 fn test_hex_neighbors_ring() {
   // all 6 neighbors are at lattice distance 1 and one hex step in world space
   ok = true;
@@ -36,6 +38,7 @@ fn test_hex_neighbors_ring() {
   assert(ok, "every neighbor: distance 1, one HEX_LEN step");
 }
 
+#test
 fn test_hex_neighbor_dir_inverse() {
   ok = true;
   for d in 0..6 {
@@ -45,6 +48,7 @@ fn test_hex_neighbor_dir_inverse() {
   assert(ok, "hex_neighbor_dir inverts hex_neighbor");
 }
 
+#test
 fn test_hex_distance_metric() {
   assert(hex_grid::hex_distance(0, 0, 0, 0) == 0, "identity");
   assert(hex_grid::hex_distance(2, 3, 2, 3) == 0, "identity 2");
@@ -54,6 +58,7 @@ fn test_hex_distance_metric() {
   assert(a == b, "symmetric");
 }
 
+#test
 fn test_hex_canon_edge_shared() {
   // an edge seen from both sides canonicalizes to the same id
   (q1, r1, e1) = hex_grid::hex_canon_edge(5, 5, 0);
@@ -63,6 +68,7 @@ fn test_hex_canon_edge_shared() {
   assert(q1 == q2 && r1 == r2 && e1 == e2, "shared edge canonicalizes identically");
 }
 
+#test
 fn test_hex_corners_hexagon() {
   // 6 corners, all at HEX_SIZE from the centre
   ok = true;
@@ -77,6 +83,7 @@ fn test_hex_corners_hexagon() {
   assert(ok, "corners lie on the circumradius");
 }
 
+#test
 fn test_cell_roundtrip() {
   ok = true;
   for r in 0..6 {
@@ -89,6 +96,7 @@ fn test_cell_roundtrip() {
   assert(ok, "cell_to_px / px_to_cell round-trip = identity");
 }
 
+#test
 fn test_cell_neighbor_dir_inverse() {
   ok = true;
   for d in 0..4 {
@@ -98,6 +106,7 @@ fn test_cell_neighbor_dir_inverse() {
   assert(ok, "cell_neighbor_dir inverts cell_neighbor");
 }
 
+#test
 fn test_cell_canon_edge_shared() {
   (q1, r1, e1) = hex_grid::cell_canon_edge(2, 2, 1);
   (nq, nr) = hex_grid::cell_neighbor(2, 2, 1);

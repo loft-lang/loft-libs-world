@@ -50,6 +50,7 @@ fn load() -> vector<Row> {
 // The fixture has to actually be there and actually have rows. A loader that
 // silently returned nothing would make every assertion below vacuously true —
 // the sweep would pass while measuring no cells at all.
+#test
 fn test_the_fixture_is_present_and_covers_both_signs() {
   rows = load();
   assert(len(rows) == 63, "fixture has {len(rows)} rows, want 63 — has it been regenerated?");
@@ -66,6 +67,7 @@ fn test_the_fixture_is_present_and_covers_both_signs() {
 // The lattice claim, exactly: every sampled cell lands on the integer point the
 // fixture names. This is what the JavaScript side asserts too, against the same
 // bytes.
+#test
 fn test_every_fixture_cell_lands_on_its_integer_lattice_point() {
   for r in load() {
     k = 2 * r.rw_col + (r.rw_row & 1);
@@ -81,6 +83,7 @@ fn test_every_fixture_cell_lands_on_its_integer_lattice_point() {
 // reach it and not just the formula restated beside it. The tolerance is honest
 // here: the claim is that the published position is the lattice point times the
 // scale, and the two sides multiply in a different order.
+#test
 fn test_hex_to_px_agrees_with_the_fixture_lattice() {
   for r in load() {
     (x, y) = hex_to_px(r.rw_col, r.rw_row);
@@ -96,6 +99,7 @@ fn test_hex_to_px_agrees_with_the_fixture_lattice() {
 // ⚠ THE CASE THE OTHER IMPLEMENTATION GOT WRONG. Stated on its own rather than
 // left inside the sweep, because this is the specific bug the fixture was built
 // to catch, and a reader should be able to find it by name.
+#test
 fn test_odd_negative_rows_are_shifted_like_odd_positive_ones() {
   for i in 0..4 {
     odd_neg = 0 - (2 * i + 1);

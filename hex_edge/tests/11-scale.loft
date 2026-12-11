@@ -23,6 +23,7 @@ fn worst(a: const Quads, b: const Quads, s: float) -> float {
 // facing up.  Convex, it is a fan from its first corner: 46 triangles, two to a quad, 23 quads.  At
 // 1/100 of its size a side is 2 · 0.0018 · sin 3.75° = 0.000235 and a corner turns 7.5°: the turn's
 // cross product, 0.000235² · sin 7.5° = 7.2e-9, is far under any fixed "none" of 1e-7, yet a corner.
+#test
 fn test_a_circle_drawn_small_keeps_every_corner() {
   for s in [1.0, 0.01] {
     q = quads_new();
@@ -53,6 +54,7 @@ fn test_a_circle_drawn_small_keeps_every_corner() {
 // `NEAR` (2 mm for a square metre).  Composed, those two faces go: 18 - 2 = 16 faces.  At 1/100 of
 // the size the gap is 0.1 mm, under a fixed 2 mm, yet five times `NEAR` of faces 1 cm square: the
 // same one pair, the same 16 faces, scaled.
+#test
 fn test_boxes_drawn_small_compose_as_they_do_at_full_size() {
   outs: vector<Quads> = [];
   for s in [1.0, 0.01] {

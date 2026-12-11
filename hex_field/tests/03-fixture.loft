@@ -12,6 +12,7 @@ use hex_field::*;
 // not the package root — a doubled `tests/` is the classic way to get this wrong.
 const FIXTURE = "fixtures/canonical.hxf";
 
+#test
 fn test_canonical_fixture_loads() {
   d = doc_read(FIXTURE);
   assert(d.doc_code == HXF_OK, "the committed fixture no longer loads: code {d.doc_code}");
@@ -24,6 +25,7 @@ fn test_canonical_fixture_loads() {
   assert(d.doc_has_l, "labels section lost");
 }
 
+#test
 fn test_canonical_fixture_values_survive() {
   d = doc_read(FIXTURE);
   assert(d.doc_code == HXF_OK, "fixture refused {d.doc_code}");
@@ -38,6 +40,7 @@ fn test_canonical_fixture_values_survive() {
 
 // Read it, write it back, and the bytes must match the committed file.  This is
 // what stops a writer from drifting while its own reader drifts with it.
+#test
 fn test_rewriting_the_fixture_reproduces_it() {
   d = doc_read(FIXTURE);
   assert(d.doc_code == HXF_OK, "fixture refused {d.doc_code}");

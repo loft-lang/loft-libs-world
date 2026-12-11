@@ -39,6 +39,7 @@ fn about(ab_a: float, ab_b: float) -> boolean {
 // stays plausible for a long time.  `px_to_hex` is the function that does the
 // conversion for you; reach for `hex_round` only if you are converting axial
 // coordinates you already hold.
+#test
 fn test_hex_round_answers_axial_not_offset() {
   // The centre of the hex at OFFSET (0, 3).  Row 3 is odd, so it is shifted
   // half a hex east: x = SQRT3/2, y = 1.5 * 3.
@@ -75,6 +76,7 @@ fn test_hex_round_answers_axial_not_offset() {
 // a hardcoded six-entry delta table — is correct on every even row and wrong on
 // every odd one, and the failure is not a crash or an out-of-range cell: it
 // hands back a DIFFERENT NEIGHBOUR of the same hex, one direction over.
+#test
 fn test_neighbor_deltas_depend_on_row_parity() {
   // Direction 1 is SE.  From an even row it is (q, r-1) …
   (ea, eb) = hex_grid::hex_neighbor(4, 4, 1);
@@ -112,6 +114,7 @@ fn test_neighbor_deltas_depend_on_row_parity() {
 // `hex_place`'s @HXP-001 is the same question one level UP — one seam between
 // two adjacent STENCILS — and there the answer is that it should not be stored
 // at all: cut the union once and the seam is interior, so nobody owns it.
+#test
 fn test_one_wall_has_exactly_one_canonical_slot() {
   // Direction 4 (NW) from (5,5) is stored on the NEIGHBOUR, as its edge 1.
   (cq, cr, ce) = hex_grid::hex_canon_edge(5, 5, 4);
@@ -159,6 +162,7 @@ fn raw_key(rk_q: integer, rk_r: integer, rk_dir: integer) -> text {
 // raise world y.  So a structure laid out in cell coordinates and placed on the
 // hex world with the same mental picture comes out MIRRORED vertically, and
 // every individual call was right.
+#test
 fn test_the_two_families_disagree_on_which_way_r_goes() {
   // Identical arithmetic, opposite compass.
   (hq, hr) = hex_grid::hex_neighbor(4, 4, 5);
@@ -191,6 +195,7 @@ fn test_the_two_families_disagree_on_which_way_r_goes() {
 // offers only four orthogonal directions, so no single step gets you there.  A
 // caller who writes `cell_distance(a, b) == 1` as an adjacency test silently
 // admits diagonals, which is how a wall gets walked around through its corner.
+#test
 fn test_distance_one_is_not_adjacency_for_cells() {
   assert(hex_grid::cell_distance(0, 0, 1, 1) == 1, "Chebyshev: a diagonal is 1 away");
   assert(hex_grid::cell_neighbor_dir(0, 0, 1, 1) == -1, "…and is not a neighbour");
@@ -220,6 +225,7 @@ fn cell_adjacent(ca_q1: integer, ca_r1: integer, ca_q2: integer, ca_r2: integer)
 // hands back an edge index of -1, which then indexes a wall table.  Check the
 // answer before you spend it — the check is one comparison and there is no
 // null to remind you.
+#test
 fn test_minus_one_is_not_null_and_it_indexes() {
   bad = hex_grid::hex_neighbor_dir(0, 0, 5, 5);
   assert(bad == -1, "distant hexes have no direction between them");

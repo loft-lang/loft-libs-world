@@ -22,6 +22,7 @@ fn main() {
   assert(fabs2(x) < 0.0001 && y > 0.9999, "a quarter turn takes (1,0) to (0,1)");
 }
 
+#test
 fn test_a_pose_is_a_pure_function_of_the_joint_value() {
   // I6: two paths to the same value give a byte-identical pose. pose_of reads no history.
   (ax, ay) = pose_of(0.37, 1.4, -0.6);
@@ -31,6 +32,7 @@ fn test_a_pose_is_a_pure_function_of_the_joint_value() {
   assert(ax == bx && ay == by, "the pose is byte-identical across two paths to the value");
 }
 
+#test
 fn test_a_wheel_rolls_without_slip() {
   // The value is derived from travel, so skid = |r*theta - travel| is machine-eps.
   r = 2.5;
@@ -47,6 +49,7 @@ fn test_a_wheel_rolls_without_slip() {
   assert(off > 1.0, "an off-travel spin skids");
 }
 
+#test
 fn test_a_joint_refuses_out_of_range_with_an_offer() {
   // K-FIT: a joint value is ordinal, so a refusal offers the nearest admissible.
   h = joint_new(0.0, -0.25, 0.25);
@@ -56,6 +59,7 @@ fn test_a_joint_refuses_out_of_range_with_an_offer() {
   assert(joint_fits(h, joint_offer(h, 0.9)), "and the offer is itself admissible");
 }
 
+#test
 fn test_a_rig_round_trips_as_canonical_text() {
   r = rig_new();
   r = rig_bone(r, -1, 0.0, 0.0, 1.5, -0.5, 0.5);
@@ -70,6 +74,7 @@ fn test_a_rig_round_trips_as_canonical_text() {
   assert(rig_count(rig_read(bad)) == 0, "a malformed rig is refused");
 }
 
+#test
 fn test_a_bone_proxy_contains_its_shape() {
   // I4: the derived OBB proxy contains the bone's capsule; a shape point outside it would be a
   // missed overlap.

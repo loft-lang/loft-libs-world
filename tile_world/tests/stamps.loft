@@ -40,6 +40,7 @@ fn show(cells: const vector<(integer, integer)>) -> text {
   t
 }
 
+#test
 fn test_region_floor_round_wall() {
   assert(len(tile_world::region(room(), 0, 0, 0, 100)) == 13, "the floor round the wall");
 }
@@ -47,6 +48,7 @@ fn test_region_floor_round_wall() {
 // Breadth first from (0, 0), east before west before south before north: (1, 0) and (0, 1)
 // come next.  The whole floor is 15 cells less the two walls: 13.  The wall's region is its
 // own two cells.
+#test
 fn test_a_region_is_the_connected_same_terrain() {
   w = room();
   assert(show(tile_world::region(w, 0, 0, 0, 3)) == "0,0 1,0 0,1 ", "the first three: {show(tile_world::region(w, 0, 0, 0, 3))}");
@@ -58,6 +60,7 @@ fn test_a_region_is_the_connected_same_terrain() {
 // A fence edge west of (3, 2) cuts the only way east: the west part (6) and (2, 2) — 7.  A
 // different tile is a different terrain: (0, 1) with tile 7 is left out, and with it nothing
 // else, since (0, 2) and (1, 1) still connect the rest — 6.
+#test
 fn test_edges_and_tiles_bound_a_region() {
   w = room();
   tile_world::set_edge(w, 3, 2, 0, tile_world::WEST, FENCE);
@@ -67,6 +70,7 @@ fn test_edges_and_tiles_bound_a_region() {
 }
 
 // An unset layer with a ground has no end: the limit is the answer.
+#test
 fn test_a_ground_region_stops_at_the_limit() {
   w = tile_world::world();
   kinds(w);
@@ -77,6 +81,7 @@ fn test_a_ground_region_stops_at_the_limit() {
 // The room's corner x 0..1, y 0..1, with a rise 2 at (0, 0), a box at (1, 1) and a fence west
 // of (1, 0), stamped at (10, 10, 0) into an empty world: the four cells, the rise, the box and
 // the fence come along; (12, 10), outside the stamp, stays unset.
+#test
 fn test_a_stamp_is_copied_and_pasted() {
   w = room();
   tile_world::set_rise(w, 0, 0, 0, 2);
@@ -97,6 +102,7 @@ fn test_a_stamp_is_copied_and_pasted() {
 // Pasting over a stack replaces it: a lamp at (11, 11) under the stamp's box leaves the box
 // alone, and a lamp under a stamp cell with no stack (10, 11) is gone.  A cell the stamp left
 // unset keeps what was there: (2, 0) of a stamp of x 2..2 copied from an unset world.
+#test
 fn test_a_paste_replaces_what_it_covers() {
   w = room();
   tile_world::place(w, 1, 1, 0, BOX);
@@ -154,6 +160,7 @@ fn fences(w: const tile_world::World) -> integer {
 //     .       slant now looking south-east; (0, 1) -> (0, 0); (2, 1) -> (0, 2) with the box; the
 //   . #       lamp's unset cell (1, 1) -> (0, 1).  The fence north of (1, 0) is east of (1, 1);
 //             the fence west of (0, 1) is north of (0, 0).
+#test
 fn test_a_stamp_turned_a_quarter() {
   s = part();
   assert(tile_world::stamp_box(s) == (0, 0, 2, 1), "its box");
@@ -174,6 +181,7 @@ fn test_a_stamp_turned_a_quarter() {
 // Mirrored east to west, cell (x, y) lands on (2 - x, y): the wall on (0, 0), its slant looking
 // north-west; the fence north of (1, 0) stays; the fence west of (0, 1) is east of (2, 1).
 // Mirrored and then turned a quarter, (x, y) lands on (1 - y, 2 - x).
+#test
 fn test_a_stamp_mirrored() {
   s = part();
   f = tile_world::turned(s, 0, true);
@@ -208,6 +216,7 @@ fn alike(a: const tile_world::World, b: const tile_world::World) -> boolean {
 // Eight ways and no more: four quarters bring a stamp back, so do two mirrors, a quarter after a
 // quarter is a half turn, and a mirror then a quarter is three quarters then a mirror.  With a
 // ceiling lowered on one cell, to go round with the rest.
+#test
 fn test_the_eight_ways_a_stamp_lies() {
   s = part();
   tile_world::set_ceiling(s, 0, 1, 0, 3);
@@ -229,6 +238,7 @@ fn test_the_eight_ways_a_stamp_lies() {
 //   - the fences it holds are added; the fence east of (10, 10), which it does not hold, STAYS.
 // Pasted, the same stamp replaces each cell it holds anything at, whole: that fence is gone.
 // @TLW-002 — lay writes only set cells and edges, while paste replaces each touched cell whole.
+#test
 fn test_a_stamp_laid_adds_and_never_removes() {
   s = part();
   for way in 0..2 {

@@ -13,6 +13,7 @@ fn main() {
   assert(len(f.fm_len) == 3, "a triangle has three sides");
 }
 
+#test
 fn test_a_closed_form_is_admissible_and_fills() {
   f = form_new(0, [1, 1, 1], [4, 4, 4]);
   assert(form_admissible(f), "the equilateral triangle is admissible");
@@ -21,6 +22,7 @@ fn test_a_closed_form_is_admissible_and_fills() {
   assert(n == 3, "the len-1 triangle fills 3 cells, got {n}");
 }
 
+#test
 fn test_the_text_round_trips_byte_for_byte() {
   f = form_new(0, [1, 2, 1, 2], [3, 3, 3, 3]);
   t = form_write(f, "house");
@@ -29,6 +31,7 @@ fn test_the_text_round_trips_byte_for_byte() {
   assert(form_write(g, "house") == t, "and the bytes match exactly");
 }
 
+#test
 fn test_the_canonical_text_is_start_corner_invariant() {
   // The same cycle written from its three corners collapses to one canonical text -- this is
   // what makes a project file diffable: two authors of the same shape produce the same bytes.
@@ -45,6 +48,7 @@ fn test_the_canonical_text_is_start_corner_invariant() {
   assert(len(ce.fm_len) == 0 && ce.fm_h0 == 3, "empty form comes back unchanged");
 }
 
+#test
 fn test_a_non_closing_walk_is_refused() {
   // turns that do not sum to a full revolution do not close -- and an open walk is not a form.
   f = form_new(0, [1, 1, 1], [4, 4, 5]);
@@ -53,6 +57,7 @@ fn test_a_non_closing_walk_is_refused() {
 
 // The dot product of two doubled vectors, exact: a vector with itself is `vec_n2_4`, a step and
 // its perpendicular give 0, and two headings three steps apart are at a right angle.
+#test
 fn test_the_dot_product_is_exact() {
   for h in 0..HEAD_N {
     a = head_step(h);
@@ -67,6 +72,7 @@ fn test_the_dot_product_is_exact() {
 
 // The sign of a + b*sqrt(3) against the float it stands for, and where a float could not say:
 // 7 - 4*sqrt(3) is 0.0718 (49 against 48), 26 - 15*sqrt(3) is 0.019 (676 against 675).
+#test
 fn test_the_sign_of_a_plus_b_root3() {
   assert(sign_root3(0, 0) == 0, "0 is 0");
   assert(sign_root3(7, -4) == 1 && sign_root3(-7, 4) == -1, "7 - 4*sqrt(3) > 0");

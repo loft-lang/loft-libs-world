@@ -43,6 +43,7 @@ fn box3(off: integer) -> HexSet {
 // ONE wall between two hexes must resolve to one stored slot, or it becomes two
 // half-walls that disagree.  Here it is one seam between two STENCILS, and the
 // answer is that it should not be stored at all.
+#test
 fn test_the_shared_edge_belongs_to_nobody_if_you_cut_once() {
   a = box3(0);                    // cells q 0..2
   b = box3(3);                    // cells q 3..5 — adjacent, not overlapping
@@ -76,6 +77,7 @@ fn test_the_shared_edge_belongs_to_nobody_if_you_cut_once() {
 // build this and is indistinguishable from correct on ONE stencil.  It only
 // diverges on two, and then only sometimes, which is the worst way for a bug
 // to present.
+#test
 fn test_swapping_the_two_stencils_changes_nothing() {
   c = box3(0);                    // q 0..2
   d = box3(2);                    // q 2..4 — the q=2 column is in BOTH
@@ -109,6 +111,7 @@ fn test_swapping_the_two_stencils_changes_nothing() {
 // A LEVEL IS NOT A HEIGHT.  It is a discrete sheet index; the actual z comes
 // from the height slot (@HXP-004).  Two things can share a z on different
 // levels, or sit at different z on the same one.
+#test
 fn test_two_levels_never_contend_however_much_they_overlap() {
   c = box3(0);                    // q 0..2
   d = box3(2);                    // q 2..4 — overlaps c at q=2
@@ -140,6 +143,7 @@ fn test_two_levels_never_contend_however_much_they_overlap() {
 // three by three cells in all three cases.  Read `seat_residual` and show it —
 // it is the cut and fill the placement owes, and swallowing it is the one thing
 // this design refuses to do for you.
+#test
 fn test_seating_moves_the_height_never_the_footprint() {
   a = box3(0);
   terr = heights_new(-10, -10, 21, 21);
@@ -176,6 +180,7 @@ fn test_seating_moves_the_height_never_the_footprint() {
 //
 // So: never compare cross-frame coordinates with `==`, and never take a
 // tolerance from a measurement made next to the origin.
+#test
 fn test_one_sample_of_the_seam_error_is_not_a_bound() {
   g = pose_new(0.8660254037844386, 0.5, 3.0, 4.0);     // a 30-degree pose
   // Where a `float` is a single (a 32-bit program) it holds about seven digits, and the seam
@@ -213,6 +218,7 @@ fn test_one_sample_of_the_seam_error_is_not_a_bound() {
 // replay diverge. Its no-owner answer is **-1**, and -1 is a sentinel, not an
 // id: in loft a negative index reads from the END of a vector rather than
 // failing, so handing it on unchecked finds a frame, just not the right one.
+#test
 fn test_arbitration_prefers_solid_and_names_an_owner_intrinsically() {
   assert(arb_solid(true, false), "solid over gap is solid");
   assert(arb_solid(false, true), "and so is gap over solid — it is symmetric");

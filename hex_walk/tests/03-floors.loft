@@ -53,6 +53,7 @@ fn same(a: const vector<float>, b: const vector<float>) -> boolean {
 // Over the platform: the ground, its top and the deck — not its underside at 0.2.  On the ramp at
 // y = 1: the ground and 0.57735.  On the steep slope: the ground alone.  On the wall's line: the ground
 // alone (an upright face is no floor).  In the sliver's middle: the ground alone.  Off everything: none.  The same on a grid of 1 m cells as of 4.
+#test
 fn test_the_floors_are_the_faces_facing_up() {
   for cell in [1.0, 4.0] {
     fl = walk_floors(fixture(), 0, cell);
@@ -69,6 +70,7 @@ fn test_the_floors_are_the_faces_facing_up() {
 // under the feet (twice) — at y = 5, off the platform, whose edge at x = 4 is as near.  0.05 past the
 // deck's east edge, at x = 6.05, it is not.  Kept with a seam of 0.004 of its own (a world drawn at a
 // fifth of the size walks with a fifth of the seam), x = 4.005 is 0.005 off both halves: no deck there.
+#test
 fn test_two_faces_a_hair_apart_are_one_floor() {
   fl = walk_floors(fixture(), 0, 1.0);
   assert(same(floor_heights(fl, 4.005, 5.0), [0.0, 3.0, 3.0]), "the seam: {floor_heights(fl, 4.005, 5.0)}");
@@ -81,6 +83,7 @@ fn test_two_faces_a_hair_apart_are_one_floor() {
 // platform again (the deck is 2 over).  At -5 nothing is within a step: the lowest, the ground.  On the
 // ramp at y = 1 with feet at 0.3: 0.57735.  A height in `more` (a stair's slope, 0.3) is a floor like
 // the drawn ones.  Off everything, the feet stay where they were.
+#test
 fn test_the_highest_a_step_reaches_else_the_lowest() {
   w = walker_new();
   fl = walk_floors(fixture(), 0, 1.0);

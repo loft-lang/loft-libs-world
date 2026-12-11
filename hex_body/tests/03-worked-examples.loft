@@ -73,6 +73,7 @@ fn main() {
 // call count, no previous value.  That is what makes a pose replayable, and it
 // is the scope boundary the package draws — it answers where a part is NOW,
 // never what it will do next.
+#test
 fn test_a_body_is_a_rig_and_the_pose_is_computed() {
   r = arm();
   straight = [0.0, 0.0];
@@ -105,6 +106,7 @@ fn test_a_body_is_a_rig_and_the_pose_is_computed() {
 // are TURNS, so 9.0 is nine revolutions — outside every limit in this rig, and
 // its pose is indistinguishable from the neutral one.  A pose cannot tell you
 // its values were wrong.
+#test
 fn test_the_values_vector_is_positional_and_unchecked() {
   r = arm();
   empty: vector<float> = [];
@@ -135,6 +137,7 @@ fn test_the_values_vector_is_positional_and_unchecked() {
 //
 // The numbers are identical either way, which is what makes the choice purely
 // about cost: `rig_world_seg3` is itself exactly two points of that frame.
+#test
 fn test_hold_the_frame_not_the_walk() {
   r = arm();
   r = rig_bone3(r, 1, 2.0, 0.0, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0 - 1.0, 1.0);
@@ -172,6 +175,7 @@ fn test_hold_the_frame_not_the_walk() {
 // IDENTITY — the bone simply does not turn, whatever its value — and
 // `rig_admissible` refuses the rig.  It is NOT quietly read as `+z`: a rig
 // whose axis nobody wrote is refused loudly, the same way a malformed text is.
+#test
 fn test_the_axis_is_as_given_and_an_absent_one_is_refused() {
   unit = rig_new();
   unit = rig_bone3(unit, -1, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0 - 1.0, 1.0);
@@ -208,6 +212,7 @@ fn test_the_axis_is_as_given_and_an_absent_one_is_refused() {
 // So `rig_planar` is not a curiosity: it is the precondition of the entire 2-D
 // half of this library, and a caller with a spatial rig must use
 // `rig_world_seg3` / `rig_world_frame3` and derive its own proxy.
+#test
 fn test_the_two_dimensional_path_is_planar_only() {
   r = spatial_arm();
   assert(rig_admissible(r), "the spatial arm is a perfectly admissible rig");
@@ -256,6 +261,7 @@ fn test_the_two_dimensional_path_is_planar_only() {
 // overlap — and the price of it is overshoot, which is bounded and worth
 // knowing exactly: `w * (sqrt(2) - 1)` at the four corners, and nothing
 // anywhere else.
+#test
 fn test_a_proxy_contains_its_shape_with_a_stated_overshoot() {
   r = arm();
   vals = [0.0, 0.0];
@@ -300,6 +306,7 @@ fn test_a_proxy_contains_its_shape_with_a_stated_overshoot() {
 // The contrast is the whole point, and it grows with the journey: adding a
 // per-step increment instead drifts, and by 20000 steps it is thousands of
 // times further off than the derived value ever gets.
+#test
 fn test_a_wheel_rolls_by_construction_not_by_tuning() {
   radius = 2.5;
   step = 0.37;
@@ -336,6 +343,7 @@ fn test_a_wheel_rolls_by_construction_not_by_tuning() {
 // unchanged; a spatial bone writes `bone3`, so a reader that predates the third
 // dimension REFUSES the rig instead of silently reading its planar projection —
 // which is the same choice as refusing an absent axis rather than assuming one.
+#test
 fn test_index_order_is_the_labelling_and_a_spatial_bone_says_so() {
   p = rig_new();
   p = rig_bone(p, -1, 0.0, 0.0, 1.5, 0.0 - 0.5, 0.5);

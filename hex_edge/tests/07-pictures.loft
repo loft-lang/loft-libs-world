@@ -22,6 +22,7 @@ fn pics(q: const Quads, k: integer) -> text {
   s
 }
 
+#test
 fn test_a_wall_s_picture_is_in_metres_along_it_and_up() {
   q = quads_new();
   // a wall on the line y = 0 from x 2 to 4, 3 high, facing south: seen from the south, across runs
@@ -39,6 +40,7 @@ fn test_a_wall_s_picture_is_in_metres_along_it_and_up() {
   }
 }
 
+#test
 fn test_a_level_and_a_sloping_face_s_picture() {
   q = quads_new();
   // a floor facing up: across x, up y; a ceiling facing down: across x, up -y (seen from below)
@@ -75,6 +77,7 @@ fn test_a_level_and_a_sloping_face_s_picture() {
   }
 }
 
+#test
 fn test_a_floor_cut_into_pieces_keeps_one_picture() {
   q = quads_new();
   // a floor 4 by 2 at z 0, facing up, and under it a post's top, facing down, from (1, 0.5) to
@@ -96,6 +99,7 @@ fn test_a_floor_cut_into_pieces_keeps_one_picture() {
   assert(pieces > 1, "the floor is cut into pieces: {pieces}");
 }
 
+#test
 fn test_a_piece_s_own_picture_stays_on_it_through_composing() {
   // two slices of a leaf side by side, 0.1 thick on the line y 0 .. 0.1: x 0 .. 1 up to 2, x 1 .. 2
   // up to 2.5; one picture laid over both, its corner at the origin, 2 wide along x and 2.5 high

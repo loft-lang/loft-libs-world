@@ -24,12 +24,14 @@ fn plane(a: float, b: float, c: float) -> Ground {
   g
 }
 
+#test
 fn test_flat_ground_points_straight_up() {
   g = plane(0.0, 0.0, 2.0);
   n = ground_normal_at(g, 0.3, -0.4);
   assert(near(n.0, 0.0) && near(n.1, 0.0) && near(n.2, 1.0), "flat: (0, 0, 1), got ({n.0}, {n.1}, {n.2})");
 }
 
+#test
 fn test_a_slope_points_away_from_its_rise() {
   // rising 0.5 a metre east: the normal (-0.5, 0, 1) / sqrt(1.25), leaning west
   g = plane(0.5, 0.0, 0.0);
@@ -45,6 +47,7 @@ fn test_a_slope_points_away_from_its_rise() {
   assert(near(n.0, (-0.5 / m)!) && near(n.1, (-0.25 / m)!) && near(n.2, (1.0 / m)!), "north-east slope: got ({n.0}, {n.1}, {n.2})");
 }
 
+#test
 fn test_two_fans_meeting_take_one_normal_where_they_meet() {
   // a hill made of cells: a point on the edge between two cells has one normal, whichever cell
   // asks (it is asked of the ground, not of a face) — the light runs on across the edge

@@ -20,12 +20,14 @@ fn room() -> tile_world::World {
   w
 }
 
+#test
 fn test_no_slant_to_start_with() {
   w = room();
   assert(tile_world::slant(w, -1, -1, 0) == 0, "no slant to start with");
 }
 
 // Each of the four ways reads back; 0 takes it away; a value outside the four is none.
+#test
 fn test_a_slant_reads_back() {
   w = room();
   tile_world::set_slant(w, -1, -1, 0, tile_world::SOUTH_EAST);
@@ -46,6 +48,7 @@ fn test_a_slant_reads_back() {
 
 // The slant shares the cell's word with its north and west edges and its rise: setting any one
 // keeps the other three.
+#test
 fn test_a_slant_keeps_the_edges_and_the_rise() {
   w = room();
   tile_world::set_edge(w, 2, 0, 0, tile_world::NORTH, E_DOOR);
@@ -65,6 +68,7 @@ fn test_a_slant_keeps_the_edges_and_the_rise() {
 
 // A slanted wall is a wall: not walked into, opaque; a slanted floor is still walked on.  A path
 // round a slanted corner takes the same steps as round a whole one.
+#test
 fn test_a_slanted_cell_is_its_kind() {
   w = room();
   tile_world::set_slant(w, 2, -1, 0, tile_world::SOUTH_EAST);
@@ -83,6 +87,7 @@ fn test_a_slanted_cell_is_its_kind() {
 }
 
 // The slant goes with the cell when the terrain changes, and with a stamp.
+#test
 fn test_a_slant_is_kept_and_stamped() {
   w = room();
   tile_world::set_slant(w, 0, -1, 0, tile_world::SOUTH_WEST);
