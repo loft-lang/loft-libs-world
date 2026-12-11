@@ -30,6 +30,7 @@ fn x_span(q: const hex_edge::Quads) -> (float, float) {
   (lo, hi)
 }
 
+#test
 fn test_a_level_one_is_posts_rails_and_balusters_with_gaps() {
   // posts 0.07 square at both ends (x -0.035 .. 0.035 and 0.965 .. 1.035); between them 0.93 open:
   // round(0.93 / 0.12) = 8 balusters, their middles 0.11625 apart from 0.093125; with the two rails
@@ -60,6 +61,7 @@ fn test_a_level_one_is_posts_rails_and_balusters_with_gaps() {
   assert(gap > 0.07 && gap < 0.1, "a gap of 0.07625: {gap}");
 }
 
+#test
 fn test_its_posts_stand_where_it_is_asked() {
   // no posts: 1.0 open, 8 balusters, 10 boxes from x 0 to 1; a post at its start or its end: 0.965
   // open, still 8, 11 boxes, reaching 0.035 past that end
@@ -74,6 +76,7 @@ fn test_its_posts_stand_where_it_is_asked() {
   assert(last.qd_n == 66 && near(c.0, 0.0) && near(c.1, 1.035), "a post at its end: {last.qd_n}, {c.0} .. {c.1}");
 }
 
+#test
 fn test_a_raked_one_has_nothing_over_its_top_line() {
   // along +x from (0, 0) to (2, 0), its foot from 1 down to 0 and its top from 2 down to 1: every
   // corner between the foot's line and the top's, z = 1 - x / 2 and 2 - x / 2 where it stands; the
@@ -93,6 +96,7 @@ fn test_a_raked_one_has_nothing_over_its_top_line() {
          "its line (0, 0) .. (2, 0), 0 .. 2: ({g.gd_ax}, {g.gd_ay}) .. ({g.gd_bx}, {g.gd_by}), {g.gd_z0} .. {g.gd_z1}");
 }
 
+#test
 fn test_one_without_length_adds_nothing() {
   q = hex_edge::quads_new();
   g = balustrade_quads(q, (1.0, 1.0, 0.0, 1.0), (1.0, 1.0, 0.0, 1.0), 8);

@@ -34,6 +34,7 @@ fn plan_area(q: const hex_edge::Quads, k: integer) -> float {
   if a < 0.0 { -0.5 * a } else { 0.5 * a }
 }
 
+#test
 fn test_the_outline_is_the_walls_outer_face_their_thickness_inside() {
   // corner 0, where the west wall meets the south one: outside (0, 0), inside (0.2, 0.2), their
   // middles (0.1, 0.1); the west wall's normal west; the same either way round
@@ -55,6 +56,7 @@ fn test_the_outline_is_the_walls_outer_face_their_thickness_inside() {
   assert(at(sh.sh_normal[0]!, -1.0, 0.0), "wall 0 faces west");
 }
 
+#test
 fn test_a_box_of_cells_shell_is_its_outline_at_the_unit_asked() {
   // a box of cells (hex_form's plan 5 by 4, as tests/01 has it): its outline four walls square to
   // each other (@FR-HW-Clear), so its shell four walls; at a unit twice as long every outer corner
@@ -81,6 +83,7 @@ fn test_a_box_of_cells_shell_is_its_outline_at_the_unit_asked() {
   }
 }
 
+#test
 fn test_a_wall_is_drawn_between_its_mitres_its_inside_face_its_own() {
   // the west wall from 0 to 2.5: its outer face at x 0 from y 0 to 3, its inner face at x 0.2 from
   // 0.2 to 2.8 — of the inside's material 9, the rest 1
@@ -101,6 +104,7 @@ fn test_a_wall_is_drawn_between_its_mitres_its_inside_face_its_own() {
   assert(outer && inner, "outer face 0 .. 3 of 1, inner 0.2 .. 2.8 of 9");
 }
 
+#test
 fn test_a_wall_s_top_follows_the_roof_over_it() {
   // a ridge east-west through y 1.5, past both ends, peak 4, slope 1: along the west wall's outer
   // face (x 0) the roof is 2.5 at y 0 and 3, 4.0 at y 1.5 — three pairs, 3 apart along the wall
@@ -114,6 +118,7 @@ fn test_a_wall_s_top_follows_the_roof_over_it() {
   assert(near((tops[4] ?? 0.0) - (tops[0] ?? 0.0), 3.0) && (tops[2] ?? 0.0) > (tops[0] ?? 0.0), "in order, 3 along");
 }
 
+#test
 fn test_a_floor_is_a_slab_less_its_hole() {
   // over the walls' middles (0.1 .. 3.9 by 0.1 .. 2.9: 10.64) less a hole 1 x 1 at its height: its
   // top 9.64 of material 7, its underside 9.64 of 8 at -0.2, its edges round the outline (13.2 long)

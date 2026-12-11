@@ -36,6 +36,7 @@ fn patch() -> HexSet { hexset_chunk(0 - 12, 0 - 12, 25, 25) }
 // the round-trip gate is a byte `diff`: a project file is diffable, and an undo
 // history is exact, only because one model has exactly one spelling.  If you
 // are generating this text from somewhere else, generate THESE bytes.
+#test
 fn test_the_text_is_a_fixed_layout_byte_for_byte() {
   f = form_new(0, [1, 1, 1], [4, 4, 4]);          // the unit equilateral triangle
   t = form_write(f, "tri");
@@ -63,6 +64,7 @@ fn test_the_text_is_a_fixed_layout_byte_for_byte() {
 // most editors, and a length that is not a number is a typo — and neither is
 // repaired.  Repairing them is what would break the byte diff, so a text this
 // library cannot write is a text it will not read.
+#test
 fn test_a_refusal_is_a_zero_sided_form_not_an_error() {
   good = "stencil tri h0 0\nside 0 len 1 turn 4\nside 1 len 1 turn 4\nside 2 len 1 turn 4";
   assert(form_sides(form_read(good)) == 3, "the canonical text reads three sides");
@@ -95,6 +97,7 @@ fn test_a_refusal_is_a_zero_sided_form_not_an_error() {
 // the name you get out is the name you last wrote in.  The trap is the space —
 // `form_write` will happily emit `stencil my house h0 0`, and nothing will read
 // it back, because the layout puts `h0` in the third field.
+#test
 fn test_the_name_is_written_beside_the_model_not_into_it() {
   f = form_new(0, [1, 1, 1], [4, 4, 4]);
   t = form_write(f, "house");
@@ -119,6 +122,7 @@ fn test_the_name_is_written_beside_the_model_not_into_it() {
 // lexicographically smallest `(turns, lens, h0)` — so `form_canon_text` is what
 // two authors of one shape both produce.  `form_write` is NOT that: it writes
 // the spelling you happen to hold.
+#test
 fn test_one_shape_has_one_canonical_text_from_any_corner() {
   // A 2x3 rhombus, walked from corner 0 and from corner 1.  Corner 1 rotates
   // both lists left by one AND advances h0 by the turn that was skipped (4).
@@ -156,6 +160,7 @@ fn test_one_shape_has_one_canonical_text_from_any_corner() {
 //
 // This is the reason to call `form_admissible` and not `form_closes`: the fill
 // will not tell you, because the two spellings ARE the same region.
+#test
 fn test_a_turn_of_zero_is_a_respelling_not_a_corner() {
   reduced   = form_new(0, [2, 2, 2], [4, 4, 4]);            // side-2 triangle, 3 corners
   unreduced = form_new(0, [1, 1, 2, 2], [0, 4, 4, 4]);      // its first side, walked in two
@@ -182,6 +187,7 @@ fn test_a_turn_of_zero_is_a_respelling_not_a_corner() {
 // The asymmetry is worth seeing once: the last turn happens AFTER the last
 // side, so it cannot move the endpoint.  Get it wrong and the walk still ends
 // where it started.
+#test
 fn test_closing_is_two_conditions_neither_implying_the_other() {
   // A wrong final turn: the endpoint is perfect, the revolution is not.
   bad_turn = form_new(0, [2, 2, 2], [4, 4, 5]);
@@ -209,6 +215,7 @@ fn test_closing_is_two_conditions_neither_implying_the_other() {
 // The library hands you that ratio as an INTEGER instead: `head_n2_4` is four
 // times the squared world length, which is 12 for an edge step and 36 for a
 // vertex one — exactly three times, with no rounding anywhere.
+#test
 fn test_a_length_is_a_step_count_not_a_distance() {
   assert(head_n2_4(0) == 12, "an edge step: 4 * len^2 = 12");
   assert(head_n2_4(1) == 36, "a vertex step: 4 * len^2 = 36");

@@ -19,6 +19,7 @@ fn main() {
   assert(hexset_count(a) == 9, "a 3x3 block has 9 cells");
 }
 
+#test
 fn test_a_pose_inverts_exactly() {
   // A pose maps local<->world; the inverse of the forward map returns the original point. This
   // is I6 in miniature: the map is a pure function, exact in its own frame.
@@ -33,6 +34,7 @@ fn test_a_pose_inverts_exactly() {
   assert(by > 4.999 && by < 5.001, "y survives the round trip, got {by}");
 }
 
+#test
 fn test_two_adjacent_stencils_fuse_at_the_shared_edge() {
   // "mark all, then cut once": the edge shared by two touching stencils is interior to the union,
   // so it is never cut -- the two fuse rather than growing a wall between them.
@@ -44,6 +46,7 @@ fn test_two_adjacent_stencils_fuse_at_the_shared_edge() {
   assert(shared == 0, "no wall is marked on the shared interior, got {shared}");
 }
 
+#test
 fn test_arbitration_is_fail_safe_toward_solid() {
   // A world gap under a body solid reads solid -- collision never falls through. I4.
   assert(arb_solid(true, false), "solid over gap is solid");
@@ -142,16 +145,20 @@ fn turn_keeps(name: text, cells: HexSet, walls: integer) {
   }
 }
 
+#test
 fn test_a_house_turns_at_every_step() { turn_keeps("a 5 x 4 house", turn_drawn(5, 4, 0, 16), 4); }
 
+#test
 fn test_an_ell_turns_at_every_step() { turn_keeps("an L", turn_drawn(7, 4, 3, 22), 6); }
 
 // At size: a hall of 1 499 cells, its walls 62 and 78 edges long.
+#test
 fn test_a_hall_turns_at_every_step() { turn_keeps("a 40 x 32 hall", turn_drawn(40, 32, 0, 60), 4); }
 
 // Doors and windows through a turn: twelve of them round a hall, at every step as many, each on
 // the wall that is its wall turned, its kind kept (@FR-HO-Turn60, @FR-HO-Turn30); a 60-degree
 // step turns the very edges (the marks are `stencil_rotate`'s, which turns edges with cells).
+#test
 fn test_openings_come_through_a_turn() {
   cells = turn_drawn(20, 14, 0, 40);
   drawn = hex_draw::cells_built(cells, 9, 0);
@@ -201,6 +208,7 @@ fn test_openings_come_through_a_turn() {
 }
 
 // The pivot when none is given: the cell nearest the structure's middle.
+#test
 fn test_the_middle_of_a_structure() {
   (q, r) = cells_middle(turn_drawn(5, 4, 0, 16));
   assert(q == 0 && r == 0, "a house about (0, 0): its middle, got {q},{r}");
@@ -210,6 +218,7 @@ fn test_the_middle_of_a_structure() {
 // the ground was under it answered (`seat_height`'s SEAT_LOW), the ground beside it between the
 // seat and its own height, the ground beyond the blend untouched; an empty footprint writes
 // nothing (@FR-HG-Seat).
+#test
 fn test_a_seat_blends_the_ground_round_the_footprint() {
   cells = turn_drawn(5, 4, 0, 20);
   terr = heights_new(-20, -20, 41, 41);
@@ -347,6 +356,7 @@ fn stencil_keeps(name: text, st: Stencil, t: StencilTurn, rooms: integer, step: 
 
 // A hall of two rooms and one of three (a wall meeting a wall), at all twelve steps.  An even
 // step is `stencil_rotate`, to the edge.
+#test
 fn test_a_stencil_turns_with_its_rooms() {
   for tee in 0..2 {
     st = hall_stencil(5, tee == 1);
@@ -366,6 +376,7 @@ fn test_a_stencil_turns_with_its_rooms() {
 // The inner wall comes out straight.  Drawn, the wall across the hall runs north (heading 3);
 // turned `s` steps it runs along heading 3 + s, and every one of its edges' midpoints lies within
 // half a hex of one line along that heading.
+#test
 fn test_an_inner_wall_stays_straight() {
   st = hall_stencil(5, false);
   for s in 0..12 {
@@ -398,6 +409,7 @@ fn test_an_inner_wall_stays_straight() {
 
 // A wall that closes nothing — a stub three edges long in the middle of a room — bounds no room.
 // An even step carries it, edge for edge; an odd step cannot, and says how many edges it lost.
+#test
 fn test_a_wall_that_closes_nothing_is_counted() {
   st = hall_stencil(5, false);
   stub = 0;
@@ -421,6 +433,7 @@ fn inner_length(w: hex_draw::InnerWall) -> float {
 // hall of three has three — the wall across it is two stretches, one against each room east of it,
 // and the wall between those two.  Turned `s` steps there are as many, each along one of the
 // turned axes, each as long as it was drawn to within a hex step, and the door is in one of them.
+#test
 fn test_inner_walls_read_back_straight_at_every_turn() {
   for tee in 0..2 {
     st = hall_stencil(5, tee == 1);
@@ -466,6 +479,7 @@ fn test_inner_walls_read_back_straight_at_every_turn() {
 // single row's cells stand apart, so the corridor's cells would come through 30 degrees loose,
 // each a room of its own.  It comes through in one piece instead — three rooms at every step,
 // counted afresh — and each side room still has most of its cells.
+#test
 fn test_a_corridor_one_cell_wide_stays_one_room() {
   reach = 30;
   cells = turn_drawn(24, 16, 0, reach);
@@ -516,6 +530,7 @@ fn hall_legend() -> StencilLegend {
 
 // Three cells drawn by hand: a and b side by side, c above and between them.  A wall between a
 // and b, a door between a and c, nothing between b and c; an outer wall west of a and east of b.
+#test
 fn test_a_stencil_is_read_from_its_text() {
   rows = ["    c",
           "   D",
@@ -545,6 +560,7 @@ fn test_a_stencil_is_read_from_its_text() {
 // Written and read again a stencil is the same: the hall of three rooms with its doors, drawn and
 // turned 30 degrees — every cell, every label, every mark.  And the text of what was read is the
 // text it was read from.
+#test
 fn test_a_stencil_written_reads_back_the_same() {
   for s in 0..2 {
     st = stencil_turn(hall_stencil(5, true), s).tu_stencil;

@@ -142,6 +142,7 @@ fn main() {
 // integer sums — so there is no residual anywhere to threshold.  What the two
 // bands below measure is not error: it is the GEOMETRY of the strip, and it is an
 // exact algebraic constant per family, `sqrt(3)` apart.
+#test
 fn test_a_wall_is_one_quad_and_the_strip_it_replaces_has_a_width() {
   p = cottage();
   cells = cottage_cells();
@@ -216,6 +217,7 @@ fn test_a_wall_is_one_quad_and_the_strip_it_replaces_has_a_width() {
 //                             whole number of steps, and never claimed to be
 //
 // The magnitude carries no claim at all: it is the run's length.
+#test
 fn test_exactness_is_a_cross_product_not_a_multiple() {
   p = cottage();
   cells = cottage_cells();
@@ -268,6 +270,7 @@ fn test_exactness_is_a_cross_product_not_a_multiple() {
 // plan's half-depth is an irrational multiple of `sqrt(3)/2`.  They agree only at
 // the origin — so this is not an offset a caller can correct for, and swept over
 // plan sizes the difference is neither constant nor even consistently outward.
+#test
 fn test_the_miter_closes_the_outline_but_is_not_the_plans_corner() {
   p = cottage();
   cells = cottage_cells();
@@ -324,6 +327,7 @@ fn test_the_miter_closes_the_outline_but_is_not_the_plans_corner() {
 // `OPEN_GAP` is what "a hole in the wall" actually means here: the leaf is missing
 // entirely, nothing collides, and THE WALL IS STILL THERE.  An opening has
 // geometry of its own — a frame, a lintel, a ragged jamb — and absence has none.
+#test
 fn test_a_door_is_a_material_and_never_a_hole() {
   p = cottage();
   cells = cottage_cells();
@@ -360,6 +364,7 @@ fn test_a_door_is_a_material_and_never_a_hole() {
 // the outside cell.  Both neighbour conventions in this family have such an
 // enumeration, and they are not the same three, so the same mistake reads 19 in one
 // and 17 in the other while the answer is 38.
+#test
 fn test_the_wall_costs_no_floor_and_the_count_needs_all_six() {
   cells = cottage_cells();
   assert(hexset_count(cells) == 27, "the cottage keeps all 27 floor cells");
@@ -397,6 +402,7 @@ fn test_the_wall_costs_no_floor_and_the_count_needs_all_six() {
 // two edges that are ADJACENT along the wall can sit two apart in the run with a
 // plain wall edge between them — which is exactly what a two-edge window does here.
 // Read features with `feature_find`, which returns numerators in ascending `t`.
+#test
 fn test_a_feature_is_indexed_by_its_t_not_its_position() {
   p = cottage();
   cells = cottage_cells();
@@ -456,6 +462,7 @@ fn test_a_feature_is_indexed_by_its_t_not_its_position() {
 // `grow_ring` adds — which is there because the eave has to interpolate against
 // cells outside the wall — so an instrument that skips the halo reports a perfect
 // result over the empty set.
+#test
 fn test_the_ridge_runs_past_the_gable_ends() {
   p = cottage();
   massing = cottage_cells();

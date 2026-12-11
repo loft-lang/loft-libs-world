@@ -14,12 +14,14 @@ fn main() {
   assert(arc_fits(37) != FIT_OK, "off-shell 37 is refused");
 }
 
+#test
 fn test_a_refusal_names_its_reason() {
   code = arc_fits(37);
   reason = fit_reason(code);
   assert(reason.len() > 0, "a refusal carries a named reason, not a blank no");
 }
 
+#test
 fn test_an_off_shell_radius_offers_the_nearest_that_fits() {
   // K-FIT: a refusal offers the nearest admissible alternative. For an ORDINAL parameter (a
   // radius) an offer is owed -- unlike a material id, which is nominal (X68).
@@ -29,6 +31,7 @@ fn test_an_off_shell_radius_offers_the_nearest_that_fits() {
   assert(res >= 0, "and the residual is reported, got {res}");
 }
 
+#test
 fn test_a_level_has_nothing_to_refuse_and_that_is_the_result() {
   // A level is an integer index -- nothing exists between two levels to snap to -- so the
   // doorstep accepts every level. A doorstep that refused more than the field distinguishes
@@ -37,6 +40,7 @@ fn test_a_level_has_nothing_to_refuse_and_that_is_the_result() {
   assert(level_fits(1000000) == FIT_OK, "and so does level 1e6 -- levels are identical at any n");
 }
 
+#test
 fn test_the_height_slot_is_an_integer_grid() {
   // moros's h_height is an integer at HEIGHT_SCALE wu (X67). A height off that grid truncates
   // silently, so the doorstep refuses it -- and an on-grid height round-trips.
@@ -44,6 +48,7 @@ fn test_the_height_slot_is_an_integer_grid() {
   assert(u == 3, "an on-grid height round-trips through the voxel, got {u}");
 }
 
+#test
 fn test_the_height_quantum_is_the_callers() {
   // ⛔ THE CONSTANT CANNOT SERVE A DOORSTEP. A world carries its own height unit, and a
   // consumer measured this package giving the WRONG VERDICT on 40 of 81 sampled heights at
@@ -67,6 +72,7 @@ fn test_the_height_quantum_is_the_callers() {
   assert(height_units(0.75) == height_units_at(0.75, HEIGHT_SCALE), "and the unit count");
 }
 
+#test
 fn test_a_quantum_that_is_not_a_grid_is_refused_by_name() {
   // ⚠ loft's division by zero yields null and keeps running, so an unchecked `z / scale`
   // discharges to 0.0 -- and the doorstep would answer "on the grid" for 0 and "off it" for

@@ -62,6 +62,7 @@ fn has_corner(r: const RoofFaces, x: float, y: float, h: float) -> boolean {
   false
 }
 
+#test
 fn test_a_gable_takes_its_shape_from_the_roof_and_the_wall_round_it() {
   r = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375], gable());
   // its peak 0.75 over the eaves at its wall: 4.75; its ridge from 0.375 in front of the wall back
@@ -75,6 +76,7 @@ fn test_a_gable_takes_its_shape_from_the_roof_and_the_wall_round_it() {
   assert(len(r.rfc_n) > 0 && (r.rfc_seg[len(r.rfc_n) - 1] ?? 0) == -1, "its faces carry segment -1");
 }
 
+#test
 fn test_the_main_roof_has_a_gap_in_its_eaves_as_wide_as_the_gable() {
   plain = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375]);
   with = roof_ridge_faces(house(), 5.0, 0.5, [-4.375, 4.375, 4.375, -4.375], [-2.375, -2.375, 2.375, 2.375], gable());
@@ -86,6 +88,7 @@ fn test_the_main_roof_has_a_gap_in_its_eaves_as_wide_as_the_gable() {
   assert(near(area_of(with, 0, 1), 20.78125), "the north slope untouched");
 }
 
+#test
 fn test_the_wall_under_it_rises_to_its_peak() {
   // along the south wall from x = -4 to 4: the eaves (4) but over the gable, rising from x = 0.25
   // (t = 4.25) to its peak 4.75 at x = 1 (t = 5) and down to 4 at x = 1.75 (t = 5.75)
@@ -104,6 +107,7 @@ fn test_the_wall_under_it_rises_to_its_peak() {
   assert(found && near(e[1] ?? 0.0, 4.0), "the gable end rises from 4 to the ridge's 5");
 }
 
+#test
 fn test_any_number_of_gables_each_with_its_own_gap() {
   // a second gable on the north wall (y = 2, outward (0, 1)) at x = -2: its own gap, 0.84375 + 1.125
   // off the north slope too; its peak again 4.75, its ridge back to (-2, 0.5)
@@ -115,6 +119,7 @@ fn test_any_number_of_gables_each_with_its_own_gap() {
   assert(has_corner(r, 1.0, -0.5, 4.75), "the south one as before");
 }
 
+#test
 fn test_a_detail_s_faces_can_be_asked_for_alone() {
   // the composition adds each detail's faces itself: the roof without them still has the gap; the
   // detail's own are its four faces (two slopes in front of the wall, two valleys behind)
@@ -125,6 +130,7 @@ fn test_a_detail_s_faces_can_be_asked_for_alone() {
   assert(len(g.rfc_n) == 4 && has_corner(g, 1.0, -0.5, 4.75), "the gable's four faces, its ridge back to (1, -0.5)");
 }
 
+#test
 fn test_the_wall_closes_the_roof_under_its_gable() {
   // with a thickness 0.2: the main roof meets the gable's slopes along its valleys, so no band stands
   // in the wall's plane (y = -2) between the gable's sides (x 0.25 .. 1.75), where the wall runs on up

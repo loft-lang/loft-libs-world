@@ -36,6 +36,7 @@ fn walk_north(w: const Walker, walls: const vector<Stretch>, x: float, y: float,
   (b.bd_x, b.bd_y, b.bd_feet)
 }
 
+#test
 fn test_a_wall_square_across_stops_the_body_a_radius_off() {
   // a wall along y = 1 from x -2 to 2: walking north from (0, 0) the body stops at 1 - 0.2
   e = walk_north(walker_new(), [wall(-2.0, 1.0, 2.0, 1.0)], 0.0, 0.0, 30, flat);
@@ -49,6 +50,7 @@ fn test_a_wall_square_across_stops_the_body_a_radius_off() {
   assert(near(walk_north(walker_new(), [low], 0.0, 0.0, 10, flat).1, 10.0 * FRAME), "walked over a kerb");
 }
 
+#test
 fn test_a_step_a_foot_takes_is_walked_up_and_a_higher_one_ends_the_walk() {
   // up 0.4 at y = 1, taken; 0.5 more at y = 2, not: the last of the walk's steps short of 2 is its
   // 44th, at 44 x 0.044643 = 1.964286, its feet 0.4
@@ -56,6 +58,7 @@ fn test_a_step_a_foot_takes_is_walked_up_and_a_higher_one_ends_the_walk() {
   assert(near(e.1, 11.0 * FRAME) && near(e.2, 0.4), "stopped at 1.964286 with its feet at 0.4: {e.1}, {e.2}");
 }
 
+#test
 fn test_a_body_a_little_off_a_doorway_eases_into_it_and_is_never_stopped() {
   // a doorway 1 wide in a wall along y = 1, its sides at x = -0.5 and 0.5; the body at x 0.36, 0.14
   // off the side, needs 0.06 to pass (x at most 0.3).  Frame 0 (y = 0) sees no stop within 0.75; frame
@@ -79,6 +82,7 @@ fn test_a_body_a_little_off_a_doorway_eases_into_it_and_is_never_stopped() {
 // times s — the top and the ramp stand nowhere (a foot stands on them), and the top passes besides.  Walked north from (1, 0.5) at full size the body steps over the
 // kerb (its top 0.2, under the step of 0.45) and stops 0.2 short of the rail, at y 2.8; at 1/100 and
 // 1/1000 of the size the stretches are the same, scaled — the kerb 2 mm long and 0.2 mm high.
+#test
 fn test_every_face_that_stands_is_a_stretch_and_the_walker_says_which_stop_it() {
   for s in [1.0, 0.01, 0.001] {
     q = hex_edge::quads_new();

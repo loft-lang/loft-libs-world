@@ -44,6 +44,7 @@ fn main() {
 
 // A centre and the cell nearest it are inverse, at a step of 1.5 (metres) and of sqrt(3) (the
 // lattice's world unit, where it is `hex_form::cell_x` / `cell_y` and `hex_field::hex_at`).
+#test
 fn test_a_centre_and_its_cell() {
   for step in [1.5, 1.7320508075688772] {
     for r in -9..10 {
@@ -64,6 +65,7 @@ fn test_a_centre_and_its_cell() {
 // Terraces: a map of two levels, the upper one east of x = 0.  Far up the terrace the ground is a
 // storey high, far below it is 0, on the step's edge half way, and it only climbs between
 // (@FR-HG-Terrace); the flat tops stay flat.
+#test
 fn test_terraces_are_smooth_and_their_tops_flat() {
   level: vector<integer> = [];
   for _j in 0..20 { for i in 0..20 { level += [if i >= 10 { 1 } else { 0 }]; } }
@@ -87,6 +89,7 @@ fn test_terraces_are_smooth_and_their_tops_flat() {
 
 // A hill: its height at its top, half of it half way down, nothing at its foot and beyond
 // (@FR-HG-Hill); added to the ground that is there.
+#test
 fn test_a_hill_is_a_cosine() {
   g = ground_new(-12, -12, 25, 25, 1.5, 0);
   for r in -12..13 { for q in -12..13 { height_set(g.gr_heights, q, r, 1.0); } }
@@ -99,6 +102,7 @@ fn test_a_hill_is_a_cosine() {
 // A structure seated on a slope: its footprint level at its floor, the lowest the ground was
 // under it answered, the ground far off untouched and the ground beside it between the two
 // (@FR-HG-Seat).
+#test
 fn test_a_seat_levels_the_footprint_and_blends() {
   g = ground_new(-20, -20, 41, 41, 1.5, 0);
   for r in -20..21 {
@@ -124,6 +128,7 @@ fn test_a_seat_levels_the_footprint_and_blends() {
 // A bed dug: well inside its straight sides the ground lies `depth` lower, well outside it is
 // untouched, and across a side it is half way down (@FR-HG-Dig) — the bank on the straight side,
 // which `sides_distance` measures from.
+#test
 fn test_a_dig_follows_the_straight_sides() {
   g = ground_new(-24, -24, 49, 49, 1.5, 0);
   cells = box(12, 6, 24);
@@ -158,6 +163,7 @@ fn test_a_dig_follows_the_straight_sides() {
 // its four straight sides come back as cliffs of level 1, the ground on their left; clipped to
 // its east half, less of them; with no area, none (@FR-HG-Cliff).  And the ground made sharp:
 // in the area each cell at its level's height, beyond the blend untouched.
+#test
 fn test_cliffs_run_along_the_straight_sides() {
   cells = box(12, 6, 24);
   levels = labels_new(-24, -24, 49, 49);
@@ -198,6 +204,7 @@ fn test_cliffs_run_along_the_straight_sides() {
 // The ground read as a smooth surface: at a cell's centre its own height; at a corner the mean
 // of the three cells round it; along the rim between two cells the same height from either
 // side, so the fans leave no crack; and flat ground reads flat everywhere (@FR-HG-Surface).
+#test
 fn test_the_ground_reads_as_one_smooth_surface() {
   g = ground_new(-10, -10, 21, 21, 1.5, 0);
   ground_hill(g, 1.0, -2.0, 11.0, 5.0);
@@ -254,6 +261,7 @@ fn test_the_ground_reads_as_one_smooth_surface() {
 // Either side of a cliff its own surface: a terrace a storey up, its ground at 2.6 and the
 // ground below at 0.  Read as one surface the ground would slope between them; read on the
 // cliff's high side it is 2.6 right up to the edge, on its low side 0 (@FR-HG-Cliff).
+#test
 fn test_either_side_of_a_cliff_its_own_surface() {
   cells = box(12, 6, 24);
   g = ground_new(-24, -24, 49, 49, 1.5, 0);

@@ -15,6 +15,7 @@ fn main() {
 
 // A consumer places a wall by its centre (hexbody's wall gate reads it back): the centre is
 // readable outside this library.
+#test
 fn test_a_wall_keeps_the_centre_it_was_made_with() {
   w = wall_new(0, 2.5, -1.5, 3.0, 4);
   assert(w.wa_ox == 2.5 && w.wa_oy == -1.5, "the centre is (2.5, -1.5), got ({w.wa_ox}, {w.wa_oy})");
@@ -22,11 +23,13 @@ fn test_a_wall_keeps_the_centre_it_was_made_with() {
 
 // A consumer places a footprint by its anchor cell and rotation (moros's editor gestures do):
 // both are readable outside this library.
+#test
 fn test_a_box_keeps_its_anchor_and_rotation() {
   b = box_new(3, -2, 4, 2, 5, false);
   assert(b.bx_cq == 3 && b.bx_cr == -2 && b.bx_rot == 5, "anchor (3, -2) rot 5, got ({b.bx_cq}, {b.bx_cr}) {b.bx_rot}");
 }
 
+#test
 fn test_the_two_orbits_are_distinct() {
   // 60-degree steps are a lattice symmetry (orbit 0); 30-degree steps are not (orbit 1). A
   // consumer choosing a box angle must know which family it is in, so the split is asserted.
@@ -35,6 +38,7 @@ fn test_the_two_orbits_are_distinct() {
   assert(box_orbit(2) == 0, "rot 2 is back to the edge family");
 }
 
+#test
 fn test_an_arc_radius_quantises_to_a_shell() {
   // `X49`: an arc's radius is not continuous -- it realises only the shells 3k^2+m^2. A disk of
   // "radius 6" fills to the nearest shell, and its recovered shell is one of the realisable set.
@@ -47,6 +51,7 @@ fn test_an_arc_radius_quantises_to_a_shell() {
   assert(found, "36 is one of the realisable shells");
 }
 
+#test
 fn test_an_arcs_centre_recovers_exactly() {
   cells = hexset_chunk(-20, -20, 41, 41);
   arc_fill(3, 2, 12, cells);
@@ -64,6 +69,7 @@ fn test_an_arcs_centre_recovers_exactly() {
 // consumer measures it; these tests pin the properties the function must have for
 // that measurement to mean anything.
 
+#test
 fn test_aiming_at_a_directions_own_angle_returns_it() {
   // The weakest of these, and it is here as a FIXTURE GUARD rather than as a finding:
   // a table checked against the table cannot be surprised. It exists so that the three
@@ -74,6 +80,7 @@ fn test_aiming_at_a_directions_own_angle_returns_it() {
   }
 }
 
+#test
 fn test_the_direction_map_is_monotone_and_complete() {
   // ⚠ THE PROPERTY AN AUTHOR ACTUALLY FEELS. Sweeping the facing must cross exactly 24
   // boundaries, each advancing by one: if turning further could hand back an EARLIER
@@ -101,6 +108,7 @@ fn test_the_direction_map_is_monotone_and_complete() {
   assert(changes == 24, "one full turn crosses 24 boundaries, counted {changes}");
 }
 
+#test
 fn test_nearest_actual_is_not_nearest_nominal() {
   // ⚠ THE WHOLE REASON THIS FUNCTION EXISTS. Half of `D` sits 1.1021 degrees off its
   // nominal 15-degree multiple (@HXS-002), so quantising against the NOMINAL grid picks a
@@ -119,6 +127,7 @@ fn test_nearest_actual_is_not_nearest_nominal() {
   assert(diff > 0, "nearest-in-D never differs from the nominal 15-degree grid");
 }
 
+#test
 fn test_an_aimed_run_is_always_admissible() {
   // ⚠ THE SAFETY PROPERTY, AND THE ONE A WRAPPER WOULD HAVE GOT FOR FREE WITHOUT MEANING
   // IT. This function reaches `p` by dividing a length, not by searching endpoints, so
@@ -182,6 +191,7 @@ fn second_legal_p(d: integer, a0: integer, b0: integer) -> integer {
   0
 }
 
+#test
 fn test_an_aimed_run_lands_near_the_length_asked_for() {
   // ⚠ THE GRANULARITY IS NOT ONE PERIOD, AND THE FIRST VERSION OF THIS TEST ASSERTED THAT
   // IT WAS. It went red on `aimed 5.48, got 4.0 — off by 1.48, more than one period 1.0 of
@@ -220,6 +230,7 @@ fn test_an_aimed_run_lands_near_the_length_asked_for() {
   assert(widest == 2, "some direction refuses one run in three, widest gap is {widest}");
 }
 
+#test
 fn test_an_exactly_legal_length_is_hit_exactly() {
   // The other side of the test above: when the length asked for IS reachable, the aim must
   // land on it with no error at all. Without this, a function that always returned the
@@ -239,6 +250,7 @@ fn test_an_exactly_legal_length_is_hit_exactly() {
   assert(hit == 24, "every direction was checked, {hit} of 24");
 }
 
+#test
 fn test_the_in_between_directions_are_four_times_coarser_in_length() {
   // ⚠ FOUND WHILE FIXING THE BOUND ABOVE, AND IT IS THE LARGEST AUTHORING CONSEQUENCE IN
   // THIS FILE. One period is NOT one size: the twelve exact directions have periods of
@@ -261,6 +273,7 @@ fn test_the_in_between_directions_are_four_times_coarser_in_length() {
        + "they are no longer separated, so this test is no longer describing the lattice");
 }
 
+#test
 fn test_a_non_vertex_anchor_is_refused() {
   // ⚠ A REFUSAL MUST BE A REFUSAL, NOT A ZERO-LENGTH RUN THAT LOOKS LEGAL. `p = 0` is the
   // caller's signal, and a hex CENTRE is the anchor a caller most easily arrives at by
@@ -270,6 +283,7 @@ fn test_a_non_vertex_anchor_is_refused() {
   assert(p == 0, "a centre anchor must refuse, got d24 {d} p {p}");
 }
 
+#test
 fn test_a_zero_length_aim_is_refused() {
   (va, vb) = nearest_vertex(0.0, 0.0);
   (d, p) = snap_run_from_heading(va, vb, 90.0, 0.0);
@@ -339,6 +353,7 @@ fn ring_at(e: EdgeSet, q: integer, r: integer) {
   }
 }
 
+#test
 fn test_a_walked_wall_comes_back_in_order() {
   // ⚠ THE CONSECUTIVE TEST IS THE WHOLE POINT, and it is what separates this from the two
   // counters: mark `i` must join vertex `i` to vertex `i + 1`. A walk seeded at the first
@@ -390,6 +405,7 @@ fn test_a_walked_wall_comes_back_in_order() {
   assert(tried >= 12, "only {tried} directions were exercised");
 }
 
+#test
 fn test_the_walk_reaches_a_second_chain() {
   // ⛔ TWO WALLS ARE TWO CHAINS AND A CONSUMER MUST BE ABLE TO REACH BOTH. A walk that
   // ordered one chain and stopped would pass every assertion above and describe half the
@@ -418,6 +434,7 @@ fn test_the_walk_reaches_a_second_chain() {
   assert(len(past.wc_q) == 0, "the refusal carries marks");
 }
 
+#test
 fn test_a_closed_ring_is_one_chain_that_says_so() {
   // ⛔ A LOOP HAS NO FREE END, which is exactly the case `wall_read_run` cannot answer for
   // and `wall_chain_ends` reports as zero. The walk must still return it, and must say that
@@ -438,6 +455,7 @@ fn test_a_closed_ring_is_one_chain_that_says_so() {
          "the loop does not close on the vertex it started from");
 }
 
+#test
 fn test_a_branch_is_reported_and_nothing_is_dropped() {
   // ⚠ WHERE THREE MARKS MEET THE ORDER IS ONE OF SEVERAL, so the walk says how often it
   // had to choose. What it must NOT do is lose the marks it did not take first.
@@ -471,6 +489,7 @@ fn test_a_branch_is_reported_and_nothing_is_dropped() {
   assert(seen > 0, "the walk passed a degree-3 vertex and reported no branch");
 }
 
+#test
 fn test_a_vertexs_world_point_is_its_keys() {
   // ⛔ ONE VERTEX IS REACHED FROM TWO CELLS. Reading its position off whichever cell the
   // scan was in would make one point two, and a run between them would be a run between
@@ -536,6 +555,7 @@ fn wall_marks_d(d: integer, a0: integer, b0: integer, p: integer, e: EdgeSet,
 // The whole-number wall marks what the float wall marks: 24 directions, three anchors of
 // both vertex classes, every legal run of 1 to 4 periods — against the float rule done in
 // 64-bit floats, so the same oracle at either width.
+#test
 fn test_the_whole_number_wall_marks_what_the_float_wall_marks() {
   tried = 0;
   for anchor in [(0, 0, 0), (0, 0, 1), (7, -5, 3)] {
@@ -569,6 +589,7 @@ fn test_the_whole_number_wall_marks_what_the_float_wall_marks() {
 // their order wins, at either float width — measured, a 64-bit float picked the third of them
 // at cell (1, 2) and a 32-bit one the first.  A click between two vertices of an edge goes to
 // the one the cube rounding names.
+#test
 fn test_a_tie_between_vertices_has_one_answer() {
   (a0, b0) = nearest_vertex(cell_x_w(0, 0), cell_y_w(0, 0));
   assert(a0 == 3 && b0 == 0, "the centre of (0, 0) snaps to ({a0}, {b0}), not (3, 0)");
@@ -584,6 +605,7 @@ fn test_a_tie_between_vertices_has_one_answer() {
 // A target exactly between the ends of two legal runs: the shorter wins.  Along d = 0 from
 // vertex (0, 3) every count is legal and the ends of 2 and 3 periods are (12, -3) and (18, -6),
 // whose midpoint (15, -4.5) is the world point (15 sqrt(3) / 6, 1).
+#test
 fn test_a_target_between_two_ends_takes_the_shorter_run() {
   tx = tri_x(15, 0);
   p = snap_run_p(0, 0, 3, tx, 1.0);
@@ -594,6 +616,7 @@ fn test_a_target_between_two_ends_takes_the_shorter_run() {
 // The 24 actual angles in thousandths of a degree are `atan2` of the steps in 64-bit floats,
 // and each boundary between neighbours is settled: exactly halfway goes to the lower `d24`
 // (to 0 across the turn), a thousandth past it to the next.
+#test
 fn test_the_direction_table_and_its_boundaries() {
   for d in 0..24 {
     vx = (wall_step_k(d) as f64) * 0.8660254037844386d;
@@ -614,6 +637,7 @@ fn test_the_direction_table_and_its_boundaries() {
 
 // A length exactly half a period past a whole count rounds up: d = 2 has a period of exactly
 // one unit, so 2.5 units asks for 3 periods and a shade less for 2.
+#test
 fn test_an_aimed_length_on_a_half_period_rounds_up() {
   a0 = hex_corner_tri_a(0, 0, 0);
   b0 = hex_corner_tri_b(0, 0, 0);
@@ -635,6 +659,7 @@ fn line_cells(x0: float, y0: float, x1: float, y1: float) -> text {
   out
 }
 
+#test
 fn test_a_thick_line_on_the_boundaries() {
   along = line_cells(hex_corner_x(0, 0, 0), hex_corner_y(0, 0, 0),
                      hex_corner_x(0, 0, 1), hex_corner_y(0, 0, 1));
@@ -649,6 +674,7 @@ fn test_a_thick_line_on_the_boundaries() {
 // edge.  Where a float decides which side of the line a centre is on, its precision falls
 // with the distance from the origin, and a 32-bit float far out sorts an on-line centre by
 // its rounding noise.
+#test
 fn test_a_wall_far_from_the_origin_marks_the_same_edges() {
   fq = 300;
   fr = 300;
@@ -746,6 +772,7 @@ fn box_fill_d(cq: integer, cr: integer, w: integer, d: integer, rot: integer, mi
 // at the origin and at cell (40, 40) — against the same rectangle test done in 64-bit floats,
 // so the answer is held to the same oracle at either width.  `parts_fill` of the one part is
 // the same fill.
+#test
 fn test_parts_fill_of_one_part_is_box_fill() {
   differ = 0;
   cases = 0;
@@ -782,6 +809,7 @@ fn test_parts_fill_of_one_part_is_box_fill() {
 // An L: its cells are the cells of its two rectangles, each filled alone; a part given twice or
 // lying inside another adds nothing; and a 60-degree turn of the plan is the lattice's own turn
 // of its cells (`cell_rot`), at every rotation.
+#test
 fn test_parts_fill_an_ell() {
   ell = [box_part(-5, -3, 5, 3), box_part(-5, 3, -1, 7)];
   for rot in 0..12 {

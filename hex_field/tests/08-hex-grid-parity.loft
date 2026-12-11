@@ -16,6 +16,7 @@ fn same_place() -> float {
   if 1.0 + 0.000000000001 > 1.0 { 0.000000001 } else { 0.00001 }
 }
 
+#test
 fn test_the_lattice_map_is_hex_grids_world_position() {
   for r in -5..5 { for q in -5..5 {
     (x, y) = hex_grid::hex_to_px(q, r);
@@ -26,6 +27,7 @@ fn test_the_lattice_map_is_hex_grids_world_position() {
   } }
 }
 
+#test
 fn test_every_neighbour_is_one_of_hex_grids() {
   for r in -5..5 { for q in -5..5 {
     for d in 0..6 {

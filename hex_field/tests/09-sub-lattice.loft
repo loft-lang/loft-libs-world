@@ -14,6 +14,7 @@ fn nb_dm(i: integer) -> integer { [0, 0, 3, 3, -3, -3][i] ?? 0 }
 fn cor_dk(i: integer) -> integer { [0, -1, -1, 0, 1, 1][i] ?? 0 }
 fn cor_dm(i: integer) -> integer { [2, 1, -1, -2, -1, 1][i] ?? 0 }
 
+#test
 fn test_every_centre_comes_back() {
   for base in [(0, 0), (300, 300), (-301, 299), (40000, -40001)] {
     for r in base.1 - 6..base.1 + 7 {
@@ -28,6 +29,7 @@ fn test_every_centre_comes_back() {
 // Inside a cell, away from its rim, `hex_at` and `cell_at_sub` name the same cell — near the
 // origin and 300 cells out, at either width: four fifths of the inradius leaves a float
 // enough room.  The points are sub-steps converted at the door, so the door is tested too.
+#test
 fn test_inside_a_cell_it_is_hex_at() {
   tried = 0;
   for base in [(0, 0), (-3, 5), (300, 300), (-299, -301)] {
@@ -59,6 +61,7 @@ fn test_inside_a_cell_it_is_hex_at() {
 // rounded away from zero.  So it is one of the cells it touches, and these are the very cells
 // — worked by hand at (0, 0), where every edge goes to the neighbour, and at (300, 300),
 // where the rule is not a translation of (0, 0)'s and two edges stay home.
+#test
 fn test_the_twelve_boundary_points() {
   want_mid = [(1, 0), (-1, 0), (0, 1), (-1, 1), (0, -1), (-1, -1),
               (301, 300), (300, 300), (300, 301), (300, 300), (300, 299), (300, 300)];
@@ -87,6 +90,7 @@ fn test_the_twelve_boundary_points() {
 
 // The tie rule is whole-number arithmetic and nothing else: an exact half goes away from
 // zero on both signs, and where two residuals tie the documented order decides.
+#test
 fn test_cube_rounding_by_hand() {
   // (1/2, -1/2, 0): the halves go to 1 and -1, which already sum to zero.
   (x1, z1) = cube_round_frac(3, 0, 6);

@@ -16,6 +16,7 @@ fn main() {
 
 // I-ROUNDTRIP: outline and cell set can never disagree.
 //   sum of the integer shoelace over all loops == 12 * (number of hexes)
+#test
 fn test_area_roundtrip_is_exact() {
   ok = true;
   for n in 0..5 {
@@ -28,6 +29,7 @@ fn test_area_roundtrip_is_exact() {
 }
 
 // The validator must pass every traced form it produced itself.
+#test
 fn test_validator_accepts_traced_forms() {
   ok = true;
   for n in 1..5 {
@@ -41,6 +43,7 @@ fn test_validator_accepts_traced_forms() {
 
 // Vertices are INTEGER lattice points — the property the whole design rests on.
 // Cell centres satisfy k == m (mod 2); no float, no epsilon, no drift.
+#test
 fn test_lattice_is_integral() {
   ok = true;
   for r in 0..12 {
@@ -54,6 +57,7 @@ fn test_lattice_is_integral() {
 }
 
 // Occupancy round-trips, and out-of-chunk reads are false rather than a crash.
+#test
 fn test_hexset_setget_and_bounds() {
   s = hexset_new(8);
   hexset_set(s, 3, 4, true);
@@ -64,6 +68,7 @@ fn test_hexset_setget_and_bounds() {
 
 // NEGATIVE CONTROL: the area invariant must FAIL when the set is corrupted by one
 // cell without re-tracing. A gate that cannot go red is not a gate.
+#test
 fn test_negative_control_detects_one_cell() {
   s = hexset_new(32);
   hexdisk_into(s, 16, 16, 3);
@@ -77,6 +82,7 @@ fn test_negative_control_detects_one_cell() {
 // exactly, and every edge between a cell of the set and one outside it, ending where the next
 // begins.  Over a disk, a circle, an octagon, a ring round a hole, a wall one cell wide between
 // a hole and the outside, and two pieces.
+#test
 fn test_trace_edges_is_trace_with_the_cells() {
   forms: vector<HexSet> = [];
   d = hexset_new(32);

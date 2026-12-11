@@ -29,6 +29,7 @@ fn built() -> DetailOut {
   out
 }
 
+#test
 fn test_it_cuts_its_hatch_in_the_floor_over_it() {
   // from the wall 0.7 out, LADDER_HATCH (1.0) along it: (0, -0.5) .. (0.7, 0.5), at 2.4
   h = built().do_holes;
@@ -39,6 +40,7 @@ fn test_it_cuts_its_hatch_in_the_floor_over_it() {
   }
 }
 
+#test
 fn test_its_rails_and_rungs_are_climbed_up_to_the_floor_over_it() {
   // two rails and a rung every 0.3 from 0.3 to 2.4 (8): ten boxes of six faces, part PART_ITEM_CLIMB;
   // the rungs 0.01 .. 0.05 off the wall, the top one 2.38 .. 2.42; the rails 0 .. 0.06 off it, up to
@@ -69,6 +71,7 @@ fn test_its_rails_and_rungs_are_climbed_up_to_the_floor_over_it() {
   assert(near(rung_top, 2.42) && near(rail_top, 3.3), "the top rung at 2.4, the rails to 3.3: {rung_top}, {rail_top}");
 }
 
+#test
 fn test_a_balustrade_runs_round_the_hatch_s_open_sides() {
   // on the floor at 2.4, up to 3.3 (@FR-HD-Balustrade), its posts 0.07 square outside the hatch: along
   // each side from against the wall (x 0 .. 0.07) to the far corner (0.7 .. 0.77), round |y| 0.535 (0.5

@@ -75,6 +75,7 @@ fn ring(sf: Surfaces) -> integer { surf_arc(sf, CX, CY, R) }
 // corners all at radius 4.5 and facing out, the inner's at 3.5 facing in; the outer face is 48
 // rectangles 3 high and a chord 2·4.5·sin(π/48) wide, the top the 48-gon between the two radii:
 // 48 · ½ · sin(2π/48) · (4.5² − 3.5²) = 24 · sin(π/24) · 8.
+#test
 fn test_a_ring_all_the_way_round_is_closed() {
   sf = surfaces_new();
   id = ring(sf);
@@ -112,6 +113,7 @@ fn test_a_ring_all_the_way_round_is_closed() {
 // top, and two ends, 38.  The end at t = 0 is radial on the line y = 20, from x = 13.5 to 14.5, and
 // faces back along the arc: -(0, 1).  The end at t = 2π lies on x = 10, from y = 23.5 to 24.5, facing
 // on along it: (-1, 0).
+#test
 fn test_a_quarter_of_a_ring_has_radial_ends() {
   sf = surfaces_new();
   id = ring(sf);
@@ -142,6 +144,7 @@ fn test_a_quarter_of_a_ring_has_radial_ends() {
 // pieces less the one over the crenel, 48.  Through the wall: two radial sides — the one at t = 0 on
 // y = 20 — and the sill at z = 2; no head.  The faces stop at the sill under it: no face quad over z = 2
 // lies within its angles.
+#test
 fn test_an_opening_up_to_the_top_leaves_the_top_open() {
   sf = surfaces_new();
   id = ring(sf);
@@ -175,6 +178,7 @@ fn test_an_opening_up_to_the_top_leaves_the_top_open() {
 
 // The same on a straight wall: the line y = 0 from x = 0 to 4, 0.5 thick, 3 high, a crenel from x = 1
 // to 2 up to the top.  Its top: two pieces, 1 and 2 long, 0.5 across — 1.5 in all.
+#test
 fn test_a_crenel_in_a_straight_wall_leaves_its_top_open() {
   sf = surfaces_new();
   id = surf_straight(sf, 0.0, -1.0, 0.0);
