@@ -1,6 +1,6 @@
 [package]
 name    = "hex_ground"
-version = "0.1.6"
+version = "0.1.8"
 loft    = ">=2026.10.0"
 repository = "loft-libs-world"
 description = "The ground of one place: a height and a surface kind per cell, shaped into terraces, a hill, a seat, a cut and cliffs"
@@ -11,7 +11,9 @@ data_compatible_with = "0.1.6"   # DECLARED BREAK: its records hold hex_edge's F
 width32 = true   # its tests pass in a 32-bit program (loft --width 32); the library CI runs them there
 # 0.1.6 adds the ground round one structure: `ground_around` (the window an outline needs),
 # `ground_cells_under` (the cells to seat it on), `ground_triangles` (the ground cut where its walls
-# stand) and `ground_quads`, moved out of the tile-world house review.
+# stand) and `ground_quads`, moved out of the tile-world house review.  0.1.8 adds a cell's corner
+# and triangles (`ground_cell_corner`, `ground_cell_triangles`) and a surface laid on the cells inside
+# an outline (`sides_inside`, `outline_sides`, `ground_lay`).
 
 [library]
 entry = "src/hex_ground.loft"
@@ -20,5 +22,5 @@ entry = "src/hex_ground.loft"
 hex_field = ">=0.1.11"
 hex_draw  = ">=0.1.9"
 hex_place = ">=0.1.7"
-hex_roof  = ">=0.1.13"
+hex_roof  = ">=0.1.14"   # roof_level, roof_faces_none
 hex_edge  = ">=0.2.10"

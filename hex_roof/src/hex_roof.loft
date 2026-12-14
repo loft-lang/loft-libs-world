@@ -1384,8 +1384,8 @@ pub fn roof_plane_faces(fit: RoofFit, xs: const vector<float>, ys: const vector<
     }
     pieces = next;
   }
-  for pc in pieces {
-    pc = corners_at(pc, cut, ROOF_NEAR * ROOF_NEAR * size);
+  for piece in pieces {
+    pc = corners_at(piece, cut, ROOF_NEAR * ROOF_NEAR * size);
     n = len(pc.px);
     ccw = poly_area2(pc.px, pc.py) > 0.0;
     out.rfc_n += [n];
