@@ -23,4 +23,4 @@ hex_field = ">=0.1.11"
 hex_draw  = ">=0.1.9"
 hex_place = ">=0.1.7"
 hex_roof  = ">=0.1.14"   # roof_level, roof_faces_none
-hex_edge  = ">=0.2.10"
+hex_edge  = ">=0.2.13"   # what hex_draw 0.1.14 asks for: one copy for both
