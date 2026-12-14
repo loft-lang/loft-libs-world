@@ -319,7 +319,8 @@ pub fn walk_floors(q: const hex_edge::Quads, from: integer, cell: float, seam: f
 
 // @FR-HW-Floor
 /// The heights of every floor over (x, y): each face it lies on, or no further than its seam
-/// (`walk_floors`) off its edge, at the height of that face's plane there.  Lowest first.
+/// (`walk_floors`) from its nearest edge, at the height of that face's plane there.  Lowest first.  An edge is
+/// none only when it is no length against its face's size, so floors drawn at any scale answer alike.
 pub fn floor_heights(fl: const Floors, x: float, y: float) -> vector<float> {
   out: vector<float> = [];
   c = floor((x - fl.fl_x0) / fl.fl_cell ?? 0.0) as integer;
@@ -329,6 +330,19 @@ pub fn floor_heights(fl: const Floors, x: float, y: float) -> vector<float> {
   for j in (fl.fl_start[k] ?? 0)..(fl.fl_start[k + 1] ?? 0) {
     f = fl.fl_list[j] ?? 0;
     on = true;
+    // an edge of no length (a triangle's last corner twice) is none against the face's own size
+    bx0 = fl.fl_xyz[f * 12] ?? 0.0; bx1 = bx0; by0 = fl.fl_xyz[f * 12 + 1] ?? 0.0; by1 = by0;
+    for m in 1..4 {
+      px = fl.fl_xyz[f * 12 + m * 3] ?? 0.0;
+      py = fl.fl_xyz[f * 12 + m * 3 + 1] ?? 0.0;
+      if px < bx0 { bx0 = px; }
+      if px > bx1 { bx1 = px; }
+      if py < by0 { by0 = py; }
+      if py > by1 { by1 = py; }
+    }
+    none2 = hex_edge::SCALE_EPS * hex_edge::SCALE_EPS * ((bx1 - bx0) * (bx1 - bx0) + (by1 - by0) * (by1 - by0));
+    past = 0.0;    // the furthest (x, y) lies right of an edge's line
+    near2 = -1.0;  // its least squared distance to an edge
     for m in 0..4 {
       a = f * 12 + m * 3;
       e = f * 12 + ((m + 1) % 4) * 3;
@@ -336,11 +350,22 @@ pub fn floor_heights(fl: const Floors, x: float, y: float) -> vector<float> {
       ay = fl.fl_xyz[a + 1] ?? 0.0;
       ex = (fl.fl_xyz[e] ?? 0.0) - ax;
       ey = (fl.fl_xyz[e + 1] ?? 0.0) - ay;
+      if ex * ex + ey * ey <= none2 { continue; }
       el = sqrt(ex * ex + ey * ey) ?? 0.0;
-      if el < 0.000001 { continue; }
       // counter-clockwise from above, the face lies left of each edge: how far right of it (x, y) lies
-      if (ey * (x - ax) - ex * (y - ay)) / el > fl.fl_seam { on = false; }
+      d = (ey * (x - ax) - ex * (y - ay)) / el;
+      if d > fl.fl_seam { on = false; }
+      if d > past { past = d; }
+      t = ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey);
+      if t < 0.0 { t = 0.0; }
+      if t > 1.0 { t = 1.0; }
+      gx = ax + t * ex - x;
+      gy = ay + t * ey - y;
+      if near2 < 0.0 || gx * gx + gy * gy < near2 { near2 = gx * gx + gy * gy; }
     }
+    // outside the face, a seam is measured to its nearest edge: past a sharp corner the edges' lines
+    // run on, a seam from each line meeting far beyond the corner
+    if past > 0.0 && near2 > fl.fl_seam * fl.fl_seam { on = false; }
     if !on { continue; }
     z = (fl.fl_plane[f * 3] ?? 0.0) * x + (fl.fl_plane[f * 3 + 1] ?? 0.0) * y + (fl.fl_plane[f * 3 + 2] ?? 0.0);
     // kept lowest first

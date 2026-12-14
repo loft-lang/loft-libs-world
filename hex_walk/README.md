@@ -26,7 +26,8 @@ routines stay.
   face facing up (no steeper than 45°) is stood on, whatever it is — a floor, a wall's top, a doorway's
   sill, a step's tread — and nothing else, so no level is declared beside what is drawn; faces a hair
   apart (a seam, `FLOOR_SEAM` unless given: a world drawn at scale s walks with s times the seam and
-  the cells) are one floor; the feet take the highest a step up reaches, else the lowest.
+  the cells) are one floor — the seam measured to a face's nearest edge, so it ends round a sharp
+  corner; the feet take the highest a step up reaches, else the lowest.
 - **`walk_ease`** — the doorway ease on its own: a stop within `wk_ahead` that a sidestep of at most
   `wk_nudge` frees, passage and not notch; a wall square across the way has none.
 - **`walk_pull`** / **`leaves_swing`** — a pull sends the leaf in hand towards the body; every leaf

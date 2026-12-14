@@ -155,7 +155,7 @@ pub struct DetailKind {
 /// Empty buffers.
 pub fn detail_out_new() -> DetailOut {
   DetailOut { do_quads: hex_edge::quads_new(), do_features: hex_edge::features_new(), do_roof: hex_roof::roof_details_new(),
-              do_holes: hex_roof::RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] },
+              do_holes: hex_roof::roof_faces_none(),
               do_anchors: [], do_feature: [], do_roof_detail: [], do_quad_from: [], do_guards: [] }
 }
 

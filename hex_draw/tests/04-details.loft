@@ -232,16 +232,15 @@ fn hatch_cut(_c: const DetailCtx, _under: fn(float, float) -> Surface, p: const 
 
 #test
 fn test_a_kind_opens_the_floor_it_stands_in_and_no_other() {
-  // a hatch at (1.5, 1.5) in the floor at 3: the floor 4 x 3 at 3 less it is 11 in 8 faces (cut by its
-  // four lines into 9 cells, its own dropped); the floor at 0 under it keeps its one face
+  // a hatch at (1.5, 1.5) in the floor at 3: the floor 4 x 3 at 3 less it is 11 in 4 faces (beyond each
+  // of its four sides in turn: 4 x 1, 2 x 2, 2 x 1, 1 x 1); the floor at 0 under it keeps its one face
   out = detail_out_new();
   hatch = DetailKind { dk_name: "hatch", dk_reach: 1.0, dk_cut: hatch_cut, dk_add: cuts_nothing };
   details_cut([hatch], ctx(), roof_under, [placed(0, ON_ITEM, 1.5, 1.5, 3.0, 0.0, 1.0, 1.0, 0.0, 1.0, -1, 0, 0)], out);
   assert(len(out.do_holes.rfc_n) == 1, "one opening, got {len(out.do_holes.rfc_n)}");
-  level = fn(z: float) -> hex_roof::RoofFit { hex_roof::RoofFit { rf_kind: hex_roof::ROOF_PLANE, rf_x: 0.0, rf_y: 0.0, rf_z: z, rf_slope: 0.0, rf_res: 0.0 } };
-  upper = hex_roof::roof_plane_faces(level(3.0), [0.0, 4.0, 4.0, 0.0], [0.0, 0.0, 3.0, 3.0], out.do_holes);
-  lower = hex_roof::roof_plane_faces(level(0.0), [0.0, 4.0, 4.0, 0.0], [0.0, 0.0, 3.0, 3.0], out.do_holes);
-  assert(len(upper.rfc_n) == 8 && len(lower.rfc_n) == 1, "the floor at 3 in 8 faces round the hatch, the one at 0 whole: {len(upper.rfc_n)}, {len(lower.rfc_n)}");
+  upper = hex_roof::roof_plane_faces(hex_roof::roof_level(3.0), [0.0, 4.0, 4.0, 0.0], [0.0, 0.0, 3.0, 3.0], out.do_holes);
+  lower = hex_roof::roof_plane_faces(hex_roof::roof_level(0.0), [0.0, 4.0, 4.0, 0.0], [0.0, 0.0, 3.0, 3.0], out.do_holes);
+  assert(len(upper.rfc_n) == 4 && len(lower.rfc_n) == 1, "the floor at 3 in 4 faces round the hatch, the one at 0 whole: {len(upper.rfc_n)}, {len(lower.rfc_n)}");
 }
 
 fn main() {

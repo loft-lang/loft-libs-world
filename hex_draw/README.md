@@ -79,7 +79,8 @@ ladder's are in `DetailOut.do_guards`, for the caller to stop a walk at.
 
 `shell_of_cells(sf, cells, unit, thick)` stands a building's outer walls on the outline of its cells
 (`cells_outlines`), their outer face on it and their thickness inside — the walls follow the outside of
-the hexes; `shell_of(sf, xs, ys, thick)` does the same for any outline.  A `Shell` holds each wall's
+the hexes; `shell_of(sf, xs, ys, thick)` does the same for any outline, and `shell_of_middle` for an
+outline drawn down the walls' middle (half a wall each side of it).  A `Shell` holds each wall's
 surface and outward normal, and each corner's outer, inner and middle points (the middle: the floors'
 outline, so a floor's edge runs in the walls).  The details read its walls (`shell_walls`);
 `shell_wall_quads` draws a wall with the openings they cut, its inside face a material of its own;
@@ -87,3 +88,26 @@ outline, so a floor's edge runs in the walls).  The details read its walls (`she
 `slab_quads` lays a floor: a slab less the holes the details opened in it (`DetailOut.do_holes`).
 The rooms are the caller's: lines it draws with `hex_edge::wall_quads`, on the hex edges or in metres.
 Worked by hand in `tests/07-shell.loft`.
+
+## Round walls
+
+A `Ring` is a circle on the plan: a round tower's, a turret's, a rotor duct's.  `ring_corners` is its
+polygon at the angles an arc's wall breaks at (a floor in it meets the wall exactly); `ring_seam`
+puts a whole ring's seam (which no opening may cross) away from its doors.
+
+A straight wall between rings runs only on the headings: a multiple of 30° (`ring_heading_ok`), or
+of 15° where the caller asks for the twenty-four — never the angle two circles alone give.  So it
+is a wall like any on the lattice, and its doors, windows and materials are placed as on any other.
+To reach a ring it runs on along its own heading until each face meets the ring:
+`ring_run(sf, a, b, deg, k, thick, in_less)` gives its surface and those ends, for
+`hex_edge::wall_quads` with the openings on that surface — a curtain run into two towers (both faces
+ending on the circle down the tower wall's middle, `in_less` 0), or a wall mitred to an arc wall as
+thick (`in_less` its thickness).  `ring_crossing` is where a line meets a ring.
+
+`shell_of_rings(sf, rings, sides, ins, thick)` is a building's shell round rings: an arc on each ring,
+and from each ring to the next one heading (the line touching the nearer ring, the other standing out
+past it) or two (meeting at a corner), each set its `ins` in from touching.  It is a `Shell`, so
+`shell_wall_quads` draws its walls — an arc wall's inside face its own material too — the openings on
+its surfaces are cut, and the details read it; `shell_outline` gives the outline on either face or
+the middle, with an arc's corners at its breaks, for its floors.  `RingShell` adds, per ring, its
+arc's wall and angles.  Worked by hand in `tests/11-rings.loft`.

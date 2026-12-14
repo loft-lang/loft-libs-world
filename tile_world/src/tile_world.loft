@@ -1243,22 +1243,40 @@ pub fn lay(w: World, from: const World, x: integer, y: integer, z: integer) {
       for i in 0..CHUNK {
         fx = c.cx * CHUNK + i;
         fy = c.cy * CHUNK + j;
-        r = raw(from, fx, fy, c.z);
-        v = word(from, fx, fy, c.z);
-        if r == UNSET && v == 0 { continue; }
-        if (v & 255) != 0 { set_edge(w, x + fx, y + fy, z + c.z, NORTH, v & 255); }
-        if ((v >> 8) & 255) != 0 { set_edge(w, x + fx, y + fy, z + c.z, WEST, (v >> 8) & 255); }
-        if r == UNSET { continue; }
-        put_raw(w, x + fx, y + fy, z + c.z, r);
-        set_rise(w, x + fx, y + fy, z + c.z, (v >> 16) & 15);
-        set_slant(w, x + fx, y + fy, z + c.z, (v >> 20) & 7);
-        set_ceiling(w, x + fx, y + fy, z + c.z, (v >> 23) & 15);
-        unstack(w, x + fx, y + fy, z + c.z);
+        _ = lay_cell(w, from, fx, fy, c.z, x + fx, y + fy, z + c.z);
       }
     }
   }
   for s in from.stacks {
-    unstack(w, x + s.x, y + s.y, z + s.z);
-    for t in s.things { place(w, x + s.x, y + s.y, z + s.z, t); }
+    if !is_set(from, s.x, s.y, s.z) { lay_stack(w, from, s.x, s.y, s.z, x + s.x, y + s.y, z + s.z); }
   }
+}
+
+/// Lay cell (sx, sy, sz) of stamp `from` on `w` at (x, y, z), mirrored east to west (`flip`) and
+/// then turned clockwise `turn` quarters: `lay`'s rule for one cell, for a caller that lists a
+/// stamp's cells once and lays them where it likes — a part tried in many places, a part with a row
+/// repeated.  The edges the cell holds are written on their turned sides (`turned_side`); a cell the
+/// stamp set replaces the cell there — its terrain, rise, slant looking the turned way
+/// (`turned_slant`) and ceiling — and its stack (`lay_stack`).  Whether the cell was set.
+pub fn lay_cell(w: World, from: const World, sx: integer, sy: integer, sz: integer, x: integer, y: integer, z: integer,
+                turn: integer = 0, flip: boolean = false) -> boolean {
+  r = raw(from, sx, sy, sz);
+  v = word(from, sx, sy, sz);
+  if (v & 255) != 0 { set_edge(w, x, y, z, turned_side(NORTH, turn, flip), v & 255); }
+  if ((v >> 8) & 255) != 0 { set_edge(w, x, y, z, turned_side(WEST, turn, flip), (v >> 8) & 255); }
+  if r == UNSET { return false; }
+  put_raw(w, x, y, z, r);
+  set_rise(w, x, y, z, (v >> 16) & 15);
+  set_slant(w, x, y, z, turned_slant((v >> 20) & 7, turn, flip));
+  set_ceiling(w, x, y, z, (v >> 23) & 15);
+  lay_stack(w, from, sx, sy, sz, x, y, z);
+  true
+}
+
+/// The stack of (x, y, z) in `w` made the stack of cell (sx, sy, sz) of stamp `from`: what lay
+/// there is gone, the stamp's things are placed in their order (none when it has none).  `lay`
+/// does this for every cell it sets and every cell it holds things on.
+pub fn lay_stack(w: World, from: const World, sx: integer, sy: integer, sz: integer, x: integer, y: integer, z: integer) {
+  unstack(w, x, y, z);
+  for t in things(from, sx, sy, sz) { place(w, x, y, z, t); }
 }

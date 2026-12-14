@@ -92,3 +92,43 @@ fn main() {
   test_the_ground_ends_against_the_outline();
   test_triangles_become_faces_walked_on();
 }
+
+// Inside an outline by the even-odd count (`sides_inside`), over every loop the sides hold: an L
+// with its notch to the north-east, and a square ring (an outline round a hole).  Away from the
+// sides `sides_distance` is positive exactly where `sides_inside` holds, its size the nearest side's.
+#test
+fn test_a_point_is_inside_an_outline_by_the_even_odd_count() {
+  l = outline_sides([0.0, 4.0, 4.0, 2.0, 2.0, 0.0], [0.0, 0.0, 2.0, 2.0, 4.0, 4.0]);
+  assert(sides_inside(l, 1.0, 1.0) && sides_inside(l, 3.0, 1.0) && sides_inside(l, 1.0, 3.0), "the L's three squares");
+  assert(!sides_inside(l, 3.0, 3.0) && !sides_inside(l, 5.0, 1.0) && !sides_inside(l, -1.0, 1.0), "its notch, east of it, west of it");
+  assert(near(sides_distance(l, 1.0, 3.0), 1.0) && near(sides_distance(l, 3.0, 3.0), -1.0), "a side 1 away, in and out");
+  ring = outline_sides([-4.0, 4.0, 4.0, -4.0], [-4.0, -4.0, 4.0, 4.0]);
+  ring += outline_sides([-1.0, 1.0, 1.0, -1.0], [-1.0, -1.0, 1.0, 1.0]);
+  assert(!sides_inside(ring, 0.0, 0.0) && sides_inside(ring, 2.5, 0.0) && !sides_inside(ring, 5.0, 0.0), "the hole, the ring, beyond");
+  assert(near(sides_distance(ring, 0.0, 0.0), -1.0) && near(sides_distance(ring, 2.5, 0.0), 1.5), "1 into the hole, 1.5 into the ring");
+}
+
+// A surface laid in an outline (`ground_lay`, @FR-HG-Surface): the cells whose centre lies inside
+// the square get the kind, the rest keep theirs.  Inside: rows -2 to 2 (row 3 at y 3.897 is out);
+// on an even row q -2 to 2 (x 3.0 in, 4.5 out), on an odd one q -2 to 1 (x -2.25 and 2.25 in,
+// -3.75 and 3.75 out) — 3 * 5 + 2 * 4 = 23 cells.  An outline past the ground's window lays every
+// cell of it; one of two corners lays none.
+#test
+fn test_a_surface_lays_on_the_cells_whose_centre_lies_inside() {
+  g = ground_new(-6, -6, 13, 13, 1.5, 0);
+  ground_lay(g, xs(), ys(), 7);
+  laid = 0;
+  for r in -6..7 {
+    for q in -6..7 {
+      odd = (r & 1) == 1;
+      want = r >= -2 && r <= 2 && q >= -2 && q <= (if odd { 1 } else { 2 });
+      k = hex_field::label_get(g.gr_kinds, q, r);
+      assert(k == (if want { 7 } else { 0 }), "({q}, {r}): {k}");
+      if k == 7 { laid += 1; }
+    }
+  }
+  assert(laid == 23, "23 cells laid: {laid}");
+  ground_lay(g, [-30.0, 30.0, 30.0, -30.0], [-30.0, -30.0, 30.0, 30.0], 3);
+  ground_lay(g, [0.0, 1.0], [0.0, 1.0], 9);
+  for r in -6..7 { for q in -6..7 { assert(hex_field::label_get(g.gr_kinds, q, r) == 3, "({q}, {r}) laid over"); } }
+}

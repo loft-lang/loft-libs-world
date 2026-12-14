@@ -56,6 +56,14 @@ lists):
 - `ground_triangles(g, xs, ys)` is the ground as it is drawn — each cell's six triangles — ending
   against the outline, the triangles it crosses cut along it (`hex_roof::roof_plane_faces`), so
   the ground meets the walls as a floor does inside; `ground_quads(q, tris, mat)` lays them into a
-  `hex_edge::Quads` as tops, walked on and pointed at.
+  `hex_edge::Quads` as tops, walked on and pointed at; `ground_cell_triangles(g, q, r)` is one
+  cell's six and `ground_cell_corner(g, q, r, j)` one corner of it, for a caller that draws the
+  ground cell by cell;
+- `ground_lay(g, xs, ys, kind)` lays a surface kind on the cells whose centre lies inside an
+  outline: a yard's paving, a field, a court.
 
-`tests/03-around.loft` works each through on a square.
+An outline asked about at many points has its sides made once, `outline_sides(xs, ys)`;
+`sides_inside(sides, x, y)` is whether a point lies inside them (the even-odd count, so a second
+loop is a hole) and `sides_distance(sides, x, y)` how far it lies from the nearest, positive inside.
+
+`tests/03-around.loft` works each through on a square, an L and a ring.

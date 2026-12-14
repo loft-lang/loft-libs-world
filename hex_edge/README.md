@@ -44,6 +44,9 @@ Beside `hex_field` (cell sets and their outlines), `hex_way` (centrelines) and `
   that turns (a door's leaf) lays its own over its faces with `quads_lay`, and its picture turns with
   it.  A face is added with `quad_add` and copied, picture and all, with `quad_copy`; how the frame is
   kept is the library's.  Worked by hand in `tests/07-pictures.loft`.
+- `quads_place` — faces drawn round the origin moved into a frame (`frame_new`): their corners, the
+  pictures laid on them and the circles they are drawn for go with them, so a thing drawn once stands
+  anywhere, turned any way.  Worked by hand in `tests/12-place.loft`.
 - `tile_add` — a drawing as a solid (@FR-HE-Tile): each pixel's cover pushed through a thickness, at
   any number of pixels and any size.  The drawing is a standard PNG as its designer saved it —
   `tile_cover_alpha` over its alpha (`imaging::png`, each pixel's `a`) — or, where a small machine
@@ -64,8 +67,10 @@ Beside `hex_field` (cell sets and their outlines), `hex_way` (centrelines) and `
   faces times s.  Every "none" a routine judges — a corner on a line or a polygon of no area in
   `face_add` (`SCALE_EPS`), two faces in one plane and what they share in `quads_overlaps` and
   `quads_compose` (`NEAR`, `LEAST`, `PIECE_NONE`) — is a part of the faces' own sizes, never a
-  length, so a vehicle drawn small in a game is the one walked round full size, scaled.  Worked by
-  hand in `tests/11-scale.loft`.
+  length, so a vehicle drawn small in a game is the one walked round full size, scaled.  Nor does
+  float noise choose anything in `quads_compose`: a face loses the faces against it in the order they
+  were drawn, a piece keeps only the corners that turn and starts at its least one.  Worked by hand in
+  `tests/11-scale.loft`.
 
 A guide: [docs/01-getting-started.loft](docs/01-getting-started.loft).
 

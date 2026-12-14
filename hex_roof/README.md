@@ -63,10 +63,18 @@ either.  Worked by hand in `tests/06-thickness.loft`.
 `roof_plane_faces(fit, xs, ys, holes)` answers a plane's faces over an outline less every hole lying on
 it — a floor with a stair's well and a hatch cut from it, a stair's slope, a roof of a single pitch.
 `holes` are convex faces with their corners at the height of the plane they open (`hex_draw`'s details
-answer them, `DetailOut.do_holes`); a hole at another height is another plane's.  The outline is cut
-by every hole edge's line, so the faces meet edge to edge and `roof_thickness_faces` makes a slab of
-them, closed round the outline and every hole and nowhere between two faces.  A convex outline with no
-hole answers itself, one face.  Worked by hand in `tests/07-plane.loft`.
+answer them, `DetailOut.do_holes`); a hole at another height is another plane's.  A flat floor's fit is
+`roof_level(z)`, and a plane with no hole takes `roof_faces_none()`.  An outline that turns
+in — a deck round two ducts, a U — is first cut into a few convex pieces: its ears, merged while two
+sharing a side make one convex piece, a corner that turns not at all dropped first.  Each hole is taken
+from every piece it reaches side by side — the part beyond its first side, of the rest the part beyond
+its second, and so on — so a hole of n sides (the circle a rotor turns in) cuts a piece into at most n
+and leaves a piece it misses whole.  A face has a corner wherever its edge passes a hole's corner, so
+`roof_thickness_faces` makes a slab of them, closed round the outline and every hole and nowhere
+between two faces.  A convex outline with no hole answers itself, one face.  What either judges none —
+a hole off the plane (`ROOF_FLAT`), a piece of no area or a corner that turns by none (`ROOF_NONE`), a
+point on an edge or on a hole's side (`ROOF_NEAR`) — is a part of the outline's size, so a plane drawn at any scale is cut as at full size,
+scaled.  Worked by hand in `tests/07-plane.loft`.
 
 ## A roof's architectural details
 

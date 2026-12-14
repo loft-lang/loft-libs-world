@@ -287,3 +287,32 @@ fn test_either_side_of_a_cliff_its_own_surface() {
   }
   assert(sloped > 0, "read as one surface, the ground slopes across the edge");
 }
+
+#test
+fn test_a_cell_s_triangles_are_the_ones_the_ground_draws() {
+  // on a hill (the heights differ corner to corner): cell (1, -2)'s six triangles are those
+  // `ground_triangles` draws for it with no outline, each corner one unit (2 x 1.5 / sqrt 12, 0.866)
+  // from the centre, at `ground_corner_height`'s height
+  g = ground_new(-6, -6, 13, 13, 1.5, 0);
+  ground_hill(g, 0.0, 0.0, 6.0, 3.0);
+  cell = ground_cell_triangles(g, 1, -2);
+  assert(len(cell) == 66, "six triangles of eleven numbers, {len(cell)}");
+  all = ground_triangles(g, [], []);
+  found = -1;
+  c = ground_centre(1.5, 1, -2);
+  for t in 0..len(all) / 11 {
+    if found < 0 && near(all[t * 11] ?? 0.0, c.0) && near(all[t * 11 + 1] ?? 0.0, c.1) { found = t; }
+  }
+  assert(found >= 0, "the ground draws the cell");
+  for i in 0..66 { assert(near(cell[i] ?? 0.0, all[found * 11 + i] ?? 0.0), "number {i}: {cell[i] ?? 0.0} against {all[found * 11 + i] ?? 0.0}"); }
+  unit = ground_unit(1.5);
+  for j in 0..6 {
+    ax = cell[j * 11 + 5] ?? 0.0;
+    ay = cell[j * 11 + 6] ?? 0.0;
+    d = sqrt((ax - c.0) * (ax - c.0) + (ay - c.1) * (ay - c.1)) ?? 0.0;
+    assert(near(d, unit), "corner {j} a unit out: {d}");
+    assert(near(cell[j * 11 + 7] ?? 0.0, ground_corner_height(g, lattice_k(1, -2) + corner_k(j), lattice_m(1, -2) + corner_m(j))), "corner {j} at its height");
+    p = ground_cell_corner(g, 1, -2, j);
+    assert(near(p.0, ax) && near(p.1, ay) && near(p.2, cell[j * 11 + 7] ?? 0.0), "corner {j} as ground_cell_corner gives it");
+  }
+}

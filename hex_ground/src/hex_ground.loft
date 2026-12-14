@@ -217,17 +217,32 @@ pub fn ground_dig(g: Ground, cells: HexSet, depth: float, m: const GroundMeasure
   }
 }
 
+// Whether the line from (x, y) running on in +x crosses side `sd` (x1, y1, x2, y2): a step of the
+// even-odd count `sides_inside` and `sides_distance` make.  A side meets the line's height at its
+// upper end and not at its lower, so a corner on the line is counted once.
+fn side_crosses(sd: (float, float, float, float), x: float, y: float) -> boolean {
+  (x1, y1, x2, y2) = sd;
+  if (y1 > y) == (y2 > y) { return false; }
+  x < x1 + ((y - y1) * (x2 - x1) / (y2 - y1) ?? 0.0)
+}
+
+// Whether (x, y) lies inside the sides (`outline_sides`; over all their loops, even-odd).  A point
+// on a side is inside or not by the line it lies on, as the count falls; a cell's centre on the
+// outline is a tie either answer settles.
+pub fn sides_inside(sides: const vector<(float, float, float, float)>, x: float, y: float) -> boolean {
+  inside = false;
+  for sd in sides { if side_crosses(sd, x, y) { inside = !inside; } }
+  inside
+}
+
 // How far (x, y) lies from the nearest of the sides, positive inside them (counted over all their
-// loops), negative outside.
+// loops, as `sides_inside`), negative outside.
 pub fn sides_distance(sides: const vector<(float, float, float, float)>, x: float, y: float) -> float {
   inside = false;
   near = 1000000.0;
   for sd in sides {
     (x1, y1, x2, y2) = sd;
-    if (y1 > y) != (y2 > y) {
-      cx = x1 + (y - y1) * (x2 - x1) / (y2 - y1) ?? x1;
-      if x < cx { inside = !inside; }
-    }
+    if side_crosses(sd, x, y) { inside = !inside; }
     dx = x2 - x1;
     dy = y2 - y1;
     l2 = dx * dx + dy * dy;
@@ -245,8 +260,9 @@ pub fn sides_distance(sides: const vector<(float, float, float, float)>, x: floa
 
 // ── a structure's ground ────────────────────────────────────────────────────
 
-// The sides of an outline (xs, ys), each from the corner before it: as `sides_distance` reads them.
-fn outline_sides(xs: const vector<float>, ys: const vector<float>) -> vector<(float, float, float, float)> {
+// The sides of an outline (xs, ys), each from the corner before it: as `sides_inside` and
+// `sides_distance` read them.  Made once for an outline asked about at many points.
+pub fn outline_sides(xs: const vector<float>, ys: const vector<float>) -> vector<(float, float, float, float)> {
   n = len(xs);
   [for i in 0..n { (xs[(i + n - 1) % n ?? 0] ?? 0.0, ys[(i + n - 1) % n ?? 0] ?? 0.0, xs[i] ?? 0.0, ys[i] ?? 0.0) }]
 }
@@ -292,6 +308,65 @@ pub fn ground_cells_under(g: const Ground, xs: const vector<float>, ys: const ve
   cells
 }
 
+// @FR-HG-Surface: a surface kind laid on the cells whose centre lies inside an outline
+// Lay surface `kind` on the cells of `g` whose centre lies inside the outline (xs, ys)
+// (`sides_inside`): a yard's paving, a field, a court.  The cells looked at are those of the
+// outline's window, a cell to spare round it, within the ground's.
+pub fn ground_lay(g: Ground, xs: const vector<float>, ys: const vector<float>, kind: integer) {
+  if len(xs) < 3 { return; }
+  sides = outline_sides(xs, ys);
+  lo_x = xs[0] ?? 0.0;
+  hi_x = lo_x;
+  lo_y = ys[0] ?? 0.0;
+  hi_y = lo_y;
+  for i in 0..len(xs) {
+    x = xs[i] ?? 0.0;
+    y = ys[i] ?? 0.0;
+    if x < lo_x { lo_x = x; }
+    if x > hi_x { hi_x = x; }
+    if y < lo_y { lo_y = y; }
+    if y > hi_y { hi_y = y; }
+  }
+  (qa, ra) = ground_cell_near(g.gr_step, lo_x, lo_y);
+  (qb, rb) = ground_cell_near(g.gr_step, hi_x, hi_y);
+  q0 = if qa - 1 > g.gr_q0 { qa - 1 } else { g.gr_q0 };
+  q1 = if qb + 2 < g.gr_q0 + g.gr_w { qb + 2 } else { g.gr_q0 + g.gr_w };
+  r0 = if ra - 1 > g.gr_r0 { ra - 1 } else { g.gr_r0 };
+  r1 = if rb + 2 < g.gr_r0 + g.gr_h { rb + 2 } else { g.gr_r0 + g.gr_h };
+  for r in r0..r1 {
+    for q in q0..q1 {
+      (x, y) = ground_centre(g.gr_step, q, r);
+      if sides_inside(sides, x, y) { label_set(g.gr_kinds, q, r, kind); }
+    }
+  }
+}
+
+// @FR-HG-Surface: a cell is six triangles about its centre, at its corners' heights
+// Corner j of cell (q, r) (`hex_field::corner_k`, `corner_m`; 0 .. 5 anticlockwise): where it lies,
+// a unit from the centre, and its height (`ground_corner_height`).  A tuple, so a caller drawing
+// the ground cell by cell holds nothing on the heap for it.
+pub fn ground_cell_corner(g: const Ground, q: integer, r: integer, j: integer) -> (float, float, float) {
+  c = ground_centre(g.gr_step, q, r);
+  (c.0 + (corner_k(j) as float) * g.gr_step * 0.5, c.1 + (corner_m(j) as float) * g.gr_step * 0.28867513459481287,
+   ground_corner_height(g, lattice_k(q, r) + corner_k(j), lattice_m(q, r) + corner_m(j)))
+}
+
+// @FR-HG-Surface
+// Cell (q, r)'s six triangles about its centre, at its height there and its corners' (`ground_cell_corner`),
+// in the order of its corners: eleven numbers a triangle as `ground_triangles` gives them — the
+// centre (x, y), then the centre, corner j and corner j + 1 (x, y, z), anticlockwise seen from above.
+pub fn ground_cell_triangles(g: const Ground, q: integer, r: integer) -> vector<float> {
+  c = ground_centre(g.gr_step, q, r);
+  z = height_get(g.gr_heights, q, r);
+  out: vector<float> = [];
+  for j in 0..6 {
+    a = ground_cell_corner(g, q, r, j);
+    b = ground_cell_corner(g, q, r, (j + 1) % 6 ?? 0);
+    out += [c.0, c.1, c.0, c.1, z, a.0, a.1, a.2, b.0, b.1, b.2];
+  }
+  out
+}
+
 // @FR-HG-Surface: the ground ends against a structure's outline
 // The ground as it is drawn — each cell's six triangles about its centre, at `ground_corner_height`'s
 // corners — less what lies inside the outline (xs, ys), so it ends against a structure's outer faces
@@ -300,8 +375,8 @@ pub fn ground_cells_under(g: const Ground, xs: const vector<float>, ys: const ve
 // Eleven numbers a triangle: its cell's centre (x, y), then its three corners (x, y, z), turning the
 // way the cell's own do (anticlockwise seen from above).
 pub fn ground_triangles(g: const Ground, xs: const vector<float>, ys: const vector<float>) -> vector<float> {
-  flat = hex_roof::RoofFit { rf_kind: hex_roof::ROOF_PLANE, rf_x: 0.0, rf_y: 0.0, rf_z: 0.0, rf_slope: 0.0, rf_res: 0.0 };
-  pieces = if len(xs) >= 3 { hex_roof::roof_plane_faces(flat, xs, ys) } else { hex_roof::RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] } };
+  flat = hex_roof::roof_level(0.0);
+  pieces = if len(xs) >= 3 { hex_roof::roof_plane_faces(flat, xs, ys) } else { hex_roof::roof_faces_none() };
   lox = 1000000.0;
   hix = -1000000.0;
   loy = 1000000.0;
@@ -314,23 +389,14 @@ pub fn ground_triangles(g: const Ground, xs: const vector<float>, ys: const vect
     if y < loy { loy = y; }
     if y > hiy { hiy = y; }
   }
-  kx = g.gr_step * 0.5;
-  my = g.gr_step * 0.28867513459481287;
   out: vector<float> = [];
   for r in g.gr_r0..g.gr_r0 + g.gr_h {
     for qq in g.gr_q0..g.gr_q0 + g.gr_w {
       c = ground_centre(g.gr_step, qq, r);
       z = height_get(g.gr_heights, qq, r);
-      k = lattice_k(qq, r);
-      m = lattice_m(qq, r);
       for j in 0..6 {
-        j1 = (j + 1) % 6 ?? 0;
-        ax = c.0 + (corner_k(j) as float) * kx;
-        ay = c.1 + (corner_m(j) as float) * my;
-        az = ground_corner_height(g, k + corner_k(j), m + corner_m(j));
-        bx = c.0 + (corner_k(j1) as float) * kx;
-        by = c.1 + (corner_m(j1) as float) * my;
-        bz = ground_corner_height(g, k + corner_k(j1), m + corner_m(j1));
+        (ax, ay, az) = ground_cell_corner(g, qq, r, j);
+        (bx, by, bz) = ground_cell_corner(g, qq, r, (j + 1) % 6 ?? 0);
         tri = [c.0, c.1, c.0, c.1, z, ax, ay, az, bx, by, bz];
         // clear of the outline's box: whole
         if len(xs) < 3 || (c.0 < lox && ax < lox && bx < lox) || (c.0 > hix && ax > hix && bx > hix) ||
