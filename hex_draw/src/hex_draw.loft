@@ -14,5 +14,6 @@ pub use cellopen::*;
 pub use cellrooms::*;
 pub use details::*;
 pub use shell::*;
+pub use rings::*;
 pub use balustrade::*;
 pub use spiral::*;

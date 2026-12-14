@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Faces moved into a frame (`quads_place`): a piece drawn round the origin stands anywhere, turned
+// any way, and carries its own picture (@FR-HE-Picture) and the circles its faces are drawn for
+// (@FR-HE-Bend) with it.  The frame of every test stands at (10, 20, 3), its +x along the world's +y:
+// a point (x, y, z) in it is the world's (10 - y, 20 + x, 3 + z).  Every expected value is worked
+// out by hand from that.
+use hex_edge::*;
+
+fn near(a: float, b: float) -> boolean { a - b < 0.000001 && b - a < 0.000001 }
+
+fn corner(q: const Quads, i: integer, k: integer) -> (float, float, float) {
+  (q.qd_xyz[i * 12 + k * 3] ?? 0.0, q.qd_xyz[i * 12 + k * 3 + 1] ?? 0.0, q.qd_xyz[i * 12 + k * 3 + 2] ?? 0.0)
+}
+
+fn same(p: (float, float, float), x: float, y: float, z: float) -> boolean { near(p.0, x) && near(p.1, y) && near(p.2, z) }
+
+fn show(p: (float, float, float)) -> text { "({p.0}, {p.1}, {p.2})" }
+
+fn pics(q: const Quads, k: integer) -> text {
+  s = "";
+  for p in quad_picture(q, k) { s += " ({p.0:.3}, {p.1:.3})"; }
+  s
+}
+
+fn frame() -> Frame { frame_new(10.0, 20.0, 3.0, 0.0, 1.0) }
+
+// A floor drawn before stays where it is.  A wall from (1, 0) to (3, 0), 2 high, its own picture laid
+// from (1, 0, 0) along +x and up +z, moves to (10, 21, 3) .. (10, 23, 5); its picture moves with it,
+// so its corners keep their places in it: (0, 0), (2, 0), (2, 2), (0, 2) — left behind, the first
+// corner would lie 9 along it.
+fn test_faces_move_into_a_frame_with_their_picture() {
+  q = quads_new();
+  quad_add(q, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), 1, PART_TOP);
+  quad_add(q, (1.0, 0.0, 0.0), (3.0, 0.0, 0.0), (3.0, 0.0, 2.0), (1.0, 0.0, 2.0), (0.0, -1.0, 0.0), 2, PART_FACE);
+  quads_lay(q, 1, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0));
+  quads_place(q, 1, frame());
+  assert(same(corner(q, 0, 1), 1.0, 0.0, 0.0), "the floor stays: {show(corner(q, 0, 1))}");
+  assert(same(corner(q, 1, 0), 10.0, 21.0, 3.0) && same(corner(q, 1, 1), 10.0, 23.0, 3.0)
+         && same(corner(q, 1, 2), 10.0, 23.0, 5.0) && same(corner(q, 1, 3), 10.0, 21.0, 5.0),
+         "the wall moved: {show(corner(q, 1, 0))} {show(corner(q, 1, 2))}");
+  assert(pics(q, 1) == " (0.000, 0.000) (2.000, 0.000) (2.000, 2.000) (0.000, 2.000)", "its picture: {pics(q, 1)}");
+}
+
+// A ring round (0, 0), its surface at radius 2, 1 thick, moved: each face of its sides is drawn for a
+// circle round (10, 20) now, of the same radius (2.5 outside, 1.5 inside), and its corners lie on it.
+fn test_a_ring_moved_keeps_its_circles() {
+  q = quads_new();
+  sf = surfaces_new();
+  f = features_new();
+  id = surf_arc(sf, 0.0, 0.0, 2.0);
+  _ = wall_quads(q, sf, f, id, -2.0 * PI, 2.0 * PI, -2.0 * PI, 2.0 * PI, 0.0, 1.0, 1.0, 1);
+  quads_place(q, 0, frame());
+  bent = 0;
+  for i in 0..q.qd_n {
+    (cx, cy, r) = quad_bend(q, i);
+    if r == 0.0 { continue; }
+    bent += 1;
+    assert(near(cx, 10.0) && near(cy, 20.0) && (near(r, 2.5) || near(r, 1.5)), "face {i} drawn for ({cx}, {cy}) radius {r}");
+    for k in 0..4 {
+      p = corner(q, i, k);
+      d = sqrt((p.0 - 10.0) * (p.0 - 10.0) + (p.1 - 20.0) * (p.1 - 20.0)) ?? 0.0;
+      assert(d - r < 0.0001 && r - d < 0.0001, "face {i} corner {k} {d} off its circle {r}");
+    }
+  }
+  assert(bent >= 94, "the two sides' faces, got {bent}");
+}

@@ -255,3 +255,49 @@ fn test_a_stamp_laid_adds_and_never_removes() {
   assert(tile_world::terrain(e, 21, 22, 0) == WALL && tile_world::rise(e, 21, 20, 0) == 2 && tile_world::top(e, 20, 22, 0) == BOX, "the turned part, laid");
   assert(!tile_world::is_set(e, 20, 21, 0) && tile_world::top(e, 20, 21, 0) == LAMP, "its unset cell unset, the lamp on it");
 }
+
+// A floor x -1..4, y -1..4 with a wall and a box at (1, 1) and a fence east of (0, 0): what a part
+// is laid over, so its unset cell and the edges it does not hold have something to keep.
+fn floor_round() -> tile_world::World {
+  w = tile_world::world();
+  kinds(w);
+  tile_world::fill(w, -1, -1, 4, 4, 0, FLOOR);
+  tile_world::set_terrain(w, 1, 1, 0, WALL);
+  tile_world::place(w, 1, 1, 0, BOX);
+  tile_world::set_edge(w, 0, 0, 0, tile_world::EAST, FENCE);
+  w
+}
+
+// Laid a cell at a time (`lay_cell`, then `lay_stack` for the lamp on its unset cell), each where
+// `stamp_spot` sends it, the part is the part turned and laid whole — each of the eight ways, a
+// ceiling going round with the rest.  A cell laid twice is in two places, its fence with it; an
+// unset cell lays no stack of its own (`lay_stack` does).
+fn test_a_stamp_laid_a_cell_at_a_time() {
+  s = part();
+  tile_world::set_ceiling(s, 0, 1, 0, 3);
+  b = tile_world::stamp_box(s);
+  for way in 0..8 {
+    turn = way % 4;
+    flip = way >= 4;
+    whole = floor_round();
+    tile_world::lay(whole, tile_world::turned(s, turn, flip), 0, 0, 0);
+    cells = floor_round();
+    set = 0;
+    for y in 0..2 {
+      for x in 0..3 {
+        at = tile_world::stamp_spot(b.0, b.1, b.2, b.3, turn, flip, x, y);
+        if tile_world::lay_cell(cells, s, x, y, 0, at.0, at.1, 0, turn, flip) { set += 1; }
+      }
+    }
+    lamp = tile_world::stamp_spot(b.0, b.1, b.2, b.3, turn, flip, 1, 1);
+    tile_world::lay_stack(cells, s, 1, 1, 0, lamp.0, lamp.1, 0);
+    assert(set == 5, "way {way}: five cells set: {set}");
+    assert(alike(whole, cells), "way {way}: a cell at a time is the stamp laid whole");
+  }
+  e = tile_world::world();
+  kinds(e);
+  assert(tile_world::lay_cell(e, s, 1, 0, 0, 5, 5, 0) && tile_world::lay_cell(e, s, 1, 0, 0, 6, 5, 0), "(1, 0) is set");
+  assert(tile_world::terrain(e, 5, 5, 0) == FLOOR && tile_world::edge(e, 5, 5, 0, tile_world::NORTH) == FENCE
+         && tile_world::terrain(e, 6, 5, 0) == FLOOR && tile_world::edge(e, 6, 5, 0, tile_world::NORTH) == FENCE, "laid twice, its fence twice");
+  assert(!tile_world::lay_cell(e, s, 1, 1, 0, 7, 5, 0) && !tile_world::is_set(e, 7, 5, 0) && tile_world::top(e, 7, 5, 0) == 0, "an unset cell: nothing, not its lamp");
+}

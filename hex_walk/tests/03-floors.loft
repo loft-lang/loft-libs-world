@@ -77,6 +77,38 @@ fn test_two_faces_a_hair_apart_are_one_floor() {
   assert(same(floor_heights(narrow, 4.005, 5.0), [0.0]), "a narrower seam: {floor_heights(narrow, 4.005, 5.0)}");
 }
 
+// A short edge is an edge at any scale: a face from (0, 0) to (2, 0) to (2, 1) to (1.99998, 1), its
+// edge from (2, 1) to (1.99998, 1) 0.00002 long, its seam 0.01.  The point (2.005, 1.012) lies 0.012
+// past that edge, more than the seam, though within it of the edges either side ((2.005 - 2) = 0.005
+// past the east one; (1.99998 · 0.012 - 0.00002) / 2.23606 = 0.0085 past the diagonal): off the face.
+// At a hundredth of the size, the edge 2e-7 long, it is off the face still; (1.5, 0.5) is on it.
+fn test_a_short_edge_is_an_edge_at_any_scale() {
+  for s in [1.0, 0.01] {
+    q = hex_edge::quads_new();
+    hex_edge::quad_add(q, (0.0, 0.0, s), (2.0 * s, 0.0, s), (2.0 * s, s, s), (1.99998 * s, s, s), UP, 1, hex_edge::PART_TOP);
+    fl = walk_floors(q, 0, s, 0.01 * s);
+    assert(len(floor_heights(fl, 2.005 * s, 1.012 * s)) == 0, "at {s}, past the short edge: {floor_heights(fl, 2.005 * s, 1.012 * s)}");
+    assert(same(floor_heights(fl, 1.5 * s, 0.5 * s), [s]), "at {s}, on the face: {floor_heights(fl, 1.5 * s, 0.5 * s)}");
+  }
+}
+
+// A seam is measured to the face's nearest edge, not to each edge's line: a thin triangle (0, 0),
+// (1, 0), (1, 0.1), its corner at (0, 0) 5.7° sharp, seam 0.05.  (-0.3, 0) lies on the line of its
+// south edge, 1.3 west of its east edge, and (0.1 · 1.3 - 0.1) / 1.005 = 0.0299 past the line of its
+// long edge (from (1, 0.1) to (0, 0)), each within the seam; but 0.3 from the corner: off the face.
+// (0.5, -0.04) lies 0.04 south of the south edge: on it.  At 1 and at a hundredth of the size; a
+// second face from x = -1 to -0.8 and one cell 4 wide hold both points inside the floors' grid.
+fn test_a_seam_ends_round_a_sharp_corner() {
+  for s in [1.0, 0.01] {
+    q = hex_edge::quads_new();
+    hex_edge::quad_add(q, (0.0, 0.0, s), (s, 0.0, s), (s, 0.1 * s, s), (s, 0.1 * s, s), UP, 1, hex_edge::PART_TOP);
+    hex_edge::quad_add(q, (-s, 0.0, s), (-0.8 * s, 0.0, s), (-0.8 * s, 0.1 * s, s), (-s, 0.1 * s, s), UP, 1, hex_edge::PART_TOP);
+    fl = walk_floors(q, 0, 4.0 * s, 0.05 * s);
+    assert(len(floor_heights(fl, -0.3 * s, 0.0)) == 0, "at {s}, beyond the corner: {floor_heights(fl, -0.3 * s, 0.0)}");
+    assert(same(floor_heights(fl, 0.5 * s, -0.04 * s), [s]), "at {s}, a seam off the edge: {floor_heights(fl, 0.5 * s, -0.04 * s)}");
+  }
+}
+
 // Over the platform, with feet at 0 the step up of 0.45 reaches its top, 0.4; at 3 the deck; at 1 the
 // platform again (the deck is 2 over).  At -5 nothing is within a step: the lowest, the ground.  On the
 // ramp at y = 1 with feet at 0.3: 0.57735.  A height in `more` (a stair's slope, 0.3) is a floor like

@@ -1474,7 +1474,10 @@ pub fn quads_compose(q: const Quads, clear: const vector<integer> = [PART_GLASS]
   }
   out = quads_new();
   for i in 0..q.qd_n {
+    // what it loses, taken in the order the faces were drawn: faces as far out as each other come in
+    // either order from the sort by plane, by float noise, and the pieces depend on the order
     cut = against[i].ag;
+    cut.sort();
     k = at[i] ?? -1;
     if len(cut) == 0 || k < 0 {
       quad_copy(out, q, i);
@@ -1500,8 +1503,20 @@ pub fn quads_compose(q: const Quads, clear: const vector<integer> = [PART_GLASS]
     facing = (nx * sg, ny * sg, nz * sg);
     m = q.qd_mat[i] ?? 0;
     pt = q.qd_part[i] ?? 0;
+    size = span2(quad_corners(q, i));
     for pc in pieces {
-      v = pc.fl;
+      // its corners that turn, as `face_add` keeps them, from its least corner on the plane (least u,
+      // then least v, a tie judged by the face's size): where a clip starts a piece depends on float
+      // noise, and the fan below on where the piece starts
+      turning = flat_turning(pc.fl, size);
+      tie = SCALE_EPS * (sqrt(size) ?? 0.0);
+      first = 0;
+      for c in 0..len(turning) {
+        p = pc.fl[turning[c] ?? 0] ?? (0.0, 0.0);
+        b = pc.fl[turning[first] ?? 0] ?? (0.0, 0.0);
+        if p.0 < b.0 - tie || (p.0 <= b.0 + tie && p.1 < b.1 - tie) { first = c; }
+      }
+      v = [for c in 0..len(turning) { pc.fl[turning[(c + first) % len(turning) ?? 0] ?? 0] ?? (0.0, 0.0) }];
       // a fan of quads from its first corner, a triangle (its last corner twice) to end an odd one
       j = 1;
       while j + 1 < len(v) {
@@ -1630,6 +1645,42 @@ pub fn frame_in(fr: const Frame, x: float, y: float, z: float, ux: float, uy: fl
   frame_new(o.0, o.1, o.2, w.0, w.1)
 }
 
+// @FR-HE-Picture @FR-HE-Bend: a piece moved carries its own picture and its circles with it
+/// The faces of `q` from `from` on moved into the frame `fr`, as if drawn in it: their corners, the
+/// pictures a piece laid on them (`quads_lay`) and the circles they are drawn for (`quad_bend`).  A
+/// thing drawn once round the origin then stands anywhere, turned any way: a vehicle parked beside a
+/// house.  A face with no picture of its own keeps the world's (@FR-HE-Picture).
+pub fn quads_place(q: Quads, from: integer, fr: const Frame) {
+  moved: vector<boolean> = [for _ in 0..len(q.qd_pic) / 9 { false }];
+  for i in from..q.qd_n {
+    for c in 0..4 {
+      k = i * 12 + c * 3;
+      p = frame_at(fr, q.qd_xyz[k] ?? 0.0, q.qd_xyz[k + 1] ?? 0.0, q.qd_xyz[k + 2] ?? 0.0);
+      q.qd_xyz[k] = p.0;
+      q.qd_xyz[k + 1] = p.1;
+      q.qd_xyz[k + 2] = p.2;
+    }
+    // a picture laid over several faces moves once
+    lk = q.qd_lay[i] ?? -1;
+    if lk >= 0 && !(moved[lk] ?? true) {
+      moved[lk] = true;
+      o = frame_at(fr, q.qd_pic[lk * 9] ?? 0.0, q.qd_pic[lk * 9 + 1] ?? 0.0, q.qd_pic[lk * 9 + 2] ?? 0.0);
+      u = frame_way(fr, q.qd_pic[lk * 9 + 3] ?? 0.0, q.qd_pic[lk * 9 + 4] ?? 0.0, q.qd_pic[lk * 9 + 5] ?? 0.0);
+      v = frame_way(fr, q.qd_pic[lk * 9 + 6] ?? 0.0, q.qd_pic[lk * 9 + 7] ?? 0.0, q.qd_pic[lk * 9 + 8] ?? 0.0);
+      for c in 0..3 {
+        q.qd_pic[lk * 9 + c] = if c == 0 { o.0 } else if c == 1 { o.1 } else { o.2 };
+        q.qd_pic[lk * 9 + 3 + c] = if c == 0 { u.0 } else if c == 1 { u.1 } else { u.2 };
+        q.qd_pic[lk * 9 + 6 + c] = if c == 0 { v.0 } else if c == 1 { v.1 } else { v.2 };
+      }
+    }
+    if (q.qd_bend[3 * i + 2] ?? 0.0) > 0.0 {
+      cp = frame_at(fr, q.qd_bend[3 * i] ?? 0.0, q.qd_bend[3 * i + 1] ?? 0.0, 0.0);
+      q.qd_bend[3 * i] = cp.0;
+      q.qd_bend[3 * i + 1] = cp.1;
+    }
+  }
+}
+
 // @FR-HE-Scale: a routine drawing a shape at scale s draws the full-size one's faces times s
 /// How small a thing is against the size it is judged by to count as none: a polygon's area against
 /// the square of its size, a turn's sine, a side against its polygon (squared).  A part, not a
@@ -1678,6 +1729,37 @@ fn in_triangle(p: (float, float), a: (float, float), b: (float, float), c: (floa
   flat_turn(a, b, p) >= 0.0 && flat_turn(b, c, p) >= 0.0 && flat_turn(c, a, p) >= 0.0
 }
 
+// @FR-HE-Scale: a corner that does not turn is none, by the polygon's own size
+// The corners of the flat polygon that turn, by number: a turn whose sine is under SCALE_EPS is none,
+// and a side under a hundred-thousandth of the polygon's size (`size`, the square of its box's diagonal;
+// the side's square under a thousandth of SCALE_EPS's part of it) no side.  `face_add` draws a face by
+// them, and `quads_compose` a piece, so a corner that lies on a line by float noise alone is dropped at
+// every scale alike.
+fn flat_turning(flat: const vector<(float, float)>, size: float) -> vector<integer> {
+  ix: vector<integer> = [for k in 0..len(flat) { k }];
+  cut = true;
+  while cut && len(ix) >= 3 {
+    cut = false;
+    m = len(ix);
+    for k in 0..m {
+      a = flat[ix[(k + m - 1) % m ?? 0] ?? 0] ?? (0.0, 0.0);
+      b = flat[ix[k] ?? 0] ?? a;
+      c = flat[ix[(k + 1) % m ?? 0] ?? 0] ?? a;
+      dx = b.0 - a.0;
+      dy = b.1 - a.1;
+      ex = c.0 - b.0;
+      ey = c.1 - b.1;
+      t = flat_turn(a, b, c);
+      if t * t <= SCALE_EPS * SCALE_EPS * (dx * dx + dy * dy) * (ex * ex + ey * ey) || dx * dx + dy * dy < 0.001 * SCALE_EPS * size {
+        ix.remove(k);
+        cut = true;
+        break;
+      }
+    }
+  }
+  ix
+}
+
 /// A flat polygon — its corners in order, either way round, any shape that does not cross itself —
 /// into `q`, facing `out` — or, `out` (0, 0, 0), the side its corners turn counter-clockwise seen
 /// from: a convex one a fan of quads (two triangles to a quad), any other cut ear by ear into
@@ -1702,29 +1784,7 @@ pub fn face_add(q: Quads, pts: const vector<(float, float, float)>, out: (float,
     flat += [if sg < 0.0 { (f.0, 0.0 - f.1) } else { f }];
   }
   // its corners less those that do not turn
-  ix: vector<integer> = [for k in 0..len(pts) { k }];
-  cut = true;
-  while cut && len(ix) >= 3 {
-    cut = false;
-    m = len(ix);
-    for k in 0..m {
-      a = flat[ix[(k + m - 1) % m ?? 0] ?? 0] ?? (0.0, 0.0);
-      b = flat[ix[k] ?? 0] ?? a;
-      c = flat[ix[(k + 1) % m ?? 0] ?? 0] ?? a;
-      dx = b.0 - a.0;
-      dy = b.1 - a.1;
-      ex = c.0 - b.0;
-      ey = c.1 - b.1;
-      t = flat_turn(a, b, c);
-      // a turn whose sine is under SCALE_EPS is none, and a side under a hundred-thousandth of the
-      // polygon's size (its square under a thousandth of SCALE_EPS's part of the size's) no side
-      if t * t <= SCALE_EPS * SCALE_EPS * (dx * dx + dy * dy) * (ex * ex + ey * ey) || dx * dx + dy * dy < 0.001 * SCALE_EPS * size {
-        ix.remove(k);
-        cut = true;
-        break;
-      }
-    }
-  }
+  ix = flat_turning(flat, size);
   m = len(ix);
   if m < 3 { return; }
   convex = true;

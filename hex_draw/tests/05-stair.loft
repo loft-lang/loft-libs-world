@@ -121,7 +121,6 @@ fn test_its_slab_hangs_under_its_steps_its_guard_from_the_foot_to_a_rail_s_heigh
 fn test_it_opens_its_well_in_its_own_floor_only() {
   // the floor 5 x 4 at 2.4 (x 0 .. 5, y -2 .. 2) less the well 3.43 x 1.5: 14.855; the floor at 0 whole
   out = built();
-  level = fn(z: float) -> hex_roof::RoofFit { hex_roof::RoofFit { rf_kind: hex_roof::ROOF_PLANE, rf_x: 0.0, rf_y: 0.0, rf_z: z, rf_slope: 0.0, rf_res: 0.0 } };
   area = fn(r: hex_roof::RoofFaces) -> float {
     a = 0.0;
     at = 0;
@@ -135,8 +134,8 @@ fn test_it_opens_its_well_in_its_own_floor_only() {
     }
     a * 0.5
   };
-  upper = hex_roof::roof_plane_faces(level(2.4), [0.0, 5.0, 5.0, 0.0], [-2.0, -2.0, 2.0, 2.0], out.do_holes);
-  lower = hex_roof::roof_plane_faces(level(0.0), [0.0, 5.0, 5.0, 0.0], [-2.0, -2.0, 2.0, 2.0], out.do_holes);
+  upper = hex_roof::roof_plane_faces(hex_roof::roof_level(2.4), [0.0, 5.0, 5.0, 0.0], [-2.0, -2.0, 2.0, 2.0], out.do_holes);
+  lower = hex_roof::roof_plane_faces(hex_roof::roof_level(0.0), [0.0, 5.0, 5.0, 0.0], [-2.0, -2.0, 2.0, 2.0], out.do_holes);
   assert(near(area(upper), 14.855) && near(area(lower), 20.0), "the floor at 2.4 less its well, 14.855; the one at 0 whole: {area(upper)}, {area(lower)}");
 }
 

@@ -118,3 +118,15 @@ fn main() {
   test_a_branch_over_the_front_is_a_gable_with_its_valleys();
   test_the_roof_runs_on_past_an_outline_grown_by_its_overhang();
 }
+
+fn test_a_slope_nothing_crosses_is_one_face() {
+  // the ridge along the outline's length, y = 0 from x -4 to 4: its two slopes, each the whole side
+  // of it, one face of four corners — 8 x 2 = 16 on the plan each, the eaves at 5 - 0.5 x 2 = 4
+  t = track_new();
+  track_straight(t, -4.0, 0.0, 4.0, 0.0);
+  r = roof_ridge_faces(t, 5.0, 0.5, rect_x(), rect_y());
+  assert(len(r.rfc_n) == 2, "two faces, {len(r.rfc_n)}");
+  for f in 0..2 { assert((r.rfc_n[f] ?? 0) == 4, "face {f}: four corners, {r.rfc_n[f] ?? 0}"); }
+  assert(near(area_of(r, 0, 1), 16.0) && near(area_of(r, 0, -1), 16.0), "16 a side: {area_of(r, 0, 1)}, {area_of(r, 0, -1)}");
+  assert(faces_hold(r, fn(x: float, y: float) -> float { 5.0 - 0.5 * (if y < 0.0 { 0.0 - y } else { y }) }), "every corner on the roof");
+}

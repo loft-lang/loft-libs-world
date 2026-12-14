@@ -69,7 +69,83 @@ fn test_boxes_drawn_small_compose_as_they_do_at_full_size() {
   assert(worst(outs[0]!, outs[1]!, 0.01) < 0.000000000001, "composed small is composed big, scaled");
 }
 
+// A ring and two blocks on each of its inner faces: an arc wall round the whole circle, radius 1 at its
+// middle and 0.1 thick, 0.5 high, its centre off the origin (0.3, -0.2) so its corners carry float
+// noise.  On each inner face (radius 0.95, between the wall's own corners) two faces stand back to back
+// with it, overlapping each other: its left 6/10 from 0.1 to 0.3 and its right 6/10 from 0.2 to 0.4.
+// Each is measured from its own first corner, so the two lie as far out as each other but for float
+// noise, and taking them off in the other order cuts the rest into other pieces.  Composed, the
+// blocks go and each inner face keeps its chord (2 · 0.95 sin 3.75° = 0.124266) times 0.5 less the
+// blocks' 0.6 · 0.2 twice less their 0.2 · 0.1 in common: 0.28 of it.  With the outer faces (48 ·
+// 2 · 1.05 sin 3.75° · 0.5 = 3.296316) and the tops (24 sin 7.5° (1.05² − 0.95²) = 0.626526) the wall
+// keeps 5.592979 (it stands on the ground: no foot).  Drawn at 1/10 and at 3/100 of its size every
+// face is the full-size one, scaled — corner for corner, in order: the faces a face loses are taken in
+// one order, a piece starts at one corner, and a corner on a line by noise is no corner.
+fn blocks(s: float, blks: const vector<(float, float, float, float)>) -> Quads {
+  q = quads_new();
+  sf = surfaces_new();
+  id = surf_arc(sf, 0.3 * s, -0.2 * s, s);
+  _ = wall_quads(q, sf, features_new(), id, 0.0 - PI * s, PI * s, 0.0 - PI * s, PI * s, 0.0, 0.5 * s, 0.1 * s, 1);
+  for k in 0..ARC_PIECES {
+    a = 2.0 * PI * (k as float) / (ARC_PIECES as float) - PI;
+    b = 2.0 * PI * ((k + 1) as float) / (ARC_PIECES as float) - PI;
+    pa = (0.3 * s + 0.95 * s * cos(a), -0.2 * s + 0.95 * s * sin(a));
+    pb = (0.3 * s + 0.95 * s * cos(b), -0.2 * s + 0.95 * s * sin(b));
+    at = fn(f: float) -> (float, float) { (pa.0 + (pb.0 - pa.0) * f, pa.1 + (pb.1 - pa.1) * f) };
+    for blk in blks {
+      u0 = at(blk.0);
+      u1 = at(blk.1);
+      face_add(q, [(u0.0, u0.1, blk.2 * s), (u1.0, u1.1, blk.2 * s), (u1.0, u1.1, blk.3 * s), (u0.0, u0.1, blk.3 * s)], (0.0, 0.0, 0.0), 2, PART_FACE);
+    }
+  }
+  q
+}
+
+// The float's own step: 2.2e-16 where it is a double, 1.2e-7 where it is a single (a 32-bit program).
+// A tolerance follows it, so the test holds at either width.
+fn float_step() -> float {
+  e = 1.0;
+  while 1.0 + e * 0.5 > 1.0 { e = e * 0.5; }
+  e
+}
+
+// The area of q's faces of material mat (a quad's: half its diagonals' cross product).
+fn area_of(q: const Quads, mat: integer) -> float {
+  t = 0.0;
+  for k in 0..q.qd_n {
+    if q.qd_mat[k] != mat { continue; }
+    c = [for j in 0..12 { q.qd_xyz[k * 12 + j] ?? 0.0 }];
+    ux = (c[6] ?? 0.0) - (c[0] ?? 0.0); uy = (c[7] ?? 0.0) - (c[1] ?? 0.0); uz = (c[8] ?? 0.0) - (c[2] ?? 0.0);
+    vx = (c[9] ?? 0.0) - (c[3] ?? 0.0); vy = (c[10] ?? 0.0) - (c[4] ?? 0.0); vz = (c[11] ?? 0.0) - (c[5] ?? 0.0);
+    wx = uy * vz - uz * vy; wy = uz * vx - ux * vz; wz = ux * vy - uy * vx;
+    t += 0.5 * (sqrt(wx * wx + wy * wy + wz * wz) ?? 0.0);
+  }
+  t
+}
+
+fn test_faces_back_to_back_compose_alike_at_any_scale() {
+  // the blocks overlapping (as above), then two bands across the whole face, from 0.1 to 0.2 and from
+  // 0.3 to 0.4: each inner face keeps 0.3 of its chord, three pieces of it — 48 outer faces, 48 tops and
+  // 3 · 48, 240; the wall 3.296316 + 0.626526 + 48 · 0.124266 · 0.3 = 5.712271.  The bands' corners
+  // meet the face's sides at the wall's own corners, where a clip leaves a corner on a line by noise.
+  // the hand-worked areas to their six decimals, or to the sum of 240 faces' rounding in a single
+  tol = 0.00001 + 1000.0 * float_step() * 6.0;
+  for c in [([(0.0, 0.6, 0.1, 0.3), (0.4, 1.0, 0.2, 0.4)], 5.592979, 0), ([(0.0, 1.0, 0.1, 0.2), (0.0, 1.0, 0.3, 0.4)], 5.712271, 240)] {
+    big = quads_compose(blocks(1.0, c.0));
+    w = area_of(big, 1);
+    assert(w > c.1 - tol && w < c.1 + tol && area_of(big, 2) == 0.0, "the wall keeps {c.1}, the blocks nothing: {w}, {area_of(big, 2)}");
+    assert(c.2 == 0 || big.qd_n == c.2, "the wall in {c.2} faces: {big.qd_n}");
+    for s in [0.1, 0.03] {
+      small = quads_compose(blocks(s, c.0));
+      assert(small.qd_n == big.qd_n, "at {s}, composed {small.qd_n} faces, at full size {big.qd_n}");
+      // corner for corner: to a thousand millionth's thousandth at a double, a few of a single's steps
+      assert(worst(big, small, s) < 0.000000000001 + 16.0 * float_step() * s, "at {s}, composed small is composed big, scaled: {worst(big, small, s)}");
+    }
+  }
+}
+
 fn main() {
   test_a_circle_drawn_small_keeps_every_corner();
   test_boxes_drawn_small_compose_as_they_do_at_full_size();
+  test_faces_back_to_back_compose_alike_at_any_scale();
 }

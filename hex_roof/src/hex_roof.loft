@@ -903,6 +903,15 @@ pub struct RoofFaces {
   pub rfc_side: vector<integer>,
 }
 
+/// A level plane at height `z`: a flat floor's or roof's fit, which `roof_eval` answers as `z`
+/// everywhere and `roof_plane_faces` draws flat.
+pub fn roof_level(z: float) -> RoofFit {
+  RoofFit { rf_kind: ROOF_PLANE, rf_x: 0.0, rf_y: 0.0, rf_z: z, rf_slope: 0.0, rf_res: 0.0 }
+}
+
+/// No faces: the holes of a plane that has none (`roof_plane_faces`, `hex_draw::slab_quads`).
+pub fn roof_faces_none() -> RoofFaces { RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] } }
+
 // A convex polygon on the plan.
 struct RoofPoly {
   px: vector<float>,
@@ -910,7 +919,9 @@ struct RoofPoly {
 }
 
 // The polygon cut by the line a x + b y = c: the part where a x + b y >= c (`keep` 1) or <= c (-1).
-fn poly_cut(p: const RoofPoly, a: float, b: float, c: float, keep: float) -> RoofPoly {
+// A corner nearer the line than the square root of `near2` lies on it, in both parts and no crossing:
+// float noise does not choose which part keeps it, nor where the part starts.
+fn poly_cut(p: const RoofPoly, a: float, b: float, c: float, keep: float, near2: float = 0.0) -> RoofPoly {
   n = len(p.px);
   ox: vector<float> = [];
   oy: vector<float> = [];
@@ -920,6 +931,8 @@ fn poly_cut(p: const RoofPoly, a: float, b: float, c: float, keep: float) -> Roo
     x1 = p.px[j] ?? 0.0; y1 = p.py[j] ?? 0.0;
     s0 = (a * x0 + b * y0 - c) * keep;
     s1 = (a * x1 + b * y1 - c) * keep;
+    if s0 * s0 <= near2 * (a * a + b * b) { s0 = 0.0; }
+    if s1 * s1 <= near2 * (a * a + b * b) { s1 = 0.0; }
     if s0 >= 0.0 { ox += [x0]; oy += [y0]; }
     if (s0 > 0.0 && s1 < 0.0) || (s0 < 0.0 && s1 > 0.0) {
       f = s0 / (s0 - s1) ?? 0.0;
@@ -941,9 +954,80 @@ fn poly_area2(xs: const vector<float>, ys: const vector<float>) -> float {
   a
 }
 
-// The outline cut into triangles by its ears (a simple polygon of a few corners).
-fn poly_ears(xs: const vector<float>, ys: const vector<float>) -> vector<RoofPoly> {
-  out: vector<RoofPoly> = [];
+// The outline in convex pieces: its ears (`poly_ear_corners`), each merged into a piece it shares a
+// side with while the two make one convex polygon (a turn under `none` is none), so an outline with a
+// few corners that turn in is a few pieces however many corners turn out.  Every corner is one of the
+// outline's: the pieces meet along its diagonals.
+fn poly_convex_pieces(xs0: const vector<float>, ys0: const vector<float>, none: float) -> vector<RoofPoly> {
+  // a corner turning by no more than `none` — on a straight run, or one given twice — is none
+  xs: vector<float> = [for x in xs0 { x }];
+  ys: vector<float> = [for y in ys0 { y }];
+  dropped = true;
+  while dropped && len(xs) > 3 {
+    dropped = false;
+    n = len(xs);
+    for i in 0..n {
+      a = (i + n - 1) % n ?? 0;
+      c = (i + 1) % n ?? 0;
+      cr = ((xs[i] ?? 0.0) - (xs[a] ?? 0.0)) * ((ys[c] ?? 0.0) - (ys[i] ?? 0.0)) - ((ys[i] ?? 0.0) - (ys[a] ?? 0.0)) * ((xs[c] ?? 0.0) - (xs[i] ?? 0.0));
+      if cr <= none && cr >= 0.0 - none {
+        xs.remove(i);
+        ys.remove(i);
+        dropped = true;
+        break;
+      }
+    }
+  }
+  pieces: vector<vector<integer>> = [];
+  for t in poly_ear_corners(xs, ys, none) {
+    pieces += [t];
+    // merge while any two pieces sharing a side make one convex polygon
+    merged = true;
+    while merged {
+      merged = false;
+      last = len(pieces) - 1;
+      p = pieces[last] ?? [];
+      for o in 0..last {
+        u = poly_union(pieces[o] ?? [], p);
+        if len(u) == 0 { continue; }
+        if !poly_convex([for k in u { xs[k] ?? 0.0 }], [for k in u { ys[k] ?? 0.0 }], none) { continue; }
+        pieces[o] = u;
+        pieces.remove(last);
+        // the merged piece goes last, to try it against the rest
+        pieces += [pieces[o] ?? []];
+        pieces.remove(o);
+        merged = true;
+        break;
+      }
+    }
+  }
+  [for pc in pieces { RoofPoly { px: [for k in pc { xs[k] ?? 0.0 }], py: [for k in pc { ys[k] ?? 0.0 }] } }]
+}
+
+// Two pieces (corner numbers, the same way round) joined along a side they share — a -> b in one,
+// b -> a in the other — or none (empty) when they share no side.
+fn poly_union(p: const vector<integer>, q: const vector<integer>) -> vector<integer> {
+  np = len(p);
+  nq = len(q);
+  for i in 0..np {
+    a = p[i] ?? -1;
+    b = p[(i + 1) % np ?? 0] ?? -1;
+    for j in 0..nq {
+      if (q[j] ?? -2) != b || (q[(j + 1) % nq ?? 0] ?? -2) != a { continue; }
+      // p from b round to a, then q from a round to b, less the shared ends
+      out: vector<integer> = [for k in 0..np { p[(i + 1 + k) % np ?? 0] ?? 0 }];
+      for k in 1..nq - 1 { out += [q[(j + 1 + k) % nq ?? 0] ?? 0]; }
+      return out;
+    }
+  }
+  []
+}
+
+// The outline cut into triangles by its ears, each triangle its three corners' numbers the outline's
+// way round.  A turn, or a corner's offset from a side, of no more than `none` (a cross product) is
+// none: a corner so near a side counts as on it, so float noise does not choose the ears.
+fn poly_ear_corners(xs: const vector<float>, ys: const vector<float>, none: float) -> vector<vector<integer>> {
+  out: vector<vector<integer>> = [];
   idx: vector<integer> = [for i in 0..len(xs) { i }];
   turn = if poly_area2(xs, ys) > 0.0 { 1.0 } else { -1.0 };
   guard = 0;
@@ -959,7 +1043,7 @@ fn poly_ears(xs: const vector<float>, ys: const vector<float>) -> vector<RoofPol
       ax = xs[a] ?? 0.0; ay = ys[a] ?? 0.0;
       bx = xs[b] ?? 0.0; by = ys[b] ?? 0.0;
       cx = xs[c] ?? 0.0; cy = ys[c] ?? 0.0;
-      if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) * turn <= 0.0 { continue; }
+      if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) * turn <= none { continue; }
       clear = true;
       for m in idx {
         if m == a || m == b || m == c { continue; }
@@ -967,7 +1051,7 @@ fn poly_ears(xs: const vector<float>, ys: const vector<float>) -> vector<RoofPol
         d1 = ((bx - ax) * (qy - ay) - (by - ay) * (qx - ax)) * turn;
         d2 = ((cx - bx) * (qy - by) - (cy - by) * (qx - bx)) * turn;
         d3 = ((ax - cx) * (qy - cy) - (ay - cy) * (qx - cx)) * turn;
-        if d1 >= 0.0 && d2 >= 0.0 && d3 >= 0.0 { clear = false; }
+        if d1 >= 0.0 - none && d2 >= 0.0 - none && d3 >= 0.0 - none { clear = false; }
       }
       if clear { cut = k; }
     }
@@ -975,12 +1059,10 @@ fn poly_ears(xs: const vector<float>, ys: const vector<float>) -> vector<RoofPol
     a = idx[(cut + n - 1) % n ?? 0] ?? 0;
     b = idx[cut] ?? 0;
     c = idx[(cut + 1) % n ?? 0] ?? 0;
-    out += [RoofPoly { px: [xs[a] ?? 0.0, xs[b] ?? 0.0, xs[c] ?? 0.0], py: [ys[a] ?? 0.0, ys[b] ?? 0.0, ys[c] ?? 0.0] }];
+    out += [[a, b, c]];
     idx = [for k in 0..n if k != cut { idx[k]! }];
   }
-  if len(idx) == 3 {
-    out += [RoofPoly { px: [for k in idx { xs[k] ?? 0.0 }], py: [for k in idx { ys[k] ?? 0.0 }] }];
-  }
+  if len(idx) == 3 { out += [[for k in idx { k }]]; }
   out
 }
 
@@ -1063,7 +1145,8 @@ fn in_gable_gap(d: const RoofDetails, i: integer, slope: float, px: float, py: f
 /// The faces of the roof `roof_ridge` draws with track `t`, `peak` high on its ridges and falling
 /// `slope` a unit away from them, over the outline `xs`, `ys` (a simple polygon, either way round;
 /// grown by however far the roof runs on past the walls).  Every corner is at
-/// `peak - slope * track_distance(t, x, y)`; every face is flat.
+/// `peak - slope * track_distance(t, x, y)`; every face is flat, and a slope no line crosses is one face
+/// (a convex outline is taken whole, as `roof_plane_faces` takes it).
 ///
 /// With `details`, the main roof leaves out what a gable's own footprint covers (its gap), and — unless
 /// `detail_faces` is false, for a caller that adds each detail's faces itself (`roof_detail_faces`, as
@@ -1123,8 +1206,16 @@ pub fn roof_ridge_faces(t: const Track, peak: float, slope: float, xs: const vec
       }
     }
   }
-  // the outline in convex pieces, each cut by every line
-  pieces = poly_ears(xs, ys);
+  // the outline in convex pieces, each cut by every line: whole when it is convex, else the fewest
+  // convex pieces its ears merge into (as `roof_plane_faces` takes it), so a slope is one face where
+  // nothing crosses it
+  size = plan_span2(xs, ys);
+  pieces: vector<RoofPoly> = [];
+  if poly_convex(xs, ys, ROOF_NONE * size) {
+    pieces += [RoofPoly { px: [for x in xs { x }], py: [for y in ys { y }] }];
+  } else {
+    pieces = poly_convex_pieces(xs, ys, ROOF_NONE * size);
+  }
   for k in 0..len(la) {
     next: vector<RoofPoly> = [];
     for pc in pieces {
@@ -1185,68 +1276,117 @@ pub fn roof_detail_faces(t: const Track, peak: float, slope: float, details: con
   out
 }
 
-// @FR-HR-Plane: a plane's faces cover its outline less its holes, every two faces meeting edge to edge
+// The square of the diagonal of the box round the outline: every "none" `roof_plane_faces` and
+// `roof_thickness_faces` judge is a part of it, so a plane drawn s times its size is cut as it is at
+// full size, scaled (hex_edge @FR-HE-Scale).
+fn plan_span2(xs: const vector<float>, ys: const vector<float>) -> float {
+  if len(xs) == 0 { return 0.0; }
+  x0 = xs[0] ?? 0.0; x1 = x0; y0 = ys[0] ?? 0.0; y1 = y0;
+  for k in 0..len(xs) {
+    x = xs[k] ?? 0.0; y = ys[k] ?? 0.0;
+    if x < x0 { x0 = x; }
+    if x > x1 { x1 = x; }
+    if y < y0 { y0 = y; }
+    if y > y1 { y1 = y; }
+  }
+  (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)
+}
+
+/// A hole's corners off the plane by less than this part of the outline's size still open it.
+pub const ROOF_FLAT = 0.001;
+/// A piece of less area than this part of the outline's size squared is none, and so is a corner's
+/// turn (a cross product) of less.
+pub const ROOF_NONE = 0.0000001;
+/// A point nearer an edge than this part of the outline's size lies on it.
+pub const ROOF_NEAR = 0.000001;
+
+// @FR-HR-Plane: a plane's faces cover its outline less its holes, each edge open or wholly shared
 /// A plane's faces (`fit` a `ROOF_PLANE`, or any fit — its height is `roof_eval`'s) over the outline
 /// (`xs`, `ys`, either way round), less every hole lying on it: a floor and its openings — a stair's
-/// well, a hatch — or a stair's slope, a roof of a single pitch.  `holes` are faces too, convex, their
-/// corners at the plane's height where they open it (a hole elsewhere is another plane's).  The outline
-/// is cut by every hole edge's line, so faces either side of a cut meet along whole edges: give the
-/// answer to `roof_thickness_faces` and a band closes each hole's sides and the outline, and nothing
-/// between two faces.  A convex outline with no hole on it answers itself, one face; segment 0, side 1.
+/// well, a hatch, the circle a rotor turns in — or a stair's slope, a roof of a single pitch.  `holes`
+/// are faces too, convex, their corners at the plane's height where they open it (a hole elsewhere is
+/// another plane's).  An outline that turns in is first cut into a few convex pieces — its ears,
+/// merged while two that share a side make one convex piece — a corner that turns not at all dropped
+/// first.  Each hole is taken from every piece it reaches, side by side: the part of the
+/// piece beyond the hole's first side, then of the rest the part beyond its second, and so on, so a
+/// hole of n sides cuts a piece into at most n and leaves a piece it misses whole.  A face has a corner
+/// wherever its edge passes a hole's corner, so every edge lies along a hole's side or the outline, or
+/// on other faces' edges: give the answer to `roof_thickness_faces` and a band closes each hole's sides
+/// and the outline, and nothing between two faces.  A convex outline with no hole on it answers itself,
+/// one face; segment 0, side 1.  What it judges none — a hole off the plane, a piece of no area, a
+/// corner on an edge — is a part of the outline's size, never a length, so it cuts a plane drawn at any
+/// scale as it cuts it at full size.
 pub fn roof_plane_faces(fit: RoofFit, xs: const vector<float>, ys: const vector<float>,
-                        holes: const RoofFaces = RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] }) -> RoofFaces {
+                        holes: const RoofFaces = roof_faces_none()) -> RoofFaces {
   out = RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] };
-  // the holes on this plane: where each starts in `holes`, and its edges' lines as a x + b y = c
-  on: vector<integer> = [];
-  la: vector<float> = [];
-  lb: vector<float> = [];
-  lc: vector<float> = [];
+  size = plan_span2(xs, ys);
+  // the holes on this plane, each counter-clockwise on the plan
+  cut: vector<RoofPoly> = [];
   at = 0;
   for h in 0..len(holes.rfc_n) {
     n = holes.rfc_n[h] ?? 0;
     flat = n >= 3;
+    hx: vector<float> = [];
+    hy: vector<float> = [];
     for k in 0..n {
       c = at + k * 3;
-      d = (holes.rfc_xyz[c + 2] ?? 0.0) - roof_eval(fit, holes.rfc_xyz[c] ?? 0.0, holes.rfc_xyz[c + 1] ?? 0.0);
-      if d > 0.01 || d < -0.01 { flat = false; }
-    }
-    if flat {
-      on += [at];
-      for k in 0..n {
-        a = at + k * 3;
-        b = at + ((k + 1) % n ?? 0) * 3;
-        ax = holes.rfc_xyz[a] ?? 0.0; ay = holes.rfc_xyz[a + 1] ?? 0.0;
-        bx = holes.rfc_xyz[b] ?? 0.0; by = holes.rfc_xyz[b + 1] ?? 0.0;
-        if (bx - ax) * (bx - ax) + (by - ay) * (by - ay) < 0.000000000001 { continue; }
-        la += [ay - by]; lb += [bx - ax]; lc += [(ay - by) * ax + (bx - ax) * ay];
+      x = holes.rfc_xyz[c] ?? 0.0;
+      y = holes.rfc_xyz[c + 1] ?? 0.0;
+      d = (holes.rfc_xyz[c + 2] ?? 0.0) - roof_eval(fit, x, y);
+      if d * d > ROOF_FLAT * ROOF_FLAT * size { flat = false; }
+      m = len(hx);
+      if m > 0 {
+        ex = x - (hx[m - 1] ?? 0.0);
+        ey = y - (hy[m - 1] ?? 0.0);
+        if ex * ex + ey * ey <= ROOF_NEAR * ROOF_NEAR * size { continue; }
       }
+      hx += [x];
+      hy += [y];
     }
     at += n * 3;
+    m = len(hx);
+    if m >= 2 {
+      ex = (hx[0] ?? 0.0) - (hx[m - 1] ?? 0.0);
+      ey = (hy[0] ?? 0.0) - (hy[m - 1] ?? 0.0);
+      if ex * ex + ey * ey <= ROOF_NEAR * ROOF_NEAR * size { hx.remove(m - 1); hy.remove(m - 1); }
+    }
+    if !flat || len(hx) < 3 { continue; }
+    if poly_area2(hx, hy) < 0.0 {
+      cut += [RoofPoly { px: [for k in 0..len(hx) { hx[len(hx) - 1 - k] ?? 0.0 }], py: [for k in 0..len(hy) { hy[len(hy) - 1 - k] ?? 0.0 }] }];
+    } else {
+      cut += [RoofPoly { px: hx, py: hy }];
+    }
   }
-  // the outline whole when it is convex, else by its ears; every piece cut by every line
+  // the outline whole when it is convex, else in the fewest convex pieces its ears merge into; each
+  // hole taken from every piece it reaches
   pieces: vector<RoofPoly> = [];
-  if poly_convex(xs, ys) { pieces += [RoofPoly { px: [for x in xs { x }], py: [for y in ys { y }] }]; } else { pieces = poly_ears(xs, ys); }
-  for k in 0..len(la) {
+  if poly_convex(xs, ys, ROOF_NONE * size) {
+    pieces += [RoofPoly { px: [for x in xs { x }], py: [for y in ys { y }] }];
+  } else {
+    pieces = poly_convex_pieces(xs, ys, ROOF_NONE * size);
+  }
+  for hole in cut {
+    n = len(hole.px);
     next: vector<RoofPoly> = [];
     for pc in pieces {
-      for keep in [1.0, -1.0] {
-        part = poly_cut(pc, la[k] ?? 0.0, lb[k] ?? 0.0, lc[k] ?? 0.0, keep);
-        if len(part.px) >= 3 && (poly_area2(part.px, part.py) > 0.000001 || poly_area2(part.px, part.py) < -0.000001) { next += [part]; }
+      rest = pc;
+      for k in 0..n {
+        ax = hole.px[k] ?? 0.0; ay = hole.py[k] ?? 0.0;
+        bx = hole.px[(k + 1) % n ?? 0] ?? 0.0; by = hole.py[(k + 1) % n ?? 0] ?? 0.0;
+        // inside the hole is left of a -> b: (ay - by) x + (bx - ax) y >= c
+        la = ay - by; lb = bx - ax; lc = la * ax + lb * ay;
+        beyond = poly_cut(rest, la, lb, lc, -1.0, ROOF_NEAR * ROOF_NEAR * size);
+        if len(beyond.px) >= 3 && poly_area2(beyond.px, beyond.py) * poly_area2(beyond.px, beyond.py) > ROOF_NONE * ROOF_NONE * size * size { next += [beyond]; }
+        rest = poly_cut(rest, la, lb, lc, 1.0, ROOF_NEAR * ROOF_NEAR * size);
+        if len(rest.px) < 3 || poly_area2(rest.px, rest.py) * poly_area2(rest.px, rest.py) <= ROOF_NONE * ROOF_NONE * size * size { break; }
       }
+      // what is left lies in the hole
     }
     pieces = next;
   }
   for pc in pieces {
+    pc = corners_at(pc, cut, ROOF_NEAR * ROOF_NEAR * size);
     n = len(pc.px);
-    mx = 0.0;
-    my = 0.0;
-    for k in 0..n {
-      mx += (pc.px[k] ?? 0.0) / (n as float) ?? 0.0;
-      my += (pc.py[k] ?? 0.0) / (n as float) ?? 0.0;
-    }
-    open = false;
-    for h0 in on { if in_face(holes, h0, mx, my) { open = true; } }
-    if open { continue; }
     ccw = poly_area2(pc.px, pc.py) > 0.0;
     out.rfc_n += [n];
     for k in 0..n {
@@ -1261,8 +1401,46 @@ pub fn roof_plane_faces(fit: RoofFit, xs: const vector<float>, ys: const vector<
   out
 }
 
-// Whether the outline turns one way at every corner.
-fn poly_convex(xs: const vector<float>, ys: const vector<float>) -> boolean {
+// The piece with a corner added wherever one of its edges passes a hole's corner (nearer it than
+// `near2` squared): the edge then splits where the hole's side ends, so each part of it is either the
+// hole's side, open, or shared with the piece beyond it.
+fn corners_at(pc: const RoofPoly, cut: const vector<RoofPoly>, near2: float) -> RoofPoly {
+  n = len(pc.px);
+  ox: vector<float> = [];
+  oy: vector<float> = [];
+  for i in 0..n {
+    ax = pc.px[i] ?? 0.0; ay = pc.py[i] ?? 0.0;
+    dx = (pc.px[(i + 1) % n ?? 0] ?? 0.0) - ax; dy = (pc.py[(i + 1) % n ?? 0] ?? 0.0) - ay;
+    l2 = dx * dx + dy * dy;
+    ox += [ax];
+    oy += [ay];
+    if l2 <= near2 { continue; }
+    // the hole corners strictly inside this edge, by how far along it
+    ts: vector<float> = [];
+    for hole in cut {
+      for k in 0..len(hole.px) {
+        cx = hole.px[k] ?? 0.0; cy = hole.py[k] ?? 0.0;
+        t = ((cx - ax) * dx + (cy - ay) * dy) / l2 ?? 0.0;
+        ex = ax + dx * t - cx; ey = ay + dy * t - cy;
+        if t * t * l2 > near2 && (1.0 - t) * (1.0 - t) * l2 > near2 && t > 0.0 && t < 1.0 && ex * ex + ey * ey <= near2 { ts += [t]; }
+      }
+    }
+    if len(ts) == 0 { continue; }
+    ts.sort();
+    last = 0.0;
+    for t in ts {
+      if (t - last) * (t - last) * l2 <= near2 { continue; }
+      ox += [ax + dx * t];
+      oy += [ay + dy * t];
+      last = t;
+    }
+  }
+  RoofPoly { px: ox, py: oy }
+}
+
+// Whether the outline turns one way at every corner (a turn whose cross product is under `none` is
+// none).
+fn poly_convex(xs: const vector<float>, ys: const vector<float>, none: float) -> boolean {
   n = len(xs);
   if n < 3 { return false; }
   pos = false;
@@ -1271,32 +1449,10 @@ fn poly_convex(xs: const vector<float>, ys: const vector<float>) -> boolean {
     j = (i + 1) % n ?? 0;
     k = (i + 2) % n ?? 0;
     cr = ((xs[j] ?? 0.0) - (xs[i] ?? 0.0)) * ((ys[k] ?? 0.0) - (ys[j] ?? 0.0)) - ((ys[j] ?? 0.0) - (ys[i] ?? 0.0)) * ((xs[k] ?? 0.0) - (xs[j] ?? 0.0));
-    if cr > 0.000000001 { pos = true; }
-    if cr < -0.000000001 { neg = true; }
+    if cr > none { pos = true; }
+    if cr < 0.0 - none { neg = true; }
   }
   !(pos && neg)
-}
-
-// Whether (x, y) lies inside the convex face starting at `at` in `rf` (on the plan, either way round).
-fn in_face(rf: const RoofFaces, at: integer, x: float, y: float) -> boolean {
-  // the face's number: the one starting at `at`
-  n = 0;
-  s = 0;
-  for f in 0..len(rf.rfc_n) {
-    if s == at { n = rf.rfc_n[f] ?? 0; }
-    s += (rf.rfc_n[f] ?? 0) * 3;
-  }
-  pos = false;
-  neg = false;
-  for k in 0..n {
-    a = at + k * 3;
-    b = at + ((k + 1) % n ?? 0) * 3;
-    ax = rf.rfc_xyz[a] ?? 0.0; ay = rf.rfc_xyz[a + 1] ?? 0.0;
-    cr = ((rf.rfc_xyz[b] ?? 0.0) - ax) * (y - ay) - ((rf.rfc_xyz[b + 1] ?? 0.0) - ay) * (x - ax);
-    if cr > 0.000000001 { pos = true; }
-    if cr < -0.000000001 { neg = true; }
-  }
-  n >= 3 && !(pos && neg)
 }
 
 /// The segment `roof_thickness_faces` gives a face's underside, and a band along an open edge.
@@ -1314,6 +1470,9 @@ pub const ROOF_EDGE  = -3;
 pub fn roof_thickness_faces(rf: const RoofFaces, thick: float) -> RoofFaces {
   out = RoofFaces { rfc_n: [], rfc_xyz: [], rfc_seg: [], rfc_side: [] };
   if thick <= 0.0 { return out; }
+  // its size: the box round every corner on the plan; an edge of none, or a point on an edge, is a part of it
+  size = plan_span2([for k in 0..len(rf.rfc_xyz) / 3 { rf.rfc_xyz[k * 3] ?? 0.0 }], [for k in 0..len(rf.rfc_xyz) / 3 { rf.rfc_xyz[k * 3 + 1] ?? 0.0 }]);
+  near2 = ROOF_NEAR * ROOF_NEAR * size;
   starts: vector<integer> = [];
   at = 0;
   for f in 0..len(rf.rfc_n) {
@@ -1335,8 +1494,8 @@ pub fn roof_thickness_faces(rf: const RoofFaces, thick: float) -> RoofFaces {
       b = s + ((k + 1) % n ?? 0) * 3;
       ax = rf.rfc_xyz[a] ?? 0.0; ay = rf.rfc_xyz[a + 1] ?? 0.0; az = rf.rfc_xyz[a + 2] ?? 0.0;
       bx = rf.rfc_xyz[b] ?? 0.0; by = rf.rfc_xyz[b + 1] ?? 0.0; bz = rf.rfc_xyz[b + 2] ?? 0.0;
-      if (bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az) < 0.000000000001 { continue; }
-      if on_other_edge(rf, starts, f, (ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5) { continue; }
+      if (bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az) <= near2 { continue; }
+      if on_other_edge(rf, starts, f, (ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5, near2) { continue; }
       // the faces run counter-clockwise seen from above, so out of the roof is to the right of a -> b
       out.rfc_n += [4];
       out.rfc_xyz += [bx, by, bz, ax, ay, az, ax, ay, az - thick, bx, by, bz - thick];
@@ -1347,8 +1506,8 @@ pub fn roof_thickness_faces(rf: const RoofFaces, thick: float) -> RoofFaces {
   out
 }
 
-// Whether (x, y, z) lies on an edge of a face of `rf` other than face `f`.
-fn on_other_edge(rf: const RoofFaces, starts: const vector<integer>, f: integer, x: float, y: float, z: float) -> boolean {
+// Whether (x, y, z) lies on an edge of a face of `rf` other than face `f` (nearer it than `near2` squared).
+fn on_other_edge(rf: const RoofFaces, starts: const vector<integer>, f: integer, x: float, y: float, z: float, near2: float) -> boolean {
   for g in 0..len(rf.rfc_n) {
     if g == f { continue; }
     n = rf.rfc_n[g] ?? 0;
@@ -1359,11 +1518,11 @@ fn on_other_edge(rf: const RoofFaces, starts: const vector<integer>, f: integer,
       ax = rf.rfc_xyz[a] ?? 0.0; ay = rf.rfc_xyz[a + 1] ?? 0.0; az = rf.rfc_xyz[a + 2] ?? 0.0;
       dx = (rf.rfc_xyz[b] ?? 0.0) - ax; dy = (rf.rfc_xyz[b + 1] ?? 0.0) - ay; dz = (rf.rfc_xyz[b + 2] ?? 0.0) - az;
       l2 = dx * dx + dy * dy + dz * dz;
-      if l2 < 0.000000000001 { continue; }
+      if l2 <= near2 { continue; }
       t = ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / l2 ?? -1.0;
       if t < -0.000001 || t > 1.000001 { continue; }
       ex = ax + dx * t - x; ey = ay + dy * t - y; ez = az + dz * t - z;
-      if ex * ex + ey * ey + ez * ez < 0.0000000001 { return true; }
+      if ex * ex + ey * ey + ez * ez <= near2 { return true; }
     }
   }
   false

@@ -1,0 +1,172 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// ROUND WALLS: rings on the plan, and the straight walls between them on the headings.
+//
+// A ring is a circle on the plan: a round tower's, a turret's, a rotor duct's.  `ring_corners` is
+// its polygon at the angles an arc's wall breaks at (`hex_edge::ARC_PIECES` a turn), so a floor in
+// it meets the wall's face exactly; `ring_seam` puts a whole ring's seam away from its doors.
+// `ring_run` is a straight wall from one ring to the next: its surface and where each of its faces
+// meets the rings, for `hex_edge::wall_quads` to draw with the openings on that surface.
+// `shell_of_rings` (shell.loft) is a building's shell round rings: an arc on each and these
+// straight walls between, a `Shell` as `shell_of` makes.
+//
+// A straight wall between rings runs only on the headings (@FR-HD-Rings): a multiple of 30°, the
+// lattice's twelve, or of 15° where its caller asks for the twenty-four — never the angle the rings
+// alone would give (the line touching two circles).  So it is a wall like any other on the
+// lattice: a door, a window or a material placed on it is placed as on a house's wall.
+use hex_edge;
+
+/// Lengths within this part of the sizes involved are one, and angles within it (radians) are one:
+/// float noise at 32 bits is a ten-millionth (hex_roof's `ROOF_NEAR` the same).  Where a line touches
+/// a ring, noise in its offset becomes a chord of its square root — a millionth of a metre a
+/// millimetre — so a touch is decided to it.
+pub const RING_NEAR = 0.000001;
+
+/// A circle on the plan: its centre and radius.
+pub struct Ring {
+  pub rg_x: float,
+  pub rg_y: float,
+  pub rg_r: float
+}
+
+/// The corners of ring `rg` at the angles an arc's wall breaks at (`hex_edge::ARC_PIECES` a turn,
+/// the first at angle 0): a floor or a roof in a round wall meets its face exactly.
+pub fn ring_corners(rg: const Ring) -> (vector<float>, vector<float>) {
+  xs: vector<float> = [];
+  ys: vector<float> = [];
+  for k in 0..hex_edge::ARC_PIECES {
+    a = 2.0 * PI * (k as float) / (hex_edge::ARC_PIECES as float);
+    xs += [rg.rg_x + rg.rg_r * cos(a)];
+    ys += [rg.rg_y + rg.rg_r * sin(a)];
+  }
+  (xs, ys)
+}
+
+// @FR-HD-Rings: a wall between rings runs on the headings, every 30°, or every 15° asked for
+/// Whether `deg` is a heading a straight wall between rings may run at: a multiple of `step`
+/// degrees, where `step` is 30 (the lattice's twelve headings) or 15 (the twenty-four); any other
+/// step admits none.
+pub fn ring_heading_ok(deg: float, step: float = 30.0) -> boolean {
+  if step != 30.0 && step != 15.0 { return false; }
+  k = round(deg / step);
+  deg - k * step < 0.000001 && k * step - deg < 0.000001
+}
+
+/// The outward normal of a wall running at heading `deg` (degrees anticlockwise from +x), its inside
+/// on its left: the heading turned a quarter clockwise.
+pub fn ring_heading_normal(deg: float) -> (float, float) {
+  h = deg * PI / 180.0;
+  (sin(h), 0.0 - cos(h))
+}
+
+/// Where the line n·p = k crosses ring `rg`, the line run along its heading (n turned a quarter
+/// anticlockwise): `leaving` the later crossing, else the earlier — the touching point where the line
+/// touches the ring.  The half chord comes from how far the line lies in from touching, `inset`,
+/// as inset·(2r − inset), not as r² less the line's distance squared, which near a touch is float
+/// noise and its root far more; an inset within `RING_NEAR` of the sizes is a touch.  The line is to reach the
+/// ring (`ring_run` and `shell_of_rings` see that it does); one that misses it answers the touching
+/// point's foot.
+pub fn ring_crossing(rg: const Ring, n: (float, float), k: float, leaving: boolean) -> (float, float) {
+  sd = k - n.0 * rg.rg_x - n.1 * rg.rg_y;
+  inset = rg.rg_r - sd;
+  h = if inset <= near_of(rg, k) { 0.0 } else { sqrt(inset * (2.0 * rg.rg_r - inset)) ?? 0.0 };
+  if !leaving { h = 0.0 - h; }
+  (rg.rg_x + n.0 * sd - n.1 * h, rg.rg_y + n.1 * sd + n.0 * h)
+}
+
+// How near is one where the line n·p = k meets ring `rg`: `RING_NEAR` of the ring's radius and the
+// line's offset, whose noise its distance from the centre carries.
+fn near_of(rg: const Ring, k: float) -> float { (rg.rg_r + (if k < 0.0 { 0.0 - k } else { k })) * RING_NEAR }
+
+/// Whether the line n·p = k reaches ring `rg`: it lies no further from the ring's centre than its
+/// radius (`RING_NEAR` of the sizes allowed, a touch in float noise reaching it).
+pub fn ring_reaches(rg: const Ring, n: (float, float), k: float) -> boolean {
+  sd = k - n.0 * rg.rg_x - n.1 * rg.rg_y;
+  sd <= rg.rg_r + near_of(rg, k) && sd >= 0.0 - rg.rg_r - near_of(rg, k)
+}
+
+// How far along the line with outward normal n, run along its heading, the point p lies.
+fn along_of(n: (float, float), p: (float, float)) -> float { (0.0 - n.1) * p.0 + n.0 * p.1 }
+
+/// A straight wall between two rings: its surface (`hex_edge::surf_straight`, down the wall's middle)
+/// and its ends along it in `surf_param`'s measure, its + side (the outside) from `rr_out0` to
+/// `rr_out1`, its - side from `rr_in0` to `rr_in1` — `hex_edge::wall_quads`' out0, out1, in0, in1.
+/// `rr_why` empty when it was made, else what is wrong, and no surface.
+pub struct RingRun {
+  pub rr_surf: integer,
+  pub rr_out0: float,
+  pub rr_out1: float,
+  pub rr_in0: float,
+  pub rr_in1: float,
+  pub rr_why: text
+}
+
+// @FR-HD-Rings
+/// The straight wall `thick` thick from ring `a` to ring `b` along heading `deg` (`ring_heading_ok` at
+/// `step`), its outside on its right, its outer face on the line n·p = k (n `ring_heading_normal`):
+/// its surface in `sf` and its ends, where its outer face leaves ring a and meets ring b and its
+/// inner face does the same on the rings `in_less` smaller — 0 for a wall run into a tower's wall
+/// (both faces end on the circle down its middle), the wall's thickness for one mitred to an arc wall
+/// as thick (each face ends on its own face of the arc).  Names what is wrong instead: a heading off
+/// the headings, a face that misses a ring, or ring b met before ring a is left.
+pub fn ring_run(sf: hex_edge::Surfaces, a: const Ring, b: const Ring, deg: float, k: float, thick: float,
+                in_less: float = 0.0, step: float = 30.0) -> RingRun {
+  none = RingRun { rr_surf: 0, rr_out0: 0.0, rr_out1: 0.0, rr_in0: 0.0, rr_in1: 0.0, rr_why: "" };
+  if !ring_heading_ok(deg, step) { none.rr_why = "a wall between rings runs at {deg}°, not a multiple of {step}°"; return none; }
+  if thick <= 0.0 { none.rr_why = "a wall between rings is {thick} thick"; return none; }
+  n = ring_heading_normal(deg);
+  ai = Ring { rg_x: a.rg_x, rg_y: a.rg_y, rg_r: a.rg_r - in_less };
+  bi = Ring { rg_x: b.rg_x, rg_y: b.rg_y, rg_r: b.rg_r - in_less };
+  if ai.rg_r <= 0.0 || bi.rg_r <= 0.0 { none.rr_why = "a wall between rings ends on a ring {in_less} smaller than one of {a.rg_r} or {b.rg_r}"; return none; }
+  if !ring_reaches(a, n, k) || !ring_reaches(b, n, k) || !ring_reaches(ai, n, k - thick) || !ring_reaches(bi, n, k - thick) {
+    none.rr_why = "a wall between rings at {deg}° misses one of its rings";
+    return none;
+  }
+  o0 = along_of(n, ring_crossing(a, n, k, true));
+  o1 = along_of(n, ring_crossing(b, n, k, false));
+  i0 = along_of(n, ring_crossing(ai, n, k - thick, true));
+  i1 = along_of(n, ring_crossing(bi, n, k - thick, false));
+  if o1 <= o0 || i1 <= i0 { none.rr_why = "a wall between rings at {deg}° meets its second ring before it leaves its first"; return none; }
+  id = hex_edge::surf_straight(sf, n.0, n.1, k - thick * 0.5);
+  RingRun { rr_surf: id, rr_out0: o0, rr_out1: o1, rr_in0: i0, rr_in1: i1, rr_why: "" }
+}
+
+// A heading in degrees as one from -180 to 180.
+fn half_turn(deg: float) -> float {
+  d = deg - 360.0 * floor(deg / 360.0);
+  if d > 180.0 { d -= 360.0; }
+  d
+}
+
+/// Where a whole ring's seam goes — where its measure along the arc starts and ends, which no opening
+/// may cross (`hex_edge::wall_quads`) — given its doors' headings (degrees): opposite its one door, in
+/// the middle of the widest gap between two doors in turn, or at 180° with none.  In degrees from
+/// -180 to 180.
+pub fn ring_seam(ats: const vector<float>) -> float {
+  seam = 180.0;
+  if len(ats) == 1 { seam = (ats[0] ?? 0.0) + 180.0; }
+  if len(ats) > 1 {
+    hs: vector<float> = [];
+    for d in ats {
+      h = half_turn(d);
+      i = len(hs);
+      hs += [h];
+      while i > 0 && (hs[i - 1] ?? 0.0) > h {
+        hs[i] = hs[i - 1] ?? 0.0;
+        i -= 1;
+      }
+      hs[i] = h;
+    }
+    widest = -1.0;
+    for i in 0..len(hs) {
+      a = hs[i] ?? 0.0;
+      b = if i + 1 < len(hs) { hs[i + 1] ?? 0.0 } else { (hs[0] ?? 0.0) + 360.0 };
+      if b - a > widest {
+        widest = b - a;
+        seam = (a + b) * 0.5;
+      }
+    }
+  }
+  half_turn(seam)
+}
