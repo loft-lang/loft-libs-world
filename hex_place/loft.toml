@@ -1,6 +1,6 @@
 [package]
 name        = "hex_place"
-version     = "0.1.8"
+version     = "0.1.9"
 loft        = ">=2026.10.0"
 repository  = "loft-libs-world"
 description = "Place, seat and combine — the operations a model survives."

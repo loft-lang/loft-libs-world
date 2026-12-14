@@ -55,6 +55,7 @@ fn band_length(r: const RoofFaces, f: integer) -> float {
   sqrt(dx * dx + dy * dy)
 }
 
+#test
 fn test_a_gable_roof_is_closed_round_its_outline_and_under_every_face() {
   // an outline 8 x 4 about the origin, its ridge along y = 0 past both ends, 5 high, falling 0.5 a
   // unit, 0.2 thick: an underside under each face, 0.2 under it (3.8 at the eaves, 4.8 under the
@@ -93,6 +94,7 @@ fn test_a_gable_roof_is_closed_round_its_outline_and_under_every_face() {
   assert(near(south, 8.0), "the south eaves' bands 8 long, got {south}");
 }
 
+#test
 fn test_an_edge_cut_at_other_places_on_its_neighbours_closes_nothing() {
   // flat, 1 high: A from (0, 0) to (2, 1); over it B1 (0 .. 1) and B2 (1 .. 2) from y 1 to 2, so A's
   // top edge meets two edges, and B1 and B2 share x = 1.  Open: A's other three edges, two of B1's and

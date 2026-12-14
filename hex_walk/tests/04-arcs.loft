@@ -24,6 +24,7 @@ fn at(r: float, deg: float) -> (float, float) { (r * cos(deg * PI / 180.0), r * 
 // at -91°: (3 + 0.2 cos -91°, 0.2 sin -91°) = (2.996510, -0.199970).  At -20° it is 1.0419 from that
 // end and stays.  The middle is 3 from both ends (the nearest point is an end there); at 200° the
 // nearer end is (0, 3), 2·3·sin 55° = 4.914912 off.
+#test
 fn test_an_arc_is_met_square_and_round_its_ends() {
   w = walker_new();
   k = quarter();
@@ -51,6 +52,7 @@ fn test_an_arc_is_met_square_and_round_its_ends() {
 // inside the circle — comes to rest at 2.5, 0.2 from the circle.  Walking north from the middle it
 // stops at 2.5; walking east it goes out through the door (the doorway 2 x 2.7 sin(0.5/3) = 0.896
 // wide at the inner face, the body 0.4) to past 4.
+#test
 fn test_a_round_wall_is_walked_round_not_in_its_pieces() {
   q = hex_edge::quads_new();
   sf = hex_edge::surfaces_new();
@@ -87,6 +89,7 @@ fn test_a_round_wall_is_walked_round_not_in_its_pieces() {
 // of each of the ring's first twelve outer faces.  Every arc the walk takes from them still runs
 // anticlockwise from its first end, a short turn — no more than a piece's 7.5° — and not the rest of
 // the circle the other way round, which would stand across the whole ring.
+#test
 fn test_every_arc_runs_anticlockwise_from_its_first_end() {
   q = hex_edge::quads_new();
   sf = hex_edge::surfaces_new();

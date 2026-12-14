@@ -29,6 +29,7 @@ fn doorway() -> Place {
   pl
 }
 
+#test
 fn test_a_leaf_walked_into_from_behind_swings_open_and_from_in_front_stops_the_body() {
   // from (0, 0) north: the body meets the leaf at its middle, the arm from the hinge (0.5, -0.025)
   // square to the walk, a turn of 0.9988 (over wk_turns 0.3): pushed open as far as clears the body,
@@ -51,6 +52,7 @@ fn test_a_leaf_walked_into_from_behind_swings_open_and_from_in_front_stops_the_b
   assert(near(pl2.pl_leaves[0].lf_value, 0.0) && near(b2.bd_y, 1.175), "stopped at 1.175, the leaf shut: {b2.bd_y}");
 }
 
+#test
 fn test_a_pull_swings_the_leaf_towards_the_body_and_it_stops_against_it() {
   // from (0, 1.6) looking south: the eye meets the leaf 0.625 off (within wk_hand 1.2); the body is
   // to the leaf's left (0.6 / 0.781 = 0.768), so the pull sends it open, towards the body
@@ -78,6 +80,7 @@ fn mirrored() -> Place {
   pl
 }
 
+#test
 fn test_a_leaf_hung_on_the_right_is_the_mirror_of_one_hung_on_the_left() {
   // the doorway's leaf mirrored across x = 0: hinged at (0.5, 1), shut along -x, turning clockwise — so
   // still into the north — its thickness to the left of its way, south, so the walk meets the same line
@@ -119,6 +122,7 @@ fn test_a_leaf_hung_on_the_right_is_the_mirror_of_one_hung_on_the_left() {
   assert(near(lo_x, 0.45) && near(hi_x, 0.5) && near(lo_y, 1.0) && near(hi_y, 2.0), "drawn x 0.45 .. 0.5, y 1 .. 2: {lo_x} .. {hi_x}, {lo_y} .. {hi_y}");
 }
 
+#test
 fn test_a_pair_of_leaves_shut_with_play_between_them_stops_a_body_straight() {
   // a doorway from x = -1 to 1 closed by a pair, as hex_edge draws one: each 0.9925 wide (the 2 less
   // their play, 0.005, at the posts and between them, halved), the first hinged at (-0.995, 1) and
@@ -136,6 +140,7 @@ fn test_a_pair_of_leaves_shut_with_play_between_them_stops_a_body_straight() {
   assert(near(b.bd_y, 1.175) && near(b.bd_x, 0.001), "stopped at (0.001, 1.175), not pushed along: ({b.bd_x}, {b.bd_y})");
 }
 
+#test
 fn test_walking_into_a_ladder_climbs_it_and_away_from_it_climbs_down() {
   // a ladder at (0, 0.5) climbed from the south, 0.5 wide, 2 up: from (0, 0.3) walking north the feet
   // rise 1.2 m/s, 0.02 a frame — 0.6 after 30 frames, the body where it was; walking back, 10 frames
@@ -150,6 +155,7 @@ fn test_walking_into_a_ladder_climbs_it_and_away_from_it_climbs_down() {
   assert(near(b.bd_feet, 0.4), "down to 0.4: {b.bd_feet}");
 }
 
+#test
 fn test_the_head_turns_the_body_once_it_has_turned_as_far_as_a_neck_goes() {
   // head 60, yaw 10: 200 pixels right turn the head 20 more, 10 past wk_neck 70 — the body turns 10;
   // 100 pixels up look 10 up
@@ -168,6 +174,7 @@ fn test_the_head_turns_the_body_once_it_has_turned_as_far_as_a_neck_goes() {
   assert(near(r.0, 1.0) && near(r.2, 0.0) && near(r.1, 0.0), "east: {r.0}, {r.1}, {r.2}");
 }
 
+#test
 fn test_the_head_settles_straight_ahead_as_the_body_moves() {
   // head 40 at yaw 10, pitch -20: 30 frames of moving (half a second, wk_settle 0.5) leave 40 / e =
   // 14.715178 of its turn, 90 frames (1.5 s) 40 / e^3 = 1.991483; the body's yaw and the pitch as they were
@@ -187,6 +194,7 @@ fn test_the_head_settles_straight_ahead_as_the_body_moves() {
   assert(near(c.bd_head, 0.0), "straight ahead at once: {c.bd_head}");
 }
 
+#test
 fn test_an_arched_leaf_is_drawn_in_slices_and_its_picture_turns_with_it() {
   // a leaf hinged at the origin along +x, 1 wide, 0.05 thick, its top 2 at the hinge, 2.4 at its
   // middle and 2.2 at its free edge: two slices, 12 faces less the two between them, 10.  Its

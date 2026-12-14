@@ -53,6 +53,7 @@ fn same(a: const vector<float>, b: const vector<float>) -> boolean {
 // Over the platform: the ground, its top and the deck — not its underside at 0.2.  On the ramp at
 // y = 1: the ground and 0.57735.  On the steep slope: the ground alone.  On the wall's line: the ground
 // alone (an upright face is no floor).  In the sliver's middle: the ground alone.  Off everything: none.  The same on a grid of 1 m cells as of 4.
+#test
 fn test_the_floors_are_the_faces_facing_up() {
   for cell in [1.0, 4.0] {
     fl = walk_floors(fixture(), 0, cell);
@@ -69,6 +70,7 @@ fn test_the_floors_are_the_faces_facing_up() {
 // under the feet (twice) — at y = 5, off the platform, whose edge at x = 4 is as near.  0.05 past the
 // deck's east edge, at x = 6.05, it is not.  Kept with a seam of 0.004 of its own (a world drawn at a
 // fifth of the size walks with a fifth of the seam), x = 4.005 is 0.005 off both halves: no deck there.
+#test
 fn test_two_faces_a_hair_apart_are_one_floor() {
   fl = walk_floors(fixture(), 0, 1.0);
   assert(same(floor_heights(fl, 4.005, 5.0), [0.0, 3.0, 3.0]), "the seam: {floor_heights(fl, 4.005, 5.0)}");
@@ -82,6 +84,7 @@ fn test_two_faces_a_hair_apart_are_one_floor() {
 // past that edge, more than the seam, though within it of the edges either side ((2.005 - 2) = 0.005
 // past the east one; (1.99998 · 0.012 - 0.00002) / 2.23606 = 0.0085 past the diagonal): off the face.
 // At a hundredth of the size, the edge 2e-7 long, it is off the face still; (1.5, 0.5) is on it.
+#test
 fn test_a_short_edge_is_an_edge_at_any_scale() {
   for s in [1.0, 0.01] {
     q = hex_edge::quads_new();
@@ -98,6 +101,7 @@ fn test_a_short_edge_is_an_edge_at_any_scale() {
 // long edge (from (1, 0.1) to (0, 0)), each within the seam; but 0.3 from the corner: off the face.
 // (0.5, -0.04) lies 0.04 south of the south edge: on it.  At 1 and at a hundredth of the size; a
 // second face from x = -1 to -0.8 and one cell 4 wide hold both points inside the floors' grid.
+#test
 fn test_a_seam_ends_round_a_sharp_corner() {
   for s in [1.0, 0.01] {
     q = hex_edge::quads_new();
@@ -113,6 +117,7 @@ fn test_a_seam_ends_round_a_sharp_corner() {
 // platform again (the deck is 2 over).  At -5 nothing is within a step: the lowest, the ground.  On the
 // ramp at y = 1 with feet at 0.3: 0.57735.  A height in `more` (a stair's slope, 0.3) is a floor like
 // the drawn ones.  Off everything, the feet stay where they were.
+#test
 fn test_the_highest_a_step_reaches_else_the_lowest() {
   w = walker_new();
   fl = walk_floors(fixture(), 0, 1.0);

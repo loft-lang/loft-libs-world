@@ -28,12 +28,14 @@ fn room() -> tile_world::World {
   w
 }
 
+#test
 fn test_no_edges_to_start_with() {
   w = room();
   assert(tile_world::edge(w, 2, 2, 0, tile_world::NORTH) == 0, "no edges to start with");
 }
 
 // A cell's east edge is its east neighbour's west edge; its south edge is the cell below's north.
+#test
 fn test_an_edge_is_shared_by_its_two_cells() {
   w = room();
   tile_world::set_edge(w, 2, 1, 0, tile_world::EAST, E_WALL);
@@ -48,6 +50,7 @@ fn test_an_edge_is_shared_by_its_two_cells() {
 }
 
 // Crossing and seeing across each edge kind, both ways.
+#test
 fn test_crossing_and_seeing() {
   w = room();
   tile_world::set_edge(w, 1, 0, 0, tile_world::EAST, E_WALL);
@@ -64,6 +67,7 @@ fn test_crossing_and_seeing() {
 
 // Wall edges between x 1 and x 2 on rows 0 and 1 leave a gap on row 2: from (0, 0) to (3, 0) the
 // walk goes down to row 2, across, and back up: 3 across + 2 down + 2 up = 7 steps.
+#test
 fn test_a_path_goes_round_wall_edges() {
   w = room();
   assert(len(tile_world::shortest_path(w, 0, 0, 3, 0, 0)) == 3, "3 steps with no edges");
@@ -93,6 +97,7 @@ fn row(w: const tile_world::World) -> text {
   t
 }
 
+#test
 fn test_light_and_sight_stop_at_opaque_edges() {
   w = room();
   tile_world::place(w, 0, 0, 0, LAMP);
@@ -106,6 +111,7 @@ fn test_light_and_sight_stop_at_opaque_edges() {
 
 // One diagonal step from (0, 0) to (1, 1) passes the corner either way round: with the east edge
 // of (0, 0) a wall it goes round by (0, 1); with the south edge a wall too, there is no way.
+#test
 fn test_a_diagonal_sees_round_one_side_of_a_corner() {
   w = room();
   tile_world::set_edge(w, 0, 0, 0, tile_world::EAST, E_WALL);
@@ -117,6 +123,7 @@ fn test_a_diagonal_sees_round_one_side_of_a_corner() {
 // A ground: every unset cell of layer 0 reads as floor with tile 7 and costs no chunk; a cell set
 // to void is a pit; `clear` gives it back to the ground.  A ground on the layer above is a
 // ceiling over every cell.
+#test
 fn test_a_ground_is_open_land_for_nothing() {
   w = room();
   v = tile_world::world();
@@ -144,6 +151,7 @@ fn test_a_ground_is_open_land_for_nothing() {
 
 // A hillside: rises 1, 2, 3 at x 1, 2, 3 — each one step above the last.  A box on the top
 // stands 4.  A rise keeps the cell's edges, and the edges keep it.
+#test
 fn test_a_rise_makes_a_slope() {
   w = room();
   for x in 1..4 { tile_world::set_rise(w, x, 0, 0, x); }

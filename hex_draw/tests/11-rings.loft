@@ -29,6 +29,7 @@ fn rings() -> vector<Ring> { [Ring { rg_x: 6.0, rg_y: 0.0, rg_r: 2.0 }, Ring { r
 
 fn stadium(sf: hex_edge::Surfaces) -> RingShell { shell_of_rings(sf, rings(), [[180.0], [0.0]], [0.0, 0.0], 0.2) }
 
+#test
 fn test_the_headings_are_every_30_or_every_15_asked_for() {
   assert(ring_heading_ok(0.0) && ring_heading_ok(150.0) && ring_heading_ok(-210.0), "a multiple of 30° is a heading");
   assert(!ring_heading_ok(45.0) && !ring_heading_ok(31.0), "45° and 31° are not");
@@ -38,6 +39,7 @@ fn test_the_headings_are_every_30_or_every_15_asked_for() {
   assert(at(n, 1.0, 0.0), "running north the outside is east, on the right: {pt(n)}");
 }
 
+#test
 fn test_a_ring_has_a_corner_every_arc_piece() {
   (xs, ys) = ring_corners(Ring { rg_x: 1.0, rg_y: 2.0, rg_r: 3.0 });
   assert(len(xs) == hex_edge::ARC_PIECES && len(ys) == hex_edge::ARC_PIECES, "{len(xs)} corners");
@@ -46,6 +48,7 @@ fn test_a_ring_has_a_corner_every_arc_piece() {
   assert(at((xs[q] ?? 0.0, ys[q] ?? 0.0), 1.0, 5.0), "a quarter round at 90°");
 }
 
+#test
 fn test_a_line_crosses_a_ring_where_its_chord_ends() {
   // the line y = 1.5 run west (180°, n = (0, 1)) across the ring of radius 2 round (6, 0): set in 0.5
   // from touching, its half chord is sqrt(0.5 * 3.5); going west it leaves at the smaller x
@@ -57,6 +60,7 @@ fn test_a_line_crosses_a_ring_where_its_chord_ends() {
   assert(at(ring_crossing(rg, n, 2.0, true), 6.0, 2.0), "touching, at the touching point");
 }
 
+#test
 fn test_a_wall_run_into_two_towers_ends_on_their_middle_circles() {
   // towers round (0, 0) and (10, 0), their walls' middle circles of radius 1.5; a curtain 1 thick on
   // the line between their centres, run east (0°, its outside south, n = (0, -1)): its outer face
@@ -75,6 +79,7 @@ fn test_a_wall_run_into_two_towers_ends_on_their_middle_circles() {
   assert(near(m.rr_in0, 0.0) && near(m.rr_in1, 10.0), "{m.rr_in0} {m.rr_in1}");
 }
 
+#test
 fn test_a_wall_between_rings_refuses_what_it_cannot_be() {
   sf = hex_edge::surfaces_new();
   a = Ring { rg_x: 0.0, rg_y: 0.0, rg_r: 1.5 };
@@ -85,6 +90,7 @@ fn test_a_wall_between_rings_refuses_what_it_cannot_be() {
   assert(sf.sf_n == 1, "a refused wall makes no surface: {sf.sf_n - 1}");
 }
 
+#test
 fn test_a_whole_ring_has_its_seam_away_from_its_doors() {
   assert(near(ring_seam([]), 180.0), "none: at 180°");
   assert(near(ring_seam([90.0]), -90.0), "one at 90°: opposite it");
@@ -92,6 +98,7 @@ fn test_a_whole_ring_has_its_seam_away_from_its_doors() {
   assert(near(ring_seam([10.0, 100.0, 200.0]), -75.0), "the widest gap 200° to 370°, its middle 285°");
 }
 
+#test
 fn test_a_stadium_is_two_arcs_and_two_straight_walls() {
   sf = hex_edge::surfaces_new();
   rs = stadium(sf);
@@ -108,6 +115,7 @@ fn test_a_stadium_is_two_arcs_and_two_straight_walls() {
   assert(near(rs.rs_from[1] ?? 0.0, PI * 0.5) && near(rs.rs_to[1] ?? 0.0, PI * 1.5), "ring 1's arc 90° to 270°");
 }
 
+#test
 fn test_an_arc_walls_ends_run_anticlockwise_across_the_seam() {
   sf = hex_edge::surfaces_new();
   sh = stadium(sf).rs_shell;
@@ -121,6 +129,7 @@ fn test_an_arc_walls_ends_run_anticlockwise_across_the_seam() {
   assert(near(e0, -6.0) && near(e1, 0.0) && near(f0, -6.0) && near(f1, 0.0), "side 0's {e0} {e1} {f0} {f1}");
 }
 
+#test
 fn test_the_outline_follows_each_arc_at_its_breaks() {
   sf = hex_edge::surfaces_new();
   sh = stadium(sf).rs_shell;
@@ -134,6 +143,7 @@ fn test_the_outline_follows_each_arc_at_its_breaks() {
   assert(at((ixs[12] ?? 0.0, iys[12] ?? 0.0), 7.8, 0.0) && at((ixs[37] ?? 0.0, iys[37] ?? 0.0), -1.8, 0.0), "the inside, 0.2 in");
 }
 
+#test
 fn test_a_set_in_side_meets_its_ring_at_a_corner() {
   // side 0 set 0.5 in: y = 1.5, leaving ring 0 and meeting ring 1 sqrt(1.75) from their middles
   sf = hex_edge::surfaces_new();
@@ -146,6 +156,7 @@ fn test_a_set_in_side_meets_its_ring_at_a_corner() {
   assert(at(rs.rs_shell.sh_inner[0] ?? (0.0, 0.0), 6.0 - hi, 1.3), "{pts(rs.rs_shell.sh_inner)}");
 }
 
+#test
 fn test_a_bent_side_is_two_walls_meeting_at_a_corner() {
   // side 0 at 150° then 210°: the first touching ring 0, 0.5x + (√3/2)y = 5, from (7, √3); the
   // second touching ring 1, -0.5x + (√3/2)y = 2, to (-1, √3); they cross at (3, 7/√3)
@@ -161,6 +172,7 @@ fn test_a_bent_side_is_two_walls_meeting_at_a_corner() {
   assert(at(sh.sh_inner[1] ?? (0.0, 0.0), 3.0, (6.6 / r3 ?? 0.0)), "{pts(sh.sh_inner)}");
 }
 
+#test
 fn test_a_shell_round_rings_refuses_what_it_cannot_be() {
   sf = hex_edge::surfaces_new();
   assert(shell_of_rings(sf, rings(), [[200.0], [0.0]], [0.0, 0.0], 0.2).rs_why != "", "200° is no heading");
@@ -175,6 +187,7 @@ fn test_a_shell_round_rings_refuses_what_it_cannot_be() {
   assert(shell_of_rings(sf, [rings()[1]!, rings()[0]!], [[180.0], [0.0]], [0.0, 0.0], 0.2).rs_why != "", "round clockwise");
 }
 
+#test
 fn test_an_arc_walls_inside_takes_its_own_material() {
   // both sides set 0.5 in, so ring 0's arc runs from -131.4° round to 131.4° (y = ±1.5 on the circle
   // of radius 2: asin 0.75 = 48.6° short of 180°).  Drawn of material 1, its inside face of 2: every
@@ -200,6 +213,7 @@ fn test_an_arc_walls_inside_takes_its_own_material() {
   assert(ins == 36 && outs == 36, "breaks every 7.5° from -127.5° to 127.5° make 36 pieces a face: {ins} inside, {outs} outside");
 }
 
+#test
 fn test_a_door_in_a_wall_between_rings_is_cut_as_in_any_wall() {
   // a door 2 wide and 2 high in side 0 (y = 2 outside, measured -x along it) from x = 2 to x = 4: no
   // face of the wall covers its middle, (3, 2, 1) on the outside

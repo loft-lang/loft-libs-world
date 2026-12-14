@@ -19,11 +19,13 @@ fn floor() -> tile_world::World {
   w
 }
 
+#test
 fn test_floor_counts_kinds_and_cells() {
   w = floor();
   assert(tile_world::changes(w) == 4 + 256, "four kinds and 256 cells: {tile_world::changes(w)}");
 }
 
+#test
 fn test_a_new_world_has_no_changes() {
   w = tile_world::world();
   assert(tile_world::changes(w) == 0, "none");
@@ -31,6 +33,7 @@ fn test_a_new_world_has_no_changes() {
 }
 
 // Each kind declared and each cell set counts one.
+#test
 fn test_every_change_counts_one() {
   w = floor();
   assert(tile_world::changes(w) == 260, "four kinds, 256 cells: {tile_world::changes(w)}");
@@ -47,6 +50,7 @@ fn test_every_change_counts_one() {
 }
 
 // Setting a cell to what it is, clearing an unset one, taking from an empty cell: no change.
+#test
 fn test_a_write_that_changes_nothing_counts_nothing() {
   w = floor();
   n = tile_world::changes(w);
@@ -62,6 +66,7 @@ fn test_a_write_that_changes_nothing_counts_nothing() {
 
 // A change is told in its block of 8 x 8 cells on its layer: a box that overlaps the block hears
 // it, though the cell is outside the box; one beside the block, or on another layer, does not.
+#test
 fn test_a_change_is_told_by_its_block() {
   w = floor();
   n = tile_world::changes(w);
@@ -77,6 +82,7 @@ fn test_a_change_is_told_by_its_block() {
 
 // West and north of the origin the blocks are the floor of a coordinate over 8: -1 is in the block
 // -8 .. -1, not with 0.
+#test
 fn test_the_blocks_west_of_the_origin() {
   w = floor();
   n = tile_world::changes(w);
@@ -86,6 +92,7 @@ fn test_the_blocks_west_of_the_origin() {
 }
 
 // A thing put down or taken, and an edge, are changes of their cell.
+#test
 fn test_things_and_edges_are_told_at_their_cell() {
   w = floor();
   n = tile_world::changes(w);
@@ -102,6 +109,7 @@ fn test_things_and_edges_are_told_at_their_cell() {
 }
 
 // A layer's ground reaches every cell of it; a kind, every cell of every layer.
+#test
 fn test_a_ground_or_a_kind_changes_everything_it_reaches() {
   w = floor();
   n = tile_world::changes(w);
@@ -114,6 +122,7 @@ fn test_a_ground_or_a_kind_changes_everything_it_reaches() {
 }
 
 // A pasted stamp is a change of each cell it replaces, and of each stack it takes away.
+#test
 fn test_a_paste_counts_what_it_replaces() {
   w = floor();
   tile_world::place(w, 20, 20, 0, BOX);

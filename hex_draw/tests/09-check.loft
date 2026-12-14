@@ -50,6 +50,7 @@ fn kinds() -> vector<DetailKind> {
    DetailKind { dk_name: "careful", dk_reach: 1.0, dk_cut: cuts_nothing, dk_add: careful_add }]
 }
 
+#test
 fn test_the_library_s_kinds_keep_the_rules() {
   // a door and a window in the wall, a gable over it and a coped one, a chimney on the roof, a stair
   // down from a floor at 2.4 and a ladder up to one at 5.0 — as a house places them
@@ -64,6 +65,7 @@ fn test_the_library_s_kinds_keep_the_rules() {
   assert(len(faults) == 0, "the library's kinds keep the rules: {faults}");
 }
 
+#test
 fn test_a_kind_breaking_the_rules_is_told_which() {
   // the careless kind: its posts reach 2.3 from its point (its reach 1); one face of no area; its
   // second post 0.1 into the first: their sides at x 2.0 and 2.1 now lie inside each other, their

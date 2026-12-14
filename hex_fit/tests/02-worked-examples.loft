@@ -102,6 +102,7 @@ fn main() {
 // So the text to diff against is `draft_canon_text`, never `draft_write`.  The
 // canonical spelling is READ OFF THE FIELD — it is what the reader answers —
 // because any other rule could drift from the reader and this one cannot.
+#test
 fn test_a_run_has_two_spellings_and_the_field_answers_one() {
   f = form_read(hexagon());
   cells = patch();
@@ -152,6 +153,7 @@ fn test_a_run_has_two_spellings_and_the_field_answers_one() {
 //
 // `draft_rebuild_text` reads the run back as well, so a dropped run is a text
 // difference — loud, and in the same diff as everything else.
+#test
 fn test_the_round_trip_notices_a_dropped_run() {
   f = form_read(hexagon());
   cells = patch();
@@ -188,6 +190,7 @@ fn test_the_round_trip_notices_a_dropped_run() {
 // re-written before this was measured, and one of them was not a spelling at
 // all: `wall d x …` parsed as `d 0`, which is not a missing wall but a wall
 // pointing SOMEWHERE ELSE, admitted into the model without a word.
+#test
 fn test_the_reader_takes_exactly_what_the_writer_emits() {
   good = hexagon() + "\nwall d 3 a -6 b 9 p 1";
   g = draft_read(good);
@@ -236,6 +239,7 @@ fn test_the_reader_takes_exactly_what_the_writer_emits() {
 // same anchor in the same direction that does fit, searching DOWNWARD so the
 // offer is never longer than what was asked for.  0 is a usable answer too — it
 // means move the anchor.
+#test
 fn test_spelling_is_one_gate_and_legality_is_another() {
   f = form_read(hexagon());
   cells = patch();
@@ -281,6 +285,7 @@ fn test_spelling_is_one_gate_and_legality_is_another() {
 // The cost of the difference is not academic: the middle of the side, `t = 0.5`,
 // is the most natural place to put a door, and it is legal on one family and
 // refused on the other.
+#test
 fn test_the_admissible_position_is_read_off_the_field() {
   p = plan_new(0, 0, 5, 4, 0, false);
   cells = patch();
@@ -335,6 +340,7 @@ fn test_the_admissible_position_is_read_off_the_field() {
 // unrefused call would have drawn, and the author should see both prices.
 // `N = 35` is the case that makes it concrete — the offer is one unit away and
 // the silent snap is twenty-three, because 12 and 36 are neighbouring shells.
+#test
 fn test_an_off_shell_radius_shows_both_candidates() {
   assert(arc_fits(36) == FIT_OK, "36 is a shell");
   assert(arc_fits(35) == FIT_BAD_SHELL, "35 is not");
@@ -374,6 +380,7 @@ fn test_an_off_shell_radius_shows_both_candidates() {
 // below is not thereby redundant: it names the restriction where the author can
 // still act on it, and it refuses 0, which the SLOT accepts as the absence of a
 // wall rather than as a material.
+#test
 fn test_a_material_id_is_a_name_not_a_magnitude() {
   assert(mat_fits(1) == FIT_OK, "1 is a material");
   assert(mat_fits(MAT_MAX) == FIT_OK, "and so is the largest the slot holds");
@@ -406,6 +413,7 @@ fn test_a_material_id_is_a_name_not_a_magnitude() {
 // have a grid, an invisible one: the voxel stores it as a whole number of
 // quarter-units, so 0.3 is not a height, it is 0.25 with the difference thrown
 // away where nobody would look for it.
+#test
 fn test_a_level_has_nothing_to_refuse_and_a_height_does() {
   assert(level_fits(0) == FIT_OK, "level 0 fits");
   assert(level_fits(1000000) == FIT_OK, "so does level 1e6");

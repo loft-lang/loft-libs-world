@@ -3,6 +3,7 @@
 // item and its rotation, another game would carry something else.
 use hex_field::*;
 
+#test
 fn test_layers_are_independent_and_named() {
   ls = layers_new(0, 0, 4, 4);
   layer_add(ls, "item");
@@ -19,6 +20,7 @@ fn test_layers_are_independent_and_named() {
   assert(layer_get(ls, "item", 1, 1) == 7, "writing an unknown layer corrupted a real one");
 }
 
+#test
 fn test_adding_an_existing_layer_is_a_no_op() {
   ls = layers_new(0, 0, 3, 3);
   a = layer_add(ls, "item");
@@ -45,6 +47,7 @@ fn withlayers() -> Stencil {
   st
 }
 
+#test
 fn test_rotation_carries_named_layers() {
   st = withlayers();
   for n in 1..6 {
@@ -58,6 +61,7 @@ fn test_rotation_carries_named_layers() {
   }
 }
 
+#test
 fn test_stamping_carries_named_layers_onto_an_odd_row() {
   st = withlayers();
   dc = hexset_chunk(-6, -6, 24, 24);
@@ -71,6 +75,7 @@ fn test_stamping_carries_named_layers_onto_an_odd_row() {
   assert(layer_get(dy, "rotation", tq, tr) == 9, "rotation did not land");
 }
 
+#test
 fn test_named_layers_survive_the_document_format() {
   st = withlayers();
   p = "layers_rt.bin";
@@ -88,6 +93,7 @@ fn test_named_layers_survive_the_document_format() {
 
 // A LAYR whose declared length disagrees with its name length is corrupt, and
 // must be refused rather than read short.
+#test
 fn test_refuses_a_layer_section_of_the_wrong_length() {
   p = "layers_badlen.bin";
   {
@@ -109,6 +115,7 @@ fn test_refuses_a_layer_section_of_the_wrong_length() {
 }
 
 // The old fixtures use TAG_LABL and no layers; they must still load untouched.
+#test
 fn test_the_committed_fixtures_still_load_without_layers() {
   d = doc_read("fixtures/canonical.hxf");
   assert(d.doc_code == HXF_OK, "canonical.hxf broke: {d.doc_code}");

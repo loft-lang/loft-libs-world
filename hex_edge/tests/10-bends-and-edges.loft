@@ -38,6 +38,7 @@ fn ring() -> Quads {
 // Every face of a ring's sides is drawn for its own circle: the outer side's for radius 4.5 round
 // (10, 20), the inner side's for 3.5, and each of its corners lies on it (a face's ends are points
 // of the circle).  Its tops, its doorway's sides and head are flat.  A straight wall's faces are flat.
+#test
 fn test_a_round_walls_faces_know_their_circle() {
   q = ring();
   bent = 0;
@@ -69,6 +70,7 @@ fn test_a_round_walls_faces_know_their_circle() {
 // the ring's first outer face takes that half away, and the half that stays is answered as pieces
 // that are still drawn for radius 4.5 — every face composing answers whose middle lies within 0.05
 // of that circle is drawn for it, and there are at least as many as before.
+#test
 fn test_copying_and_composing_keep_a_faces_circle() {
   q = ring();
   c = quads_new();
@@ -116,6 +118,7 @@ fn test_copying_and_composing_keep_a_faces_circle() {
 // is the ring's, radial there.  Claimed only from 0 to 5π along (angles 0 to π: the north half),
 // the sweeps north stop and the sweeps south run their whole 9; claimed from 2.5π to 7.5π — past
 // the seam at 5π, a range a turn may take — the sweeps west stop and the sweeps east run on.
+#test
 fn test_a_ring_on_the_lattice_closes_every_way_out() {
   sf = surfaces_new();
   id = surf_arc(sf, 0.0, 0.0, 5.0);
@@ -157,6 +160,7 @@ fn test_a_ring_on_the_lattice_closes_every_way_out() {
 // the edges both reach are settled by
 // distance, in metres, and must come out the same.  No centre lies on either (3k² + m² = 100 and
 // k = 2/0.866… have no lattice answer), so no rounding decides a side.
+#test
 fn test_in_metres_a_wall_claims_the_lattices_edges_scaled() {
   u = 0.8660254037844386;
   s1 = surfaces_new();
@@ -181,6 +185,7 @@ fn test_in_metres_a_wall_claims_the_lattices_edges_scaled() {
 // along, its sill at 9) on the ring of radius 5: applied for the ground's plan (sills no higher than
 // 0.45), the edge a sweep east stops at is the door's material, the edge north stays stone; applied
 // with no foot, both are doorways.
+#test
 fn test_a_doorway_up_a_storey_is_no_way_through_at_the_ground() {
   sf = surfaces_new();
   id = surf_arc(sf, 0.0, 0.0, 5.0);
@@ -207,6 +212,7 @@ fn test_a_doorway_up_a_storey_is_no_way_through_at_the_ground() {
 // On an arc a wall's range may start anywhere and run a turn, so an opening may lie past ±πr
 // (`wall_quads` takes it there): a door at 45° on the ring of radius 4.1 m, stated a turn on or a
 // turn back (45° ± 360° along), opens on the plan exactly the edges it opens stated at 45°.
+#test
 fn test_an_opening_past_the_seam_opens_its_edges() {
   u = 0.8660254037844386;
   sets: vector<EdgeSet> = [];

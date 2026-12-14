@@ -30,6 +30,7 @@ fn frame() -> Frame { frame_new(10.0, 20.0, 3.0, 0.0, 1.0) }
 // from (1, 0, 0) along +x and up +z, moves to (10, 21, 3) .. (10, 23, 5); its picture moves with it,
 // so its corners keep their places in it: (0, 0), (2, 0), (2, 2), (0, 2) — left behind, the first
 // corner would lie 9 along it.
+#test
 fn test_faces_move_into_a_frame_with_their_picture() {
   q = quads_new();
   quad_add(q, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), 1, PART_TOP);
@@ -45,6 +46,7 @@ fn test_faces_move_into_a_frame_with_their_picture() {
 
 // A ring round (0, 0), its surface at radius 2, 1 thick, moved: each face of its sides is drawn for a
 // circle round (10, 20) now, of the same radius (2.5 outside, 1.5 inside), and its corners lie on it.
+#test
 fn test_a_ring_moved_keeps_its_circles() {
   q = quads_new();
   sf = surfaces_new();

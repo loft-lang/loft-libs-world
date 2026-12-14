@@ -38,6 +38,7 @@ fn world() -> tile_world::World {
   w
 }
 
+#test
 fn test_shades_box_length() {
   w = world();
   assert(len(tile_world::shades(w, 0, 0, 3, 3, 0)) == 16, "a box of 16");
@@ -45,6 +46,7 @@ fn test_shades_box_length() {
 
 // The same cells asked over a big box and over small ones, by day and by night, with a light the
 // game carries at (5, 0): the same shades.
+#test
 fn test_a_shade_does_not_hang_on_the_box() {
   w = world();
   for day in [true, false] {
@@ -70,6 +72,7 @@ fn at(sh: const vector<integer>, x: integer, y: integer) -> integer {
 }
 
 // What the window reads, each as its routine says.
+#test
 fn test_the_window_reads_what_the_routines_say() {
   w = world();
   sh = tile_world::shades(w, -40, -40, 40, 40, 0);
@@ -96,6 +99,7 @@ fn test_the_window_reads_what_the_routines_say() {
 
 // `block` answers what `terrain`, `rise`, `slant`, `ceiling`, `edge` and `things` answer, cell by
 // cell, two numbers a cell, across chunk borders and west and north of the origin.
+#test
 fn test_a_block_reads_what_each_cell_answers() {
   w = world();
   tile_world::set_rise(w, -33, 2, 0, 3);
@@ -147,6 +151,7 @@ fn rebuilt(w: const tile_world::World, ls: const vector<(integer, integer)>, sta
   out
 }
 
+#test
 fn test_the_shades_are_the_brightest_of_each_lights_reach() {
   w = world();
   ls = [(3, 5), (-1, -5), (8, 0), (10, 2), (20, -12)];
@@ -161,6 +166,7 @@ fn test_the_shades_are_the_brightest_of_each_lights_reach() {
 }
 
 // One light alone: full at its cell, a shade darker a step, not through the door west of (1, 5).
+#test
 fn test_a_lights_reach_is_its_own() {
   w = world();
   d = tile_world::DARKEST;
@@ -178,6 +184,7 @@ fn test_a_lights_reach_is_its_own() {
 // The exception `reach` names: a light on an opaque cell (the crate at (33, 3)) that another light
 // reaches more brightly than it starts.  `shades` passes the brighter light on from the crate;
 // the crate's own reach starts at its start.
+#test
 fn test_a_light_on_an_opaque_cell_passes_on_only_its_own() {
   w = world();
   ls = [(33, 3), (32, 3)];

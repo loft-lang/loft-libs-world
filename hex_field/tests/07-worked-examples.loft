@@ -61,6 +61,7 @@ fn donut() -> HexSet {
 // to start at the loop's lexicographically smallest vertex, which is what makes
 // two independent implementations produce the SAME array rather than the same
 // shape.
+#test
 fn test_one_hex_is_six_lattice_points() {
   v = trace(one_hex());
   assert(v.vm_loops == 1, "one cell is one loop, got {v.vm_loops}");
@@ -83,6 +84,7 @@ fn test_one_hex_is_six_lattice_points() {
 // hole gives back one cell (-12), which is 72 and nothing else.  Because both
 // sides are integers, "cell count and traced outline can never disagree" is a
 // statement about equality, not about tolerance.
+#test
 fn test_the_hole_is_a_negative_hex_and_the_areas_are_exact() {
   s = donut();
   assert(hexset_count(s) == 6, "a ring of six, got {hexset_count(s)}");
@@ -118,6 +120,7 @@ fn test_the_hole_is_a_negative_hex_and_the_areas_are_exact() {
 // is not something a chunk gets to assume.  So code 5 now means *no* outer loop,
 // and a caller who knows its form is one piece keeps the stronger property by
 // asking for it: `outline_count(v) == 1`.
+#test
 fn test_a_chunk_may_hold_two_forms() {
   s = hexset_chunk(0, 0, 9, 9);
   hexset_set(s, 1, 1, true);
@@ -152,6 +155,7 @@ fn test_a_chunk_may_hold_two_forms() {
 // `validate` passes it: twelve segments, each a legal hex edge; a shoelace of
 // exactly 12 x 2; one positive loop.  It is still unusable — the shared edge is
 // traversed in both directions, a zero-width slit no triangulator can resolve.
+#test
 fn test_a_figure_eight_passes_every_other_check() {
   fk: vector<integer> = [1, 0, -1, -1,  0,  1, 1,  1,  2,  3, 3, 2];
   fm: vector<integer> = [1, 2,  1, -1, -2, -1, 1, -1, -2, -1, 1, 2];
@@ -184,6 +188,7 @@ fn test_a_figure_eight_passes_every_other_check() {
 // So the same `3` asks for two different discs, and neither call says so at the
 // call site.  Passing hex steps to `form_circle` gives you a disc 1.73x too small;
 // the conversion is one multiplication and it is exact.
+#test
 fn test_a_disc_radius_and_a_hex_distance_are_different_units() {
   assert(hexset_count(form_hexdisk(8, 1)) ==  7, "1 hex step out is 7 cells");
   assert(hexset_count(form_hexdisk(8, 2)) == 19, "2 out is 19");
@@ -213,6 +218,7 @@ fn test_a_disc_radius_and_a_hex_distance_are_different_units() {
 //
 // So the sweep below covers both parities AND both signs, and asserts the identity
 // rather than a sample of it.
+#test
 fn test_hex_at_inverts_the_centre_map_on_both_signs() {
   bad = 0;
   neg_odd = 0;
@@ -245,6 +251,7 @@ fn test_hex_at_inverts_the_centre_map_on_both_signs() {
 // The extent is the other half of the answer.  A rotation re-fits the extent to
 // what the rotated cells need, so it is the CONTENT that returns, not the box: a
 // stencil authored in a roomy window comes back trimmed to its own occupied cells.
+#test
 fn test_six_turns_return_every_slot() {
   s = hexset_chunk(0, 0, 2, 1);
   hexset_set(s, 0, 0, true);
@@ -293,6 +300,7 @@ fn test_six_turns_return_every_slot() {
 // for a wall on the chunk RIM the owner is a cell OUTSIDE the extent — which is why
 // the layer is (w+2) x (h+2) and why a loop over the extent alone silently drops
 // every rim wall.
+#test
 fn test_an_edge_has_one_identity_and_the_rim_is_inside_the_halo() {
   (ka, ma) = edge_key(0, 0, 1, 0);
   (kb, mb) = edge_key(1, 0, 0, 0);
@@ -323,6 +331,7 @@ fn test_an_edge_has_one_identity_and_the_rim_is_inside_the_halo() {
 // A label is the deliberate contrast: same package, same per-cell shape, i32 slot,
 // so a label of 301 is a label of 301.  The two domains differ and only one of them
 // has a value that means "nothing here".
+#test
 fn test_a_material_past_the_slot_is_refused_not_narrowed() {
   e = edgeset_new(0, 0, 2, 1);
   edge_set_mat(e, 0, 0, 1, 0, EDGE_MAT_MAX);
@@ -356,6 +365,7 @@ fn test_a_material_past_the_slot_is_refused_not_narrowed() {
 // consumer still loads in an older one — a flags word could not do that, because an
 // unknown bit means an array of unknown length.  And the section lengths are checked
 // against w*h, which is how truncation is detected at all.
+#test
 fn test_the_reader_refuses_rather_than_partly_parsing() {
   bad_magic = tmp("magic");
   raw_header(bad_magic, 0x19999999, HXF_SCHEMA, 0, 0, 2, 2, 0, 0);
@@ -438,6 +448,7 @@ fn test_the_reader_refuses_rather_than_partly_parsing() {
 //
 // The bound needs no second pass.  Occupancy is mandatory and costs one byte per
 // cell, so a file can never describe more cells than it has bytes.
+#test
 fn test_the_header_cannot_ask_for_more_than_the_file_holds() {
   huge = tmp("huge");
   raw_header(huge, HXF_MAGIC, HXF_SCHEMA, 0, 0, 4000, 4000, 0, 0);
@@ -473,6 +484,7 @@ fn test_the_header_cannot_ask_for_more_than_the_file_holds() {
 // Keying each byte by the two cells its edge lies between removes the assumption:
 // the bytes are identical whenever the extents agree (the committed `walled.hxf`
 // fixture is that gate), and correct when they do not.
+#test
 fn test_a_wall_keeps_its_identity_across_a_layer_of_another_extent() {
   s = hexset_chunk(0, 0, 3, 2);
   for q in 0..3 { for r in 0..2 { hexset_set(s, q, r, true); } }

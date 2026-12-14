@@ -56,6 +56,7 @@ fn finer(c: const vector<float>, cols: integer, k: integer) -> vector<float> {
 
 fn whole() -> Frame { frame_new(0.0, 0.0, 0.0, 1.0, 0.0) }
 
+#test
 fn test_a_picture_s_clear_colour_and_an_image_s_alpha_are_its_cover() {
   px: vector<i32> = [63519, 5, 0, 63519];
   m = tile_cover(px, 63519);
@@ -64,6 +65,7 @@ fn test_a_picture_s_clear_colour_and_an_image_s_alpha_are_its_cover() {
   assert(near(a[0] ?? 9.0, 0.0) && near(a[1] ?? 9.0, 1.0) && near(a[2] ?? 9.0, 0.2) && near(a[3] ?? 9.0, 1.0), "0, 1, 0.2, 1: {a}");
 }
 
+#test
 fn test_a_whole_tile_is_a_box_and_a_clear_one_nothing() {
   q = quads_new();
   full: vector<float> = [for _ in 0..256 { 1.0 }];
@@ -74,6 +76,7 @@ fn test_a_whole_tile_is_a_box_and_a_clear_one_nothing() {
   assert(tile_add(q, whole(), clear, 16, (1.5, 1.5, 0.1), 1, PART_FACE) == 0, "nothing");
 }
 
+#test
 fn test_a_ladder_tile_is_its_rails_and_rungs() {
   // 1 wide, 2 high, 0.1 thick: a pixel 0.25 by 0.5.  The front and the back four rectangles each (the
   // two rails whole, the two rungs between them); the sides: tops of the rails and of both rungs (4),
@@ -100,6 +103,7 @@ fn test_a_ladder_tile_is_its_rails_and_rungs() {
   assert(near(south, 1.5), "the front 1.5 m²: {south}");
 }
 
+#test
 fn test_each_side_shows_the_pixels_it_is_the_edge_of() {
   // every face's middle, on the picture, lies in a solid pixel: a side half a pixel into the pixels it
   // bounds.  The left rail's right side, by the gaps, at x 0.25: its picture 0.125 across (the rail's
@@ -131,6 +135,7 @@ fn test_each_side_shows_the_pixels_it_is_the_edge_of() {
   assert(by_gap == 1 && rung_top == 1, "the rail's side by the upper gap, the upper rung's top: {by_gap} {rung_top}");
 }
 
+#test
 fn test_a_tile_stands_in_its_frame() {
   // at (5, 0, 1) along north: along is north, its thickness east and west of the way, its front east
   q = quads_new();
@@ -148,6 +153,7 @@ fn test_a_tile_stands_in_its_frame() {
          "x 4.95 .. 5.05, y 0 .. 1, z 1 .. 3: ({lo.0}, {lo.1}, {lo.2}) ({hi.0}, {hi.1}, {hi.2})");
 }
 
+#test
 fn test_a_finer_drawing_of_one_shape_is_the_same_solid_and_a_tile_scales() {
   // the ladder drawn four times as fine (16 pixels a side, each of its pixels a block of 16): the same
   // rectangles and sides, 20 faces, 0.15 inside
@@ -168,6 +174,7 @@ fn test_a_finer_drawing_of_one_shape_is_the_same_solid_and_a_tile_scales() {
   assert(n2.qd_n > 20, "it takes more faces: {n2.qd_n}");
 }
 
+#test
 fn test_hard_pixels_keep_their_steps() {
   // a stepped gable, 8 pixels a side, 1 by 1: two pixels at its top, widening by one each side every
   // two rows — 2 + 2 + 4 + 4 + 6 + 6 + 8 + 8 = 40 pixels of 1/64 m² through 0.1: 0.0625 inside; drawn
@@ -185,6 +192,7 @@ fn test_hard_pixels_keep_their_steps() {
   }
 }
 
+#test
 fn test_a_soft_pixel_moves_the_edge_inside_it() {
   // 4 by 4, 1 by 1: columns 0 and 1 solid, column 2 a quarter covered (an edge drawn soft), column 3
   // clear: the right side stands a quarter pixel into column 2, at 2.25 / 4 = 0.5625, the whole height,
@@ -210,6 +218,7 @@ fn test_a_soft_pixel_moves_the_edge_inside_it() {
   assert(east == 1, "one face east: {east}");
 }
 
+#test
 fn test_soft_pixels_along_a_diagonal_are_one_slope() {
   // 4 by 4, 1 by 1: a slope rising from the foot's left corner to the top's right corner, drawn soft —
   // the pixels under it whole, those it crosses corner to corner half covered (a pixel's column and
@@ -231,6 +240,7 @@ fn test_soft_pixels_along_a_diagonal_are_one_slope() {
   assert(slopes == 1, "one slope: {slopes}");
 }
 
+#test
 fn test_soft_pixels_round_a_curve_follow_it() {
   // a quarter of a disc, radius 7.5 pixels about the foot's left corner, in a tile 8 pixels a side,
   // 8 by 8 metres (a pixel a metre), each pixel covered as much as 8 x 8 points of it lie inside —

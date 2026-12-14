@@ -13,6 +13,7 @@ fn main() {
   assert(len(candidate_forms()) > 0, "there is a candidate set to match against");
 }
 
+#test
 fn test_a_grammar_form_recovers_r1_with_zero_residual() {
   f = form_new(0, [1, 1, 1], [4, 4, 4]);
   cells = hexset_chunk(-20, -20, 41, 41);
@@ -23,6 +24,7 @@ fn test_a_grammar_form_recovers_r1_with_zero_residual() {
   assert(r.rb_matches == 1, "and uniquely -- one match, got {r.rb_matches}");
 }
 
+#test
 fn test_the_recovered_form_re_draws_the_same_field() {
   // The round trip an editor's undo/redo depends on: recover, redraw, compare.
   // A form in the default candidate set (enumeration does not reach unequal-sided houses --
@@ -34,6 +36,7 @@ fn test_the_recovered_form_re_draws_the_same_field() {
   assert(t.len() > 0, "R1 recovery yields a canonical text");
 }
 
+#test
 fn test_a_non_grammar_blob_lands_in_r2_not_a_false_r1() {
   // The door that must stay shut: an arbitrary cell blob is NOT silently reported as a stencil.
   cells = hexset_chunk(-20, -20, 41, 41);

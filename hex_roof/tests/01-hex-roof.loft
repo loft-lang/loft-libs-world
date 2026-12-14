@@ -34,6 +34,7 @@ fn main() {
   assert(hexset_count(s) > 0, "the test disc has cells");
 }
 
+#test
 fn test_a_cone_rises_to_a_single_peak() {
   // ⚠ `roof_cone`'s (cx, cy) is in WORLD units, not cell indices — cell (4,4) is NOT at world
   // (4.0, 4.0) on a pointy-top odd-r lattice.  Asserting "cell (4,4) is the apex" fails with 9
@@ -57,6 +58,7 @@ fn test_a_cone_rises_to_a_single_peak() {
   assert(hi > lo, "the cone is not flat: max {hi} must exceed min {lo}");
 }
 
+#test
 fn test_a_cone_has_no_ponds() {
   // A pond is a cell with no downhill neighbour — water that cannot leave. A roof that ponds is
   // a roof that leaks, so this is the load-bearing property of every profile in this library.
@@ -67,6 +69,7 @@ fn test_a_cone_has_no_ponds() {
   assert(p == 0, "a cone must not pond, found {p}");
 }
 
+#test
 fn test_a_flat_field_does_pond_which_keeps_the_pond_check_honest() {
   // The control: if `roof_ponds` returned 0 for everything the test above would prove nothing.
   s = disc();
@@ -83,6 +86,7 @@ fn test_a_flat_field_does_pond_which_keeps_the_pond_check_honest() {
 // ⚠ THE FIXTURES ARE FIELDS THIS PACKAGE ITSELF DRAWS, which is what makes the gap a fact
 // about the package rather than about a fixture somebody invented: it draws a ridge, a hip
 // and three vaults, and fits a plane, a cone and a dome.
+#test
 fn test_a_ridge_recovers_as_a_ridge() {
   // ⛔ **WHAT `roof_match` USED TO ANSWER HERE WAS `ROOF_CONE` AT RESIDUAL 1.209**, with an
   // apex of 6.318 where the truth is 6.0 and a slope of 0.409 where it is 0.5 — a shape the
@@ -107,6 +111,7 @@ fn test_a_ridge_recovers_as_a_ridge() {
          "the recovered ridge evaluates to the field: {roof_eval(m, wx, wy)} against {height_get(f, 4, 4)}");
 }
 
+#test
 fn test_a_hip_is_still_unknown_and_that_keeps_the_refusal_honest() {
   // ⚠ **THE REFUSAL PATH MUST STAY REACHABLE.** With the ridge added, three of the shapes this
   // package draws now recover; a hip does not, and saying so is what stops `ROOF_UNKNOWN`
@@ -120,6 +125,7 @@ fn test_a_hip_is_still_unknown_and_that_keeps_the_refusal_honest() {
   assert(roof_eval(m, 0.0, 0.0) == 0.0, "and an unknown roof draws nothing");
 }
 
+#test
 fn test_an_unknown_roof_reports_the_closest_ridge_whole() {
   // When nothing fits and the ridge came closest, the answer must carry the ridge's segment —
   // BOTH ends.  A gable over a 7 x 3 block with one cell dented 0.3 fits no shape within 0.01,
@@ -140,6 +146,7 @@ fn test_an_unknown_roof_reports_the_closest_ridge_whole() {
          "the unknown answer keeps the ridge's far end: ({m.rf_x2}, {m.rf_y2}) vs ({g.rf_x2}, {g.rf_y2})");
 }
 
+#test
 fn test_the_three_kinds_it_does_know_are_unaffected() {
   // ⚠ THE CONTROL, AND IT IS HALF THE POINT: a doorstep that answered UNKNOWN to everything
   // would pass both rows above. A cone this package drew must still come back a CONE, exactly.
@@ -187,6 +194,7 @@ fn gable_rows() -> HexSet {
   s
 }
 
+#test
 fn test_a_gable_over_a_rectangle_recovers() {
   s = gable_rows();
   f = heights_new(0, 0, W, H);
@@ -214,6 +222,7 @@ fn test_a_gable_over_a_rectangle_recovers() {
   assert(m.rf_kind == ROOF_RIDGE, "and `roof_match` names it a ridge, got kind {m.rf_kind}");
 }
 
+#test
 fn test_the_package_recovers_what_it_draws() {
   // ⛔ **THE STRONGEST FIXTURE THERE IS, AND IT WAS MISSING.** Every ridge test above builds its
   // field by hand; this one hands `roof_ridge_fit` the output of `roof_ridge`. 0.1.3 failed it

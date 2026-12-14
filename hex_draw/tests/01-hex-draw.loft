@@ -24,6 +24,7 @@ fn main() {
   assert(n == 27, "a 5x4 house has 27 floor cells, got {n}");
 }
 
+#test
 fn test_the_walls_are_one_connected_boundary() {
   p = plan5x4();
   cells = hexset_chunk(-20, -20, 41, 41);
@@ -36,6 +37,7 @@ fn test_the_walls_are_one_connected_boundary() {
 
 // A consumer reads a surface's exact rational and builds one as a control (hexbody's surface
 // gate): every field of `WallSurface` is readable and buildable outside this library.
+#test
 fn test_a_surface_is_its_exact_rational() {
   p = plan5x4();
   cells = hexset_chunk(-20, -20, 41, 41);
@@ -47,6 +49,7 @@ fn test_a_surface_is_its_exact_rational() {
   assert(surface_mean_x(one) > 1.73 && surface_mean_x(one) < 1.74, "mean x of (4/2) is 2 * 0.866, got {surface_mean_x(one)}");
 }
 
+#test
 fn test_a_wall_recovers_as_one_exact_surface() {
   // `G2`: a wall is not a strip of edges, it is one analytic surface -- and its direction is
   // EXACTLY a heading, not a fitted approximation.  This is what a game emits as a collision proxy.
@@ -67,6 +70,7 @@ fn test_a_wall_recovers_as_one_exact_surface() {
 
 // `surface_meet` is the miter of any two surfaces; on two sides of a `Plan` it is `surface_miter`,
 // to the bit, at all 12 orientations.  And `surface_dir` is a unit vector along the heading.
+#test
 fn test_surface_meet_is_the_miter_of_two_surfaces() {
   for rot in 0..6 {
     for mir in 0..2 {
@@ -122,6 +126,7 @@ fn left_of(w: WallSurface, px: float, py: float) -> float {
 // A box known only by its cells, at all 12 orientations: four walls, each exactly along a
 // heading, each square to the next, every boundary edge in one run, each corner on both its
 // walls — and every cell centre clearly inside all four or outside one (@FR-HW-Clear).
+#test
 fn test_a_box_from_its_cells_has_four_square_walls() {
   for rot in 0..6 {
     for mir in 0..2 {
@@ -165,6 +170,7 @@ fn test_a_box_from_its_cells_has_four_square_walls() {
 // `surface_of` averages every edge its side holds, the corner's with them, where `cells_wall`
 // reads the line off the slanted connectors and outvotes the corner's.  On the 5 x 4 box they
 // lie 0.0481 world units (4 cm) apart.  Both are exact; they answer two questions.
+#test
 fn test_a_wall_from_cells_against_the_plans_surface() {
   for rot in 0..6 {
     p = plan_new(0, 0, 5, 4, rot, false);
@@ -221,6 +227,7 @@ fn ell_cells(h: integer) -> HexSet {
 // An L (two rectangles): six walls, five corners turning left and one right, all square; seven
 // cells (a hex and its neighbours) show no direction, so the axes are the caller's hint
 // (@FR-HX-Size); and `cells_boundary` is `cells_loops`' first loop, closed.
+#test
 fn test_an_ell_and_a_structure_too_small() {
   for rot in 0..6 {
     cells = ell_cells(2 * rot);
@@ -250,6 +257,7 @@ fn test_an_ell_and_a_structure_too_small() {
 
 // Any number of loops: a hall round a court is two outlines of four walls, the court's walked
 // the other way round (its cells still on its left); every corner of both square.
+#test
 fn test_outlines_of_a_hall_round_a_court() {
   cells = hexset_chunk(-24, -24, 49, 49);
   types = labels_new(-24, -24, 49, 49);
@@ -281,6 +289,7 @@ fn test_outlines_of_a_hall_round_a_court() {
 // that wall with its centre on the wall's line and a span of its kind's width, clear of both
 // corners — on every wall of a box at all 12 orientations, and of two widths.  The walls are
 // built once for all of them; the marks never change the walls (@FR-HO-Point, HO-Place, HO-Clear).
+#test
 fn test_an_opening_at_a_point_reads_back_on_its_wall() {
   for rot in 0..6 {
     for wide in 0..2 {
@@ -339,6 +348,7 @@ fn test_an_opening_at_a_point_reads_back_on_its_wall() {
 // square, every edge in a run, its two long walls 158 edges and its two short ones 149; and a
 // ragged street 396 cells long, stepping over by a row every nine cells, is one outline whose
 // every corner is square — a step between each two stretches (@FR-HW-Step).
+#test
 fn test_walls_from_cells_at_size() {
   cells = hexset_chunk(-150, -150, 301, 301);
   us = head_step(0);

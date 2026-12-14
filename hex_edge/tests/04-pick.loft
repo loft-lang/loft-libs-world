@@ -21,6 +21,7 @@ fn fixture() -> Quads {
   q
 }
 
+#test
 fn test_the_nearest_face_is_met() {
   // from (1, 0, 1) north: the wall at y = 1 a metre off, before the one at y = 2
   h = quads_pick(fixture(), (1.0, 0.0, 1.0), (0.0, 1.0, 0.0));
@@ -32,6 +33,7 @@ fn test_the_nearest_face_is_met() {
   assert((fixture().qd_mat[s.0] ?? 0) == 1 && near(s.1, 0.5), "looking back, the wall at y = 1, 0.5 off: {s.1}");
 }
 
+#test
 fn test_a_ray_past_a_face_or_along_it_meets_nothing() {
   // from (3, 0, 1) north: past both walls' east ends (x 2); along a wall's plane: nothing
   assert(quads_pick(fixture(), (3.0, 0.0, 1.0), (0.0, 1.0, 0.0)).0 == -1, "past the walls' ends");
@@ -40,6 +42,7 @@ fn test_a_ray_past_a_face_or_along_it_meets_nothing() {
   assert(quads_pick(fixture(), (1.0, 0.0, 2.5), (0.0, 1.0, 0.0)).0 == -1, "over the walls");
 }
 
+#test
 fn test_a_triangle_is_met_inside_its_three_edges() {
   // looking straight down from 1 up: at (4.5, 0.5) inside the triangle (x + y <= 6 with x >= 4,
   // y >= 0), 1 off; at (5.5, 1.5) outside its long edge (x + y = 7 > 6), nothing

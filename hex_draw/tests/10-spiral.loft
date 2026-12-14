@@ -25,6 +25,7 @@ fn fixture(pitch: float) -> Spiral {
 // (x, y) at heading `d` degrees, `r` from the middle.
 fn at(d: float, r: float) -> (float, float) { (2.0 + r * cos(deg(d)), 3.0 + r * sin(deg(d))) }
 
+#test
 fn test_ten_steps_of_a_rise_turn_three_quarters() {
   (n, r, da) = spiral_steps(fixture(2.4));
   assert(n == 10, "steps {n}");
@@ -36,6 +37,7 @@ fn test_ten_steps_of_a_rise_turn_three_quarters() {
 // and at most a rise over it.  At 260° (the last step, 243° .. 270°): 0.18 + 2.4 · 260 / 360 = 1.913,
 // over the top floor, so 1.8.  At 300°: past the last step, off the stair; inside the newel and past the
 // reach, off it.
+#test
 fn test_the_walk_stands_a_rise_over_the_step_under_it() {
   sp = fixture(2.4);
   (x, y) = at(90.0, 0.7);
@@ -58,6 +60,7 @@ fn test_the_walk_stands_a_rise_over_the_step_under_it() {
 
 // A stair of two turns (0 .. 4.8 at 2.4 a turn, 27 steps of 4.8 / 27 = 0.177778, 640° in all): at 90°
 // two turns, 0.177778 + 0.6 = 0.777778 and 2.4 more, 3.177778; the one nearest the feet is answered.
+#test
 fn test_the_turn_nearest_the_feet_is_answered() {
   sp = Spiral { sp_x: 2.0, sp_y: 3.0, sp_newel: 0.2, sp_r: 1.2, sp_z0: 0.0, sp_z1: 4.8, sp_a0: 0.0, sp_pitch: 2.4 };
   (x, y) = at(90.0, 0.7);
@@ -71,6 +74,7 @@ fn test_the_turn_nearest_the_feet_is_answered() {
 
 // The landings: at the floor it starts from, the floor before the first step, -13.5°; at the top, the
 // last step's middle, 9.5 · 27 = 256.5°.  Turning clockwise, the same the other way: -256.5°.
+#test
 fn test_a_landing_is_the_middle_of_the_step_that_reaches_it() {
   assert(near(spiral_landing(fixture(2.4), 0.0), deg(-13.5)), "bottom {spiral_landing(fixture(2.4), 0.0)}");
   assert(near(spiral_landing(fixture(2.4), 1.8), deg(256.5)), "top {spiral_landing(fixture(2.4), 1.8)}");
@@ -81,6 +85,7 @@ fn test_a_landing_is_the_middle_of_the_step_that_reaches_it() {
 // as drawn — each step's outer end in 4 pieces (27° over 7.5° a piece, rounded up) of 6.75°, its inner
 // one chord: 40 · ½ · 1.2² · sin 6.75° less 10 · ½ · 0.2² · sin 27°.  The newel's top at 1.8, a 48-gon
 // of radius 0.2: ½ · 48 · 0.2² · sin 7.5°.
+#test
 fn test_the_wedges_make_the_sector_and_the_newel_stands_to_the_top() {
   q = hex_edge::quads_new();
   spiral_add(q, fixture(2.4), 7);

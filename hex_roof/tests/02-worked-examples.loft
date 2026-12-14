@@ -59,6 +59,7 @@ fn peak_of(s: HexSet, f: Heights) -> float {
 // This is what "the list of roof forms is a list of distance sources" means in
 // practice.  If you are reaching for a `roof_gable` and a `roof_hip_roof`, stop:
 // you are choosing a Track length.
+#test
 fn test_a_hip_is_a_gable_with_a_shorter_ridge() {
   s = disc();
 
@@ -100,6 +101,7 @@ fn test_a_hip_is_a_gable_with_a_shorter_ridge() {
 //
 // Reach for `roof_cone` when the footprint really is a circle you control, and
 // for `roof_hip` when it is a footprint someone drew.
+#test
 fn test_the_eave_is_where_a_cone_on_a_quantised_footprint_goes_wrong() {
   s = disc();
   cx = wx(4, 4);
@@ -153,6 +155,7 @@ fn test_the_eave_is_where_a_cone_on_a_quantised_footprint_goes_wrong() {
 // What makes this expensive is that the result is still a valid roof.  It has a
 // positive peak, it is not flat, and it does not pond — so a suite that checks
 // the apex passes it.  What moved is the apex's LOCATION and the eave's level.
+#test
 fn test_the_centre_is_a_world_point_not_a_cell_index() {
   s = disc();
   assert(wx(4, 4) > 6.9 && wx(4, 4) < 6.94, "cell (4,4) is at world x {wx(4, 4)}, not 4.0");
@@ -184,6 +187,7 @@ fn test_the_centre_is_a_world_point_not_a_cell_index() {
 // Identical argument lists, one word different at the call site, and a different
 // building.  If you have picked the wrong one, nothing about the call will say
 // so — look at whether the walls have openings.
+#test
 fn test_groin_and_cloister_differ_only_in_which_surface_wins() {
   s = disc();
   ew = track_new();
@@ -217,6 +221,7 @@ fn test_groin_and_cloister_differ_only_in_which_surface_wins() {
 // So `roof_ponds(s, f) == 0` does NOT mean "the field has no local minima".  If
 // you are looking for a dip at the edge of a roof, this is not the function that
 // finds it.
+#test
 fn test_a_low_spot_on_the_eave_is_not_a_pond() {
   s = disc();
 
@@ -247,6 +252,7 @@ fn test_a_low_spot_on_the_eave_is_not_a_pond() {
 // arbitrary.  And the fit is an R2 recovery with a TOLERANCE, by design — it
 // recovers a profile from an arbitrary field, not from one you authored, so the
 // recovered apex is not bit-identical to the one you asked for.
+#test
 fn test_the_recovered_surface_is_the_thing_to_draw() {
   s = disc();
 

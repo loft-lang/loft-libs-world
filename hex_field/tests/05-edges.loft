@@ -15,12 +15,14 @@ fn walled() -> Stencil {
   stencil_with_edges(s, hz, lb, eg, false, true)
 }
 
+#test
 fn test_edge_key_is_symmetric() {
   (ka, ma) = edge_key(1, 1, 2, 1);
   (kb, mb) = edge_key(2, 1, 1, 1);
   assert(ka == kb && ma == mb, "an edge has two identities depending on who names it");
 }
 
+#test
 fn test_a_wall_is_stored_once_and_read_from_either_side() {
   eg = edgeset_new(0, 0, 4, 4);
   nq = nb_q(1, 1, 0); nr = nb_r(1, 1, 0);
@@ -30,6 +32,7 @@ fn test_a_wall_is_stored_once_and_read_from_either_side() {
   assert(edgeset_count(eg) == 1, "one wall counted {edgeset_count(eg)} times");
 }
 
+#test
 fn test_rotation_carries_the_wall() {
   st = walled();
   assert(edgeset_count(st.sn_edges) == 1, "source lost its wall");
@@ -45,6 +48,7 @@ fn test_rotation_carries_the_wall() {
   }
 }
 
+#test
 fn test_stamping_carries_the_wall_onto_an_odd_row() {
   st = walled();
   dc = hexset_chunk(-6, -6, 24, 24);
@@ -61,6 +65,7 @@ fn test_stamping_carries_the_wall_onto_an_odd_row() {
   assert(edge_mat(de, tq, tr, uq, ur) == 7, "the wall did not land on the stamped edge");
 }
 
+#test
 fn test_walls_survive_the_document_format() {
   st = walled();
   p = "edge_rt.bin";
@@ -76,6 +81,7 @@ fn test_walls_survive_the_document_format() {
 
 // A reader with no EDGE support must still load the rest — the whole point of
 // sections carrying lengths.
+#test
 fn test_a_file_with_walls_still_loads_its_cells() {
   st = walled();
   p = "edge_fwd.bin";
@@ -89,6 +95,7 @@ fn test_a_file_with_walls_still_loads_its_cells() {
 // The other sections have a length gate; this one did not, and removing the
 // check broke no test until this existed.  An EDGE payload is sized by the HALO
 // grid ((w+2)(h+2)3), not w*h*3, so getting that wrong is easy and silent.
+#test
 fn test_refuses_an_edge_section_of_the_wrong_length() {
   p = "edge_badlen.bin";
   {
@@ -114,6 +121,7 @@ fn test_refuses_an_edge_section_of_the_wrong_length() {
 // which is the layer most likely to drift because its indexing is subtle.
 const WALL_FIXTURE = "fixtures/walled.hxf";
 
+#test
 fn test_committed_wall_fixture_loads() {
   d = doc_read(WALL_FIXTURE);
   assert(d.doc_code == HXF_OK, "the committed wall fixture no longer loads: {d.doc_code}");
@@ -129,6 +137,7 @@ fn test_committed_wall_fixture_loads() {
          "the layer carries {edgeset_count_all(d.doc_edges)} non-zero slots, want exactly 1");
 }
 
+#test
 fn test_rewriting_the_wall_fixture_reproduces_it() {
   d = doc_read(WALL_FIXTURE);
   assert(d.doc_code == HXF_OK, "refused {d.doc_code}");

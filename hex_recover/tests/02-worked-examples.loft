@@ -76,6 +76,7 @@ fn main() {
 // those numbers, sorted.  The unit triangle's three cells sit at `(0,0)`, `(2,0)`
 // and `(1,3)`, so its digest is `640400.642003.643600` — written out here because
 // a number you can derive by hand is the proof that nothing was hashed.
+#test
 fn test_three_digests_of_one_field_and_where_they_disagree() {
   t = tri(0, 1);
   a = drawn(t);
@@ -122,6 +123,7 @@ fn test_three_digests_of_one_field_and_where_they_disagree() {
 // The numbers move when `LEVEL` moves, and they SHOULD: this is a measurement of the
 // shipped candidate set, so a level raised without re-reading it is exactly the
 // silent change the test exists to catch.
+#test
 fn test_law_f_is_decided_over_the_whole_shipped_candidate_set() {
   cand = candidate_forms();
   assert(len(cand) == 119,
@@ -210,6 +212,7 @@ fn test_law_f_is_decided_over_the_whole_shipped_candidate_set() {
 // The window is now derived from the form itself (`fit_chunk`), and the invariant
 // this pins is the one clipping broke: on the verified path the redraw CONTAINS the
 // field, so `rho` counts only what the hull ADDS and never what the chunk dropped.
+#test
 fn test_rho_measures_the_field_and_not_the_window() {
   // the four cells of the table above
   a = drawn(tri(0, 12));
@@ -292,6 +295,7 @@ fn test_rho_measures_the_field_and_not_the_window() {
 // `rebuild`'s R2 means "nothing in the admitted set draws this"; it does NOT mean
 // "no stencil draws this".  Read it as the second and you will refuse content the
 // library can recover exactly.
+#test
 fn test_the_constructive_path_reaches_past_the_enumerated_level() {
   // a 3-by-2 rectangle: four sides, two lengths, every turn a quarter of the circle
   rect = form_new(0, [3, 2, 3, 2], [3, 3, 3, 3]);
@@ -328,6 +332,7 @@ fn test_the_constructive_path_reaches_past_the_enumerated_level() {
 // A residual of ONE is the smallest positive value there is, and it is not a near
 // miss: no grammar form has a hole, so the donut is as firmly outside the grammar as
 // the scatter.  Small `rho` means the hull is tight, nothing more.
+#test
 fn test_r2_is_a_refusal_with_a_number_and_rho_is_not_a_distance() {
   // a ring of six around an empty centre — the smallest field with a HOLE
   donut = hexset_chunk(-3, -3, 7, 7);
@@ -364,6 +369,7 @@ fn test_r2_is_a_refusal_with_a_number_and_rho_is_not_a_distance() {
 //
 // This is the census discovering a requirement on the canonical text (`S6`): fixing
 // the WINDING (`C3`) is not enough, the starting CORNER has to be fixed too.
+#test
 fn test_a_closed_cycle_has_no_first_corner() {
   assert(turns_cyclic_eq([2, 5, 5], [5, 5, 2]),
          "the same cycle read from the next corner");
@@ -391,6 +397,7 @@ fn test_a_closed_cycle_has_no_first_corner() {
 // READ THAT COLLISION AS A LAW F FAILURE AND YOU WILL "FIND" DOZENS THAT ARE NOT
 // THERE — the first version of the census reported 36.  Law F asks about `field_norm`,
 // which does NOT quotient orientation, and there the pair is two distinct fields.
+#test
 fn test_a_mirror_pair_shares_a_shape_digest_and_that_is_law_i() {
   a = form_new(0, [1, 1, 2], [3, 5, 4]);
   b = form_new(1, [1, 1, 2], [3, 4, 5]);
@@ -426,6 +433,7 @@ fn test_a_mirror_pair_shares_a_shape_digest_and_that_is_law_i() {
 // and reports R2 — the same answer `rebuild` gives, at the same reach.  Reaching
 // further is `rebuild_construct`'s job, and it is a different mechanism, not a
 // faster table.
+#test
 fn test_the_index_is_a_cost_fix_not_a_reach_fix() {
   cand = candidate_forms();
   idx = index_build(cand);
@@ -472,6 +480,7 @@ fn test_the_index_is_a_cost_fix_not_a_reach_fix() {
 // overlap and nothing dropped.  Read `forms_at_level` as "the forms at that size"
 // rather than "the forms NEW at that size" and a corpus regenerates itself every
 // time the level moves.
+#test
 fn test_the_level_ladder_nests_exactly() {
   u1 = forms_upto(1);
   u2 = forms_upto(2);

@@ -15,6 +15,7 @@ fn main() {
   assert(track_len(t) == 0.0, "an empty track has zero length");
 }
 
+#test
 fn test_a_straight_segment_has_its_euclidean_length() {
   t = track_new();
   track_straight(t, 0.0, 0.0, 3.0, 4.0);          // the 3-4-5 triangle
@@ -23,6 +24,7 @@ fn test_a_straight_segment_has_its_euclidean_length() {
   assert(seg_len(t, 0) > 4.999, "the one segment carries that length");
 }
 
+#test
 fn test_a_point_along_a_segment_interpolates_exactly() {
   t = track_new();
   track_straight(t, 0.0, 0.0, 10.0, 0.0);
@@ -33,6 +35,7 @@ fn test_a_point_along_a_segment_interpolates_exactly() {
   assert(tx > 0.999 && ty > -0.001 && ty < 0.001, "the tangent points +x, got ({tx}, {ty})");
 }
 
+#test
 fn test_an_arc_segment_measures_its_true_arc_length() {
   t = track_new();
   // a quarter circle of radius 2: length = 2 * pi/2 = pi
@@ -41,6 +44,7 @@ fn test_an_arc_segment_measures_its_true_arc_length() {
   assert(l > 3.140 && l < 3.143, "a quarter arc of r=2 is pi long, got {l}");
 }
 
+#test
 fn test_distance_to_the_centreline_is_measured_from_the_line_not_a_band() {
   // `X8`: a way is a centreline plus offsets.  A point 3 off a straight run is 3 away --
   // if the way were stored as a rasterised band this would quantise, and it must not.

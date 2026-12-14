@@ -20,6 +20,7 @@ use hex_world::*;
 // reading never allocates, so a read loop over a large region stays free, while
 // `set_cell` allocates a whole 32x32 chunk on first touch.  `has_chunk` is the
 // only way to ask the question `get_cell` is deliberately not answering.
+#test
 fn test_reading_an_absent_chunk_is_not_an_error_and_not_a_read() {
   w = hex_world::world_empty();
 
@@ -47,6 +48,7 @@ fn test_reading_an_absent_chunk_is_not_an_error_and_not_a_read() {
 // where four of the six shift by a column between even and odd rows.  Both are
 // `(integer, integer)` named `q` and `r`, in one monorepo, so nothing catches a
 // coordinate handed from one to the other.
+#test
 fn test_the_q_r_here_are_axial_not_the_offset_pair_hex_grid_uses() {
   w = hex_world::world_empty();
   // The six axial neighbours of the origin.
@@ -85,6 +87,7 @@ fn fill(fl_w: hex_world::World, fl_q: integer, fl_r: integer) {
 // `q % 32` put every negative coordinate in the wrong chunk and then index it
 // with a NEGATIVE slot.  West and north of the origin is not an edge case in a
 // world that grows in all four directions — it is half of it.
+#test
 fn test_negative_coordinates_need_the_helpers_not_slash_and_percent() {
   assert(hex_world::chunk_idx_32(-1) == -1, "cell -1 lives in chunk -1");
   assert((-1) / 32 == 0, "…but plain division says chunk 0 — the wrong chunk");
@@ -115,6 +118,7 @@ fn test_negative_coordinates_need_the_helpers_not_slash_and_percent() {
 // behind forever, and `has_chunk` keeps answering true over a region that is
 // entirely empty.  `world_save` is what compacts, because it writes only the
 // non-empty chunks; a save/load round trip is the library's only reclaim.
+#test
 fn test_an_emptied_chunk_stays_until_a_save_load_round_trip() {
   w = hex_world::world_empty();
   fill(w, 100, 100);
@@ -150,6 +154,7 @@ fn test_an_emptied_chunk_stays_until_a_save_load_round_trip() {
 // chunk it is alone in.  So a palette whose entry 0 is a real colour has an
 // eraser for its first swatch, and the write that looks like it worked is the
 // one that removed the cell.
+#test
 fn test_colour_zero_is_the_empty_sentinel_not_a_colour() {
   w = hex_world::world_empty();
 

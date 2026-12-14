@@ -139,6 +139,7 @@ fn main() {
 // radii that exist, and a caller snaps to it BEFORE authoring rather than being
 // snapped afterwards.  Over the whole span 0.5..4.5 world units there are only
 // FOUR of them.
+#test
 fn test_an_arcs_centre_is_exact_and_its_radius_is_a_grid() {
   // The admissible radii out to 4.5 world units (shell 81) — there are four.
   shells = arc_shells_upto(81);
@@ -189,6 +190,7 @@ fn test_an_arcs_centre_is_exact_and_its_radius_is_a_grid() {
 // directions only THREE values of N occur, and no pair of them qualifies.  So
 // there is no row count that is the same width twice, and the width has to be
 // stated in world units instead.
+#test
 fn test_only_twelve_directions_are_exact_and_no_two_widths_commensurate() {
   // Exactly the even d24 are exact, and they hit their nominal angle.
   for d in 0..24 {
@@ -246,6 +248,7 @@ fn test_only_twelve_directions_are_exact_and_no_two_widths_commensurate() {
 // property of the direction, and a wall that fitted before you moved the anchor
 // one vertex does not fit after.  `wall_snap_p` is the refusal that names its
 // restriction, searching outward so a tie goes to the SHORTER run.
+#test
 fn test_a_legal_run_length_depends_on_the_starting_vertex() {
   // Two vertices of the same hex, one in each class.
   a1 = hex_corner_tri_a(0, 0, 0);
@@ -312,6 +315,7 @@ fn test_a_legal_run_length_depends_on_the_starting_vertex() {
 // tolerance at all, is the CHAIN property: exactly two degree-1 vertices and no
 // branches.  A comb of k edges has 2k ends.  Read the max as a description of
 // the wobble, and read the chain count as the verdict.
+#test
 fn test_the_along_test_is_not_a_verdict_but_the_chain_count_is() {
   a0 = hex_corner_tri_a(0, 0, 0);
   b0 = hex_corner_tri_b(0, 0, 0);
@@ -382,6 +386,7 @@ fn test_the_along_test_is_not_a_verdict_but_the_chain_count_is() {
 // only a marking that is not one chain.  Break a run in the MIDDLE and the reader
 // says no; shorten it at the END and it reads back a shorter wall, correctly,
 // because a shorter wall is exactly what the field now contains.
+#test
 fn test_a_run_reads_back_exactly_except_which_end_is_the_start() {
   a0 = hex_corner_tri_a(0, 0, 0);
   b0 = hex_corner_tri_b(0, 0, 0);
@@ -446,6 +451,7 @@ fn test_a_run_reads_back_exactly_except_which_end_is_the_start() {
 // integer map takes one to the other.  `box_orbit` is what says which family a
 // rot is in, and a consumer that measures one orbit and assumes the other has
 // measured half its cases.
+#test
 fn test_the_twelve_box_angles_are_two_families_of_six() {
   even_n = -1;
   odd_n = -1;
@@ -485,6 +491,7 @@ fn test_the_twelve_box_angles_are_two_families_of_six() {
 // `box_ring_out` puts it outside the selection, so the courtyard is exactly what
 // the user picked; `box_ring_in` takes it from the selection, so the same call on
 // the same box leaves a courtyard of eleven cells instead of twenty-seven.
+#test
 fn test_a_ring_can_be_connected_and_still_leak() {
   b = box_new(0, 0, 5, 4, 0, false);
   inner = chunk();
@@ -549,6 +556,7 @@ fn test_a_ring_can_be_connected_and_still_leak() {
 // The target is not even ON the wall the editor built from it — `wall_offset_of`
 // puts it 0.61 world units to one side.  An editor that draws the user's line
 // rather than the snapped one is drawing something it will not be able to store.
+#test
 fn test_the_mouse_is_three_snaps_away_from_what_gets_stored() {
   // A click at an arbitrary point, which rounds onto a hex CENTRE.
   (ha, hb) = hex_scale_round(2.37, 1.11);
@@ -607,6 +615,7 @@ fn test_the_mouse_is_three_snaps_away_from_what_gets_stored() {
 // The wedge test is exact integers: a positive-diagonal map preserves the cyclic
 // order of directions, so "is this cell between these two rays" is a cross
 // product in lattice coordinates and never a trig call.
+#test
 fn test_a_door_is_an_annotation_so_the_tower_is_still_one_arc() {
   cells = chunk();
   arc_fill(0, 0, 48, cells);
@@ -673,6 +682,7 @@ fn test_a_door_is_an_annotation_so_the_tower_is_still_one_arc() {
 //
 // A consumer must therefore pick ONE idiom per gesture and show what it will produce.
 // Mixing them — start by aiming, finish by dragging — yields a wall neither would.
+#test
 fn test_aiming_a_run_is_not_the_same_map_as_dragging_one() {
   (va, vb) = nearest_vertex(0.0, 0.0);
   ax = tri_x(va, vb);

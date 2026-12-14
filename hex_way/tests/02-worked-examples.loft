@@ -132,6 +132,7 @@ fn main() {
 // combination of turn direction and side — which is what "left normal positive"
 // has to mean for arcs too.  An equidistance gate alone cannot see an arc branch
 // that reads the sweep direction the other way up; this joint test does.
+#test
 fn test_an_offset_has_to_join_where_the_centreline_joins() {
   // A left turn: 10 units of straight, then a quarter circle about (10, 5).
   left = track_new();
@@ -207,6 +208,7 @@ fn test_an_offset_has_to_join_where_the_centreline_joins() {
 // gets the same cells twice.  `track_offset` at those two widths gets two
 // different exact lines, which is the point: the cells are a rasterisation of
 // the way, never the way.
+#test
 fn test_the_rasterised_band_has_a_floor_the_offset_does_not() {
   along_row = track_new();
   track_straight(along_row, -20.0, 0.0, 20.0, 0.0);
@@ -257,6 +259,7 @@ fn test_the_rasterised_band_has_a_floor_the_offset_does_not() {
 // NEGATIVE and the way gets shorter as it gets wider; and equidistance — the one
 // guarantee the whole design rests on — stops holding.  Asked for 6.0 on a
 // radius-5 turn, the "offset" sits 5.71 from the centreline.
+#test
 fn test_offset_legal_is_a_width_test_set_by_the_sharpest_turn() {
   t = track_new();
   track_straight(t, 0.0, 0.0, 10.0, 0.0);
@@ -307,6 +310,7 @@ fn test_offset_legal_is_a_width_test_set_by_the_sharpest_turn() {
 // depends on which lane was stamped first — the order-dependence the two-phase
 // rule exists to remove.  `way_mark` both, then `cut_arb` once: no walls, and
 // the answer never looks at what was stamped when.
+#test
 fn test_mark_every_part_then_cut_once() {
   a = track_new();
   track_straight(a, -9.0, 0.0, 9.0, 0.0);
@@ -367,6 +371,7 @@ fn test_mark_every_part_then_cut_once() {
 // the reason this is a worked example rather than a footnote.  `seg_param`
 // instead snaps to whichever end is angularly nearer, so a point before the
 // start reads 0.
+#test
 fn test_a_milepost_before_a_turn_reads_zero_not_a_full_lap() {
   arc = track_new();
   track_arc(arc, 0.0, 0.0, 4.0, 0.0, 1.5707963267948966);   // R = 4, a quarter turn
@@ -405,6 +410,7 @@ fn test_a_milepost_before_a_turn_reads_zero_not_a_full_lap() {
 // This is @HXY-002's anisotropy seen end-on: the lattice that makes the ACROSS
 // resolution coarser along a row is the one that makes the ALONG spacing coarser
 // there too.
+#test
 fn test_the_shortest_safe_tread_depends_on_the_heading() {
   along_row = track_new();
   track_straight(along_row, -12.0, 0.0, 12.0, 0.0);
@@ -468,6 +474,7 @@ fn test_the_shortest_safe_tread_depends_on_the_heading() {
 // ⚠ This block DEFINES the tag, so it must not also cite one: a citation line
 // anywhere in a block cancels a tag named in its prose.  The citations live in
 // `src/hex_way.loft`, on the two functions this is about.
+#test
 fn test_the_same_arc_authored_a_turn_lower_is_the_same_arc() {
   // Two spellings of ONE quarter turn: radius 4 about the origin, from due east
   // to due north.

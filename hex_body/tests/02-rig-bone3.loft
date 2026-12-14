@@ -44,6 +44,7 @@ fn planar_arm() -> Rig {
 // ⚠⚠ THE COMPATIBILITY GATE, and it is a byte literal on purpose.  Every other
 // assertion in this file would still pass if the planar record grew a field;
 // only pinning the exact bytes 0.1.0 wrote can see that.
+#test
 fn test_a_planar_rig_writes_the_bytes_zero_one_wrote() {
   want = "rig arm bones 2"
        + "\nbone 0 parent -1 at 0 0 len 1.5 lim -0.5 0.5"
@@ -67,6 +68,7 @@ fn test_a_planar_rig_writes_the_bytes_zero_one_wrote() {
 // the word COUNT, so a longer `bone` line is read as the bone's PLANAR
 // PROJECTION — a rig silently flattened.  Under `bone3` the same reader refuses
 // the whole rig instead.  Loud beats tidy.
+#test
 fn test_a_spatial_bone_changes_its_record_tag() {
   r = rig_new();
   r = rig_bone3(r, -1, 0.0, 0.0, 0.3, 1.5, 1.0, 0.0, 0.0, -0.5, 0.5);
@@ -82,6 +84,7 @@ fn test_a_spatial_bone_changes_its_record_tag() {
          "and a bone3 built at the planar defaults is a planar bone: {rig_write(q, \"lid\")}");
 }
 
+#test
 fn test_a_spatial_rig_round_trips_as_canonical_text() {
   r = rig_new();
   r = rig_bone3(r, -1, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 1.0, -0.5, 0.5);
@@ -101,6 +104,7 @@ fn test_a_spatial_rig_round_trips_as_canonical_text() {
 // left the `rg_ay` one to catch it, and the break passed.  A negative control
 // has to be MINIMAL — one field apart — or it tests the whole set at once and
 // can see none of them.
+#test
 fn test_rig_eq_sees_each_new_field_on_its_own() {
   base = one_spatial_bone(0.42, 0.0, 1.0, 0.0);
   assert(rig_eq(base, one_spatial_bone(0.42, 0.0, 1.0, 0.0)),
@@ -119,6 +123,7 @@ fn one_spatial_bone(oz: float, ax: float, ay: float, az: float) -> Rig {
   r
 }
 
+#test
 fn test_an_unknown_record_is_refused() {
   bad = "rig arm bones 1\nbone9 0 parent -1 at 0 0 len 1 lim 0 0";
   assert(rig_count(rig_read(bad)) == 0, "a record this reader does not know is refused");
@@ -134,6 +139,7 @@ fn test_an_unknown_record_is_refused() {
 // both functions; a planar CHAIN cannot, because `rig_world_seg` adds angles
 // and `rig_world_seg3` composes rotations.  This pins both halves, so a future
 // change that quietly widens the gap fails here.
+#test
 fn test_the_planar_pose_survives_the_third_dimension() {
   r = rig_new();
   r = rig_bone(r, -1, 0.0, 0.0, 1.5, -1.0, 1.0);
@@ -171,6 +177,7 @@ fn test_the_planar_pose_survives_the_third_dimension() {
 
 // ⚠ The thing a planar rig CANNOT express, which is why this phase exists: a
 // bone hinged about an axis perpendicular to itself swings OUT of the plane.
+#test
 fn test_a_lateral_hinge_leaves_the_plane() {
   r = rig_new();
   r = rig_bone3(r, -1, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -0.5, 0.5);
@@ -190,6 +197,7 @@ fn test_a_lateral_hinge_leaves_the_plane() {
 // ⚠ The other half of the third dimension, and it is a separate mechanism from
 // the axis: an OFFSET in z.  Without this the round trip proves `oz` is STORED
 // and nothing proves it is USED.
+#test
 fn test_an_offset_in_z_lifts_the_bone() {
   r = rig_new();
   r = rig_bone3(r, -1, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -0.5, 0.5);
@@ -208,6 +216,7 @@ fn test_an_offset_in_z_lifts_the_bone() {
 
 // ⚠ The axis is stored AS GIVEN and normalised only at use — `hex_part`'s rule,
 // and this is the one test that can tell the two apart.
+#test
 fn test_the_axis_is_stored_as_given_and_normalised_at_use() {
   twice = rig_new();
   twice = rig_bone3(twice, -1, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, -0.5, 0.5);
@@ -224,6 +233,7 @@ fn test_the_axis_is_stored_as_given_and_normalised_at_use() {
 
 // ⚠ A validation the planar rig had no way to express: there, the axis was
 // implicit and could not be got wrong.
+#test
 fn test_an_axis_of_zero_length_is_refused() {
   bad = rig_new();
   bad = rig_bone3(bad, -1, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -0.5, 0.5);
@@ -253,6 +263,7 @@ fn test_an_axis_of_zero_length_is_refused() {
 // those everywhere else.  A rig whose axis nobody wrote should be refused
 // loudly — but a 0.1.0 consumer got `true` here, so the manifest declares the
 // break (`api_compatible_with = "0.2.0"`) instead of pretending otherwise.
+#test
 fn test_a_zero_one_shaped_literal_is_refused_and_that_is_the_break() {
   old = Rig { rg_parent: [-1], rg_ox: [0.0], rg_oy: [0.0],
               rg_len: [1.5], rg_lo: [-0.5], rg_hi: [0.5] };
@@ -276,6 +287,7 @@ fn test_a_zero_one_shaped_literal_is_refused_and_that_is_the_break() {
 
 // ⚠ `bone_planar` decides which RECORD a bone is written as, so it is asked
 // with `==` and no tolerance.  A near-planar bone is a spatial bone.
+#test
 fn test_a_nearly_planar_bone_is_a_spatial_bone() {
   r = rig_new();
   r = rig_bone3(r, -1, 0.0, 0.0, 0.0000000001, 1.0, 0.0, 0.0, 1.0, -0.5, 0.5);
@@ -292,6 +304,7 @@ fn test_a_nearly_planar_bone_is_a_spatial_bone() {
 // ⚠ The frame IS the segment: its origin is the bone's base and `(len,0,0)`
 // in it is the tip.  If these ever disagree there are two implementations of
 // the walk, which is the thing 0.3.0 removed.
+#test
 fn test_the_frame_and_the_segment_are_one_walk() {
   r = rig_new();
   r = rig_bone3(r, -1, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 1.0, -1.0, 1.0);
@@ -317,6 +330,7 @@ fn test_the_frame_and_the_segment_are_one_walk() {
 // ⚠ A frame's basis is a ROTATION — orthonormal, right-handed.  A consumer
 // posing a limb through it must not have its geometry sheared or mirrored,
 // and nothing else in this file would notice if it were.
+#test
 fn test_a_frames_basis_is_a_rotation() {
   r = rig_new();
   r = rig_bone3(r, -1, 0.0, 0.0, 0.0, 1.0, 0.3, -0.7, 0.4, -1.0, 1.0);
@@ -351,6 +365,7 @@ fn test_a_frames_basis_is_a_rotation() {
 // ⚠⚠ THE ONE A CONSUMER ACTUALLY NEEDS: a point OFF the bone's axis, posed.
 // `rig_world_seg3` could never answer this — the tip is on the axis — and it
 // is exactly what a limb hung on a hinge is.
+#test
 fn test_a_point_off_the_axis_swings_where_trigonometry_says() {
   r = rig_new();
   r = rig_bone3(r, -1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0);

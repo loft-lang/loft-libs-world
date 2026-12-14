@@ -63,6 +63,7 @@ fn holes(a: const RoofFaces, b: const RoofFaces) -> RoofFaces {
   RoofFaces { rfc_n: a.rfc_n + b.rfc_n, rfc_xyz: a.rfc_xyz + b.rfc_xyz, rfc_seg: a.rfc_seg + b.rfc_seg, rfc_side: a.rfc_side + b.rfc_side }
 }
 
+#test
 fn test_a_level_plane_is_its_height_everywhere_and_none_is_no_faces() {
   lv = roof_level(2.5);
   assert(near(roof_eval(lv, 0.0, 0.0), 2.5) && near(roof_eval(lv, -7.0, 13.0), 2.5), "a level plane reads its height everywhere");
@@ -71,6 +72,7 @@ fn test_a_level_plane_is_its_height_everywhere_and_none_is_no_faces() {
   assert(len(no.rfc_n) == 0 && len(no.rfc_xyz) == 0 && len(no.rfc_seg) == 0 && len(no.rfc_side) == 0, "none is no faces");
 }
 
+#test
 fn test_a_floor_with_no_hole_is_its_outline() {
   // 4 x 3 at height 2, given clockwise: one face of its 4 corners, counter-clockwise, 12 in area; a slab
   // 0.2 thick under it, banded 14 round
@@ -85,6 +87,7 @@ fn test_a_floor_with_no_hole_is_its_outline() {
   assert(near(bands(th).0, 14.0) && near(bands(th).1, 3.0), "banded 14 round, 3 of it facing east: {bands(th).0}, {bands(th).1}");
 }
 
+#test
 fn test_a_hole_in_the_middle_is_cut_out_and_closed() {
   // the same floor, a 1 x 1 hole at x 1 .. 2, y 1 .. 2, taken side by side: beyond its south side
   // y <= 1 (4 x 1), of the rest beyond its east side x >= 2 (2 x 2), then beyond its north side y >= 2
@@ -117,6 +120,7 @@ fn round_hole(cx: float, cy: float, r: float, n: integer, z: float) -> RoofFaces
   RoofFaces { rfc_n: [n], rfc_xyz: xyz, rfc_seg: [0], rfc_side: [1] }
 }
 
+#test
 fn test_a_hole_of_n_sides_cuts_a_piece_into_n() {
   // a 4 x 4 floor, the circle a rotor turns in at its middle: radius 1, 48 corners.  Taken side by
   // side, every side leaves a piece beyond it — the first half the floor, the last a sliver between
@@ -129,6 +133,7 @@ fn test_a_hole_of_n_sides_cuts_a_piece_into_n() {
   assert(near(bands(roof_thickness_faces(f, 0.1)).0, 22.27870), "bands 22.27870 long: {bands(roof_thickness_faces(f, 0.1)).0}");
 }
 
+#test
 fn test_a_plane_drawn_small_is_cut_as_at_full_size() {
   // the hole floor and the circle's floor at a thousandth of their size: the same faces, their area a
   // millionth, their bands a thousandth.  The second hole stands 3 mm over the small floor, still
@@ -146,6 +151,7 @@ fn test_a_plane_drawn_small_is_cut_as_at_full_size() {
   assert(near(bands(roof_thickness_faces(c, 0.1 * s)).0 / s ?? 0.0, 22.27870), "small, bands 22.27870 scaled");
 }
 
+#test
 fn test_a_hole_at_the_outline_opens_it_there() {
   // a stair's well against the north wall: x 1 .. 3, y 2 .. 3 of the 4 x 3 floor; 10 in area, and the
   // bands round what is left: the outline less the well's 2 along it (12), the well's 3 inner sides (4)
@@ -154,6 +160,7 @@ fn test_a_hole_at_the_outline_opens_it_there() {
   assert(near(bands(roof_thickness_faces(f, 0.1)).0, 16.0), "bands 16 long: {bands(roof_thickness_faces(f, 0.1)).0}");
 }
 
+#test
 fn test_a_slope_is_a_plane_too() {
   // a stair's slope: from 2 at x = 0 down 0.5 a metre to 0 at x = 4, a metre wide; one face, its corners
   // on it
@@ -163,6 +170,7 @@ fn test_a_slope_is_a_plane_too() {
   for k in 0..4 { assert(near(f.rfc_xyz[k * 3 + 2] ?? 0.0, 2.0 - 0.5 * (f.rfc_xyz[k * 3] ?? 0.0)), "corner {k} on the slope"); }
 }
 
+#test
 fn test_an_outline_with_a_notch_is_covered_once() {
   // an L: the 4 x 3 floor less its 2 x 1 north-east corner, 10 in area, in convex pieces; no hole, so its
   // bands are its outline alone, 14 long, its pieces closing nothing between them
@@ -174,6 +182,7 @@ fn test_an_outline_with_a_notch_is_covered_once() {
 // A U: the 6 x 4 floor less its 2 x 2 middle at the north, 20 in area, its outline 24 long.  Its 8
 // corners make 6 ears; merged while two make one convex polygon, at most 3 pieces (a U is three
 // rectangles at the fewest).
+#test
 fn test_an_outline_that_turns_in_is_a_few_convex_pieces() {
   f = roof_plane_faces(roof_level(0.0), [0.0, 6.0, 6.0, 4.0, 4.0, 2.0, 2.0, 0.0], [0.0, 0.0, 4.0, 4.0, 2.0, 2.0, 4.0, 4.0]);
   assert(len(f.rfc_n) <= 3, "at most 3 pieces, got {len(f.rfc_n)}");
@@ -227,6 +236,7 @@ fn turned_u(s: float, halved: boolean) -> RoofFaces {
   roof_plane_faces(roof_level(0.0), xs, ys, h)
 }
 
+#test
 fn test_a_turned_outline_cuts_alike_at_any_scale() {
   big = turned_u(1.0, true);
   plain = turned_u(1.0, false);

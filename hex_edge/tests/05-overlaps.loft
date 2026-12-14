@@ -16,6 +16,7 @@ fn flat(q: Quads, x0: float, y0: float, x1: float, y1: float, z: float, up: bool
   quad_add(q, (x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z), (0.0, 0.0, if up { 1.0 } else { -1.0 }), 1, PART_FACE);
 }
 
+#test
 fn test_two_faces_over_each_other_in_one_plane_are_found_with_what_they_share() {
   // 0 .. 2 by 0 .. 1 and 1 .. 3 by 0 .. 1, both at z 0 facing up: they share 1 .. 2 by 0 .. 1, area 1
   q = quads_new();
@@ -32,6 +33,7 @@ fn test_two_faces_over_each_other_in_one_plane_are_found_with_what_they_share() 
   assert(len(b) == 1 && near(b[0].ov_area, 1.0) && !b[0].ov_same, "back to back, sharing 1");
 }
 
+#test
 fn test_two_boxes_touching_each_draw_the_face_between_them() {
   // boxes 0 .. 1 and 1 .. 2 along x, each 0 .. 1 across and up: the first's side at x 1 and the
   // second's, back to back, a square of 1; nothing else of them is in one place (their tops and sides
@@ -43,6 +45,7 @@ fn test_two_boxes_touching_each_draw_the_face_between_them() {
   assert(len(o) == 1 && near(o[0].ov_area, 1.0) && !o[0].ov_same, "the face between them, once: {len(o)}");
 }
 
+#test
 fn test_faces_that_meet_along_an_edge_or_stand_apart_are_not_in_one_place() {
   // side by side along an edge; and over each other 1 cm apart, past `near` (2 mm); 1 mm apart they are
   q = quads_new();
@@ -91,6 +94,7 @@ fn area_all(q: const Quads) -> float {
   sum
 }
 
+#test
 fn test_composed_the_faces_between_touching_pieces_are_gone() {
   // the two boxes touching at x 1: twelve faces, less the two between them — ten, each as it was given
   q = quads_new();
@@ -110,6 +114,7 @@ fn test_composed_the_faces_between_touching_pieces_are_gone() {
   assert(len(quads_overlaps(c)) == 0, "nothing left in one place");
 }
 
+#test
 fn test_a_face_partly_against_another_keeps_the_rest() {
   // a box 1 x 1 x 1 and against its side at x 1 a box 1 long, 0.5 across, 1 up: the first's side
   // (area 1) loses the 0.5 the second covers, the second's (0.5) all of it — the side at x 1 is 0.5,
@@ -133,6 +138,7 @@ fn test_a_face_partly_against_another_keeps_the_rest() {
   assert(len(quads_overlaps(c)) == 0, "nothing left in one place");
 }
 
+#test
 fn test_glass_takes_nothing_away_and_faces_over_each_other_stay() {
   // a pane of glass back to back on a face: both stay; two faces over each other, facing the same way:
   // both stay, for their producer to cut
@@ -145,6 +151,7 @@ fn test_glass_takes_nothing_away_and_faces_over_each_other_stay() {
   assert(c.qd_n == 4 && near(area_all(c), 4.0), "all four stay: {c.qd_n}");
 }
 
+#test
 fn test_a_wall_with_a_door_and_a_window_composed_has_nothing_in_one_place() {
   // a wall on y = 0, 4 long, 3 high, 0.5 thick, a door 1 .. 2 up to 2.1 and a window 2.5 .. 3.5 from 1
   // to 2, each with its frame (and the door its leaf, shut): drawn as given, every frame lies against

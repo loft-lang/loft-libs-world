@@ -21,6 +21,7 @@ fn shoelace_of(s: HexSet) -> integer { shoelace_total(trace(s)) }
 // and would pass no matter how wrong the rotation was.  A control that perturbed
 // lattice_rot60 by (+1,+1) left an earlier version of this test green; composing
 // the primitive six times is what actually pins it.
+#test
 fn test_six_lattice_steps_are_the_identity() {
   for qi in 0..9 {
     for ri in 0..9 {
@@ -44,6 +45,7 @@ fn test_six_lattice_steps_are_the_identity() {
 
 // And each single step must actually MOVE a non-origin cell — otherwise the
 // identity above is satisfied by a rotation that does nothing at all.
+#test
 fn test_a_single_step_is_not_a_no_op() {
   for n in 1..6 {
     (rq, rr) = cell_rot(2, 1, n);
@@ -53,6 +55,7 @@ fn test_a_single_step_is_not_a_no_op() {
   assert(bq == 2 && br == 1, "rotating (2,1) by 6 steps did not return it");
 }
 
+#test
 fn test_rotation_preserves_count_and_area() {
   st = ell();
   n0 = hexset_count(st.sn_cells);
@@ -68,6 +71,7 @@ fn test_rotation_preserves_count_and_area() {
   }
 }
 
+#test
 fn test_mirror_is_exact_and_self_inverse() {
   for q in 0..5 {
     for r in 0..5 {
@@ -80,6 +84,7 @@ fn test_mirror_is_exact_and_self_inverse() {
 
 // ── stamping ─────────────────────────────────────────────────────────────
 
+#test
 fn test_stamp_lands_where_asked_on_an_odd_row() {
   // An ODD anchor row is the case that a naive (q,r) translation shears.
   st = ell();
@@ -96,6 +101,7 @@ fn test_stamp_lands_where_asked_on_an_odd_row() {
 // ⚠ AT DIFFERENT PLACES — and the last line is what says so.  The OVERLAPPING
 // case is a different claim with a different answer, and it is
 // `test_overlapping_stamps_are_order_free_only_in_occupancy` below.
+#test
 fn test_two_stamps_at_different_places_are_order_free() {
   st = ell();
   a1 = hexset_chunk(-8, -8, 30, 30); h1 = heights_new(-8, -8, 30, 30); l1 = labels_new(-8, -8, 30, 30);
@@ -113,6 +119,7 @@ fn test_two_stamps_at_different_places_are_order_free() {
   assert(hexset_count(a1) == 2 * hexset_count(st.sn_cells), "the two stamps overlapped");
 }
 
+#test
 fn test_stamp_leaves_the_rest_of_the_target_alone() {
   st = ell();
   dst = hexset_chunk(0, 0, 20, 20); dh = heights_new(0, 0, 20, 20); dl = labels_new(0, 0, 20, 20);
@@ -125,6 +132,7 @@ fn test_stamp_leaves_the_rest_of_the_target_alone() {
 
 // ── the negative control the issue asks for ──────────────────────────────
 
+#test
 fn test_rotation_by_a_non_multiple_of_60_is_refused() {
   st = ell();
   bad = stencil_rotate_deg(st, 45);
@@ -134,6 +142,7 @@ fn test_rotation_by_a_non_multiple_of_60_is_refused() {
   assert(bad2.sn_code == ROT_NOT_MULTIPLE, "1° was accepted");
 }
 
+#test
 fn test_rotation_by_multiples_of_60_is_accepted() {
   st = ell();
   for i in 0..7 {
@@ -187,6 +196,7 @@ fn walled_ring() -> Stencil {
   st
 }
 
+#test
 fn test_rotation_loses_nothing_at_all() {
   st = walled_ring();
   n0 = hexset_count(st.sn_cells);
@@ -203,6 +213,7 @@ fn test_rotation_loses_nothing_at_all() {
   }
 }
 
+#test
 fn test_mirror_loses_nothing_and_is_self_inverse() {
   st = walled_ring();
   m1 = stencil_mirror(st);
@@ -244,6 +255,7 @@ fn overlap_pair(lab: integer, hgt: float) -> Stencil {
   stencil_from(s, hz, lb, true, true)
 }
 
+#test
 fn test_overlapping_stamps_are_order_free_only_in_occupancy() {
   a = overlap_pair(11, 1.5);
   b = overlap_pair(22, 9.5);
@@ -271,6 +283,7 @@ fn test_overlapping_stamps_are_order_free_only_in_occupancy() {
   assert(shared > 0, "labels no longer depend on stamp order — the last-writer-wins rule changed");
 }
 
+#test
 fn test_the_last_writer_owns_the_shared_payload() {
   a = overlap_pair(11, 1.5);
   b = overlap_pair(22, 9.5);
@@ -291,6 +304,7 @@ fn test_the_last_writer_owns_the_shared_payload() {
 // restored the cells and left the walls standing passes every cell count.
 // `walled_ring` is the fixture with something in every one of those, which is
 // why it is reused here.
+#test
 fn test_stamp_then_unstamp_restores_the_target_bit_for_bit() {
   st = walled_ring();
   c  = hexset_chunk(-8,-8,20,20); hz = heights_new(-8,-8,20,20); lb = labels_new(-8,-8,20,20);
@@ -317,6 +331,7 @@ fn test_stamp_then_unstamp_restores_the_target_bit_for_bit() {
 }
 
 // The other half: an un-stamp must not reach past its own footprint.
+#test
 fn test_unstamp_leaves_the_rest_of_the_target_alone() {
   st = walled_ring();
   c  = hexset_chunk(0,0,20,20); hz = heights_new(0,0,20,20); lb = labels_new(0,0,20,20);
@@ -333,6 +348,7 @@ fn test_unstamp_leaves_the_rest_of_the_target_alone() {
 }
 
 // Six rotations, and the other six by flipping — the twelve the design promises.
+#test
 fn test_twelve_orientations_all_keep_the_whole_stencil() {
   st = walled_ring();
   n0 = hexset_count(st.sn_cells);
@@ -348,6 +364,7 @@ fn test_twelve_orientations_all_keep_the_whole_stencil() {
   }
 }
 
+#test
 fn test_empty_stencil_rotate_and_mirror_keep_extent() {
   empty = stencil_from(hexset_chunk(2, -3, 4, 5), heights_new(2, -3, 4, 5), labels_new(2, -3, 4, 5), false, false);
   for n in 0..6 {
