@@ -78,7 +78,7 @@ fn test_the_q_r_here_are_axial_not_the_offset_pair_hex_grid_uses() {
   assert(ok, "(q, r+1) is a neighbour on EVERY row — an offset lattice cannot say that");
 }
 
-fn fill(fl_w: hex_world::World, fl_q: integer, fl_r: integer) {
+fn fill(fl_w: &hex_world::World, fl_q: integer, fl_r: integer) {
   fl_w.set_cell(fl_q, fl_r, hex_world::Cell { c_color: 1, c_height: 0, c_age: 0 });
 }
 
