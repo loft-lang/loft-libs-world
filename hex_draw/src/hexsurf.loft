@@ -91,7 +91,7 @@ pub fn surface_of(p: Plan, cells: HexSet, side: integer) -> WallSurface {
 // run's length and carries no claim.
 //
 // Example: @HXD-002
-pub fn surface_heading(w: WallSurface) -> integer {
+pub fn surface_heading(w: const WallSurface) -> integer {
   for sh in 0..HEAD_N {
     st = head_step(sh);
     if w.ws_dk * st.1 - w.ws_dm * st.0 == 0 {
@@ -103,35 +103,35 @@ pub fn surface_heading(w: WallSurface) -> integer {
 
 // Does this surface run along one of the exact headings?  An inexact one is still drawable
 // but cannot be reasoned about on the lattice, so ask before treating it as integer.
-pub fn surface_is_exact(w: WallSurface) -> boolean { surface_heading(w) >= 0 }
+pub fn surface_is_exact(w: const WallSurface) -> boolean { surface_heading(w) >= 0 }
 
 // World position of the mean, and the unit perpendicular to the mean direction.
-pub fn surface_mean_x(w: WallSurface) -> float {
+pub fn surface_mean_x(w: const WallSurface) -> float {
   (((w.ws_num_k as float) / (w.ws_den as float)) ?? 0.0) * 0.8660254037844386
 }
 
 // The surface's mean point in world y — the companion of `surface_mean_x`, and where a
 // label or a normal is anchored.
-pub fn surface_mean_y(w: WallSurface) -> float {
+pub fn surface_mean_y(w: const WallSurface) -> float {
   (((w.ws_num_m as float) / (w.ws_den as float)) ?? 0.0) * 0.5
 }
 
 // The surface's direction as a unit vector in world units ((0, 0) for a surface of no edges).
-pub fn surface_dir(w: WallSurface) -> (float, float) {
+pub fn surface_dir(w: const WallSurface) -> (float, float) {
   wx = (w.ws_dk as float) * 0.8660254037844386;
   wy = (w.ws_dm as float) * 0.5;
   ln = sqrt(wx * wx + wy * wy);
   ((wx / ln) ?? 0.0, (wy / ln) ?? 0.0)
 }
 
-fn perp_x(w: WallSurface) -> float {
+fn perp_x(w: const WallSurface) -> float {
   wx = (w.ws_dk as float) * 0.8660254037844386;
   wy = (w.ws_dm as float) * 0.5;
   ln = sqrt(wx * wx + wy * wy) ?? 1.0;
   (0.0 - wy / ln) ?? 0.0
 }
 
-fn perp_y(w: WallSurface) -> float {
+fn perp_y(w: const WallSurface) -> float {
   wx = (w.ws_dk as float) * 0.8660254037844386;
   wy = (w.ws_dm as float) * 0.5;
   ln = sqrt(wx * wx + wy * wy) ?? 1.0;

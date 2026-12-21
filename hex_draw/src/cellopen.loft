@@ -62,7 +62,7 @@ pub struct CellOpening {
 
 // The opening on wall `wi` over the edges `group`: its centre where its edges' midpoints fall on
 // the wall's line, and its span, its kind's width about that centre.
-fn opening_over(b: const vector<WallEdge>, w: WallSurface, wi: integer, kind: integer,
+fn opening_over(b: const vector<WallEdge>, w: const WallSurface, wi: integer, kind: integer,
                 group: const vector<integer>, sz: OpeningSizes) -> CellOpening {
   px = 0.0;
   py = 0.0;
