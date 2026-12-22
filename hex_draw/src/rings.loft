@@ -50,7 +50,7 @@ pub fn ring_corners(rg: const Ring) -> (vector<float>, vector<float>) {
 pub fn ring_heading_ok(deg: float, step: float = 30.0) -> boolean {
   if step != 30.0 && step != 15.0 { return false; }
   k = round(deg / step);
-  deg - k * step < 0.000001 && k * step - deg < 0.000001
+  k != null && deg - k * step < 0.000001 && k * step - deg < 0.000001
 }
 
 /// The outward normal of a wall running at heading `deg` (degrees anticlockwise from +x), its inside

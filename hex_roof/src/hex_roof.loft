@@ -1139,7 +1139,7 @@ fn in_gable_gap(d: const RoofDetails, i: integer, slope: float, px: float, py: f
   back = (d.rd_height[i] ?? 0.0) / slope ?? 0.0;
   if back <= 0.0 || out <= 0.0 - back { return false; }
   wide = half * (1.0 + out / back);
-  along > 0.0 - wide && along < wide
+  wide != null && along > 0.0 - wide && along < wide
 }
 
 /// The faces of the roof `roof_ridge` draws with track `t`, `peak` high on its ridges and falling

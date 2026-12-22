@@ -524,8 +524,8 @@ fn wall_marks_d(d: integer, a0: integer, b0: integer, p: integer, e: EdgeSet,
   ox = (ax + bx) * 0.5d;
   oy = (ay + by) * 0.5d;
   ln = sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
-  dx = (bx - ax) / ln;
-  dy = (by - ay) / ln;
+  dx = ((bx - ax) / ln)!;
+  dy = ((by - ay) / ln)!;
   half = ln * 0.5d;
   eps = 0.000000001d;
   n = 0;
@@ -540,7 +540,7 @@ fn wall_marks_d(d: integer, a0: integer, b0: integer, p: integer, e: EdgeSet,
         oc = (cy - oy) * dx - (cx - ox) * dy;
         on = (ny - oy) * dx - (nx - ox) * dy;
         if (oc > 0.0d - eps) == (on > 0.0d - eps) { continue; }
-        t = oc / (oc - on);
+        t = (oc / (oc - on))!;
         al = (cx + t * (nx - cx) - ox) * dx + (cy + t * (ny - cy) - oy) * dy;
         if al >= 0.0d - half - eps && al <= half + eps && edge_mat(e, q, r, nq, nr) == 0 {
           edge_set_mat(e, q, r, nq, nr, 7);
