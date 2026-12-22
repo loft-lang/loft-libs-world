@@ -354,9 +354,11 @@ pub fn floor_heights(fl: const Floors, x: float, y: float) -> vector<float> {
       el = sqrt(ex * ex + ey * ey) ?? 0.0;
       // counter-clockwise from above, the face lies left of each edge: how far right of it (x, y) lies
       d = (ey * (x - ax) - ex * (y - ay)) / el;
-      if d > fl.fl_seam { on = false; }
-      if d > past { past = d; }
-      t = ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey);
+      if d != null {
+        if d > fl.fl_seam { on = false; }
+        if d > past { past = d; }
+      }
+      t = ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey) ?? 0.0;
       if t < 0.0 { t = 0.0; }
       if t > 1.0 { t = 1.0; }
       gx = ax + t * ex - x;

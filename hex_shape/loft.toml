@@ -1,6 +1,6 @@
 [package]
 name        = "hex_shape"
-version     = "0.1.12"
+version     = "0.1.13"
 loft        = ">=2026.10.0"
 repository  = "loft-libs-world"
 description = "The line primitive, the box and the arc — the shape vocabulary of the hex_* family."

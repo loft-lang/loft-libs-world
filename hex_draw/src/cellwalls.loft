@@ -334,7 +334,7 @@ fn run_heading_by(turn: integer, travel: const vector<integer>, run: const vecto
     if t >= 0 { count[t] += 1; }
   }
   best = 0;
-  for t in 1..4 { if count[t] > count[best] { best = t; } }
+  for t in 1..4 { if count[t]! > count[best]! { best = t; } }
   head_norm(turn + 3 * best)
 }
 
