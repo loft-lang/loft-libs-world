@@ -90,6 +90,14 @@ different discs:
 | `form_circle(w, 3.0)` | 13 |
 | `form_circle(w, 3.0 * 1.7320508075688772)` | 37 |
 
+## A point in whole numbers
+
+A float decides a boundary by its last bit, and a 32-bit float has another last bit than a
+64-bit one.  So a point can be held in **sub-steps**, `SUB` (768) to a step of the lattice:
+`sub_of_x` and `sub_of_y` turn a world position into them once, `cell_at_sub` answers the cell
+a point lies in without a float, and `sub_x` / `sub_y` give world units back, for drawing only.
+How far from the origin this holds stands at `SUB` in the source.
+
 ## Bounded chunks on purpose
 
 `HexSet` covers `q ∈ [q0, q0+w)`, `r ∈ [r0, r0+h)` — a chunk, never a global graph. Every

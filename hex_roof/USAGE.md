@@ -13,7 +13,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## The things you will reach for
 
-- **write a profile** — `roof_cone · roof_ridge · roof_hip · roof_dome`
+- **write a profile** — `roof_cone · roof_ridge · roof_hip · dome · vault_arc · vault_groin · vault_cloister`
 - **check it drains** — `roof_ponds — must be 0`
 - **recover a profile from a height field (an R2 fit)** — `roof_match`
 
@@ -37,61 +37,16 @@ Each `fn test_*` in [`tests/01-hex-roof.loft`](tests/01-hex-roof.loft) is a smal
 
 ## ⛔ A fallback is not a recovery — `roof_match` can answer `ROOF_UNKNOWN`
 
-This package **draws** a ridge, a hip and three vaults, and **fits** a plane, a cone and a
-dome. Until 0.1.2 `roof_match` returned the least-bad of the three with `rf_kind` naming a
-shape the field is not, and the residual was the only signal.
+`roof_match` tries a plane, a cone, a dome and then a ridge, and answers the first whose
+worst residual is within `tol`.  When none is, it answers **`ROOF_UNKNOWN`** with the closest
+candidate's parameters and residual, for diagnosis; `roof_eval` draws nothing for it.
 
-Measured on fields this package itself draws:
-
-| the field | 0.1.1 said | residual | the truth |
-|---|---|---|---|
-| `roof_ridge` gable | `ROOF_CONE` | 1.209 | apex 6.318 where it is 6.0, slope 0.409 where it is 0.5 |
-| `roof_hip` | `ROOF_CONE` | 0.615 | — |
-
-`roof_match` returns **`ROOF_UNKNOWN`** now when no candidate is within `tol`, keeping the
-best candidate's parameters and residual for diagnosis. `roof_eval` draws nothing for an
-unknown kind, so a fallback can no longer be evaluated into a surface that is not the roof.
-
-⚠ **No existing recovery changes** — a candidate within `tol` returns exactly as before; only
-the path where all three were already wrong is affected.
-
-⛔ **THE RIDGE FIT TOOK THREE GOES, AND EVERY BUG WAS FOUND BY POINTING IT AT REAL DATA.**
-0.1.2 seeded from the cone fit, which runs away on ridge-like data. 0.1.3 seeded from the locus
-of the maximum using float EQUALITY — which holds for a field read out of an integer store and
-fails for one this package DREW, because `track_distance` returns zero on the segment only up to
-rounding. 0.1.4 makes the band the field's own span and **extends the seed to the footprint**,
-because a climb that has to GROW a segment converges tilted and short while one that shortens
-converges cleanly.
-
-✅ **The fixture that would have caught all three is `roof_ridge_fit(roof_ridge(...))`** — hand
-a fitter the generator's own output. It is `test_the_package_recovers_what_it_draws` now.
-
-⛔ **AND 0.1.2's RIDGE FIT WAS WRONG ON A REAL ROOF — fixed across 0.1.3 and 0.1.4.** It seeded the search at
-the cone fit's centre, which RUNS AWAY on ridge-like data, and a climb grown out of a point can
-lower its residual by running the segment **across** the ridge: every distance becomes similar,
-the least-squares slope goes to zero, and the fit becomes *flat at the mean*. Measured on a
-consumer's 27-cell gable — residual **1.185**, segment eight world units clear of the roof,
-slope **0**. ✅ **The ridge is the locus of the maximum**, so the cells attaining it ARE the
-ridge and the two furthest apart are its extent — an equality, not a threshold. Three weaker
-seeds are kept as cheap insurance.
-
-✅ **AND THE MISSING KIND IS BUILT — `ROOF_RIDGE` / `roof_ridge_fit`.** A ridge is the cone's
-own profile about a **segment** instead of a point, so the fit is `cone_at` with the radius
-replaced by `track_distance` — the same primitive `roof_ridge` draws with, rather than a second
-opinion about what distance-to-a-segment means. `RoofFit` gained `rf_x2` / `rf_y2` for the
-segment's other end, zero for every other kind.
-
-| the field | 0.1.1 | 0.1.2 |
-|---|---|---|
-| `roof_ridge` gable | ⛔ `ROOF_CONE`, residual 1.209 | ✅ `ROOF_RIDGE`, residual ≤ 0.001, peak and slope exact |
-| `roof_hip` | ⛔ `ROOF_CONE`, residual 0.615 | ⚠ `ROOF_UNKNOWN` — still not one of the four, and saying so |
-
-⚠ **THE RIDGE IS ASKED LAST**, after plane, cone and dome. A cone *is* a ridge whose segment
-has zero length, so a fitter tried earlier would answer the less specific shape for both — the
-same reason a plane wins ties. **No existing verdict moves.**
-
-⚠ **AND THE HIP STILL ANSWERS UNKNOWN, WHICH IS DELIBERATE**: it keeps the refusal path
-reachable. An unreachable refusal is one nobody would notice breaking.
+- **A plane is asked first and the ridge last.**  A cone is a ridge whose segment has no
+  length, so a ridge asked earlier would be the less specific answer for a cone.
+- **`roof_ridge_fit`** answers `ROOF_RIDGE`: a cone's profile about a segment, both ends of
+  the ridge in `rf_x`, `rf_y` and `rf_x2`, `rf_y2`.  It recovers what `roof_ridge` draws.
+- **What `roof_hip` draws answers `ROOF_UNKNOWN`**: `roof_match` does not try a hip.  A
+  hipped roof over a rectangle is made, not recovered: `roof_hip_fit` (`ROOF_HIP`).
 
 ## The rules that bite
 
