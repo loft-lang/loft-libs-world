@@ -80,18 +80,14 @@ fn test_a_flat_field_does_pond_which_keeps_the_pond_check_honest() {
 
 // ── ⛔ A FALLBACK IS NOT A RECOVERY ────────────────────────────────────────
 //
-// `roof_match` returned the least-bad of plane/cone/dome with `rf_kind` naming a shape the
-// field is NOT, and the residual was the only signal. It says `ROOF_UNKNOWN` now.
+// `roof_match` tries plane, cone, dome and ridge, and answers `ROOF_UNKNOWN` when none of
+// them fits: never the least-bad shape under a kind the field is not.
 //
-// ⚠ THE FIXTURES ARE FIELDS THIS PACKAGE ITSELF DRAWS, which is what makes the gap a fact
-// about the package rather than about a fixture somebody invented: it draws a ridge, a hip
-// and three vaults, and fits a plane, a cone and a dome.
+// ⚠ THE FIXTURES ARE FIELDS THIS PACKAGE ITSELF DRAWS, which is what makes a gap a fact
+// about the package rather than about a fixture somebody invented.
 #test
 fn test_a_ridge_recovers_as_a_ridge() {
-  // ⛔ **WHAT `roof_match` USED TO ANSWER HERE WAS `ROOF_CONE` AT RESIDUAL 1.209**, with an
-  // apex of 6.318 where the truth is 6.0 and a slope of 0.409 where it is 0.5 — a shape the
-  // field is not, named with confidence. `roof_ridge_fit` is the cone's own profile about a
-  // SEGMENT, so the answer is exact.
+  // `roof_ridge_fit` is the cone's own profile about a SEGMENT, so the answer is exact.
   s = disc();
   f = heights_new(0, 0, W, H);
   t = track_new();
@@ -113,10 +109,8 @@ fn test_a_ridge_recovers_as_a_ridge() {
 
 #test
 fn test_a_hip_is_still_unknown_and_that_keeps_the_refusal_honest() {
-  // ⚠ **THE REFUSAL PATH MUST STAY REACHABLE.** With the ridge added, three of the shapes this
-  // package draws now recover; a hip does not, and saying so is what stops `ROOF_UNKNOWN`
-  // becoming a branch nothing takes — an unreachable refusal is one nobody would notice
-  // breaking.
+  // ⚠ **THE REFUSAL PATH MUST STAY REACHABLE.** A hip is none of the four shapes `roof_match`
+  // tries (plane, cone, dome, ridge), so it keeps `ROOF_UNKNOWN` a branch something takes.
   s = disc();
   f = heights_new(0, 0, W, H);
   roof_hip(s, f, 2.0, 0.5);
