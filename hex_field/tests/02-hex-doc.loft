@@ -178,6 +178,52 @@ fn test_refuses_section_length_disagreeing_with_dimensions() {
   delete(p);
 }
 
+// A document header over `w` x `h` cells with `sections` sections, then `words`.
+fn raw_doc(p: text, w: integer, h: integer, sections: integer, words: const vector<integer>) {
+  f = file(p); f#format = LittleEndian;
+  for v in [HXF_MAGIC, HXF_SCHEMA, 0, 0, w, h, sections, 0] { f += ((v as i32?) ?? 0 as i32); }
+  for v in words { f += ((v as i32?) ?? 0 as i32); }
+}
+
+// A section's length says how far on the next one is.  -8 would lead back to the section's own
+// header, to be read again for as many sections as the header claims.
+#test
+fn test_refuses_a_negative_section_length() {
+  p = tmp("back");
+  raw_doc(p, 0, 0, 3000000, [0x41414141, -8, 0, 0]);
+  d = doc_read(p);
+  assert(d.doc_code == HXF_BAD_SECTION, "a length of -8 gave {d.doc_code}");
+  assert(d.doc_skipped == 0, "sections read from it: {d.doc_skipped}");
+  delete(p);
+  // a layer whose name is -4 bytes long, which its section's length of 0 agrees with
+  raw_doc(p, 0, 0, 1, [TAG_LAYR, 0, -4, 0]);
+  d = doc_read(p);
+  assert(d.doc_code == HXF_BAD_SECTION, "a name of -4 bytes gave {d.doc_code}");
+  delete(p);
+}
+
+// More sections than the file holds: the read ends where the file does.
+#test
+fn test_refuses_more_sections_than_the_file_holds() {
+  p = tmp("many");
+  raw_doc(p, 0, 0, 2147483647, [0x41414141, 0, 0x41414141, 0]);
+  d = doc_read(p);
+  assert(d.doc_code == HXF_TRUNCATED && d.doc_skipped == 2, "two sections of 2147483647: {d.doc_code} {d.doc_skipped}");
+  delete(p);
+}
+
+// An extent of no cells costs nothing to read, however long its other side.
+#test
+fn test_an_extent_of_no_cells_is_read_at_once() {
+  p = tmp("thin");
+  for wide in [false, true] {
+    raw_doc(p, if wide { 100000000 } else { 0 }, if wide { 0 } else { 100000000 }, 1, [TAG_OCCU, 0]);
+    d = doc_read(p);
+    assert(d.doc_code == HXF_OK && hexset_count(d.doc_cells) == 0, "no cells, wide {wide}: {d.doc_code}");
+    delete(p);
+  }
+}
+
 #test
 fn test_refuses_truncated_file() {
   s = build(4, 4);
