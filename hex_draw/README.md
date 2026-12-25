@@ -60,6 +60,10 @@ exactly), and every step's front edge lies on one slope from the floor at its to
 foot.  That slope is where a walk stands (`stair_height_at`): never under a step's top and at most a
 rise over it, so a first-person walk glides down the steps it sees.
 
+A spiral stair is a `Spiral`: `spiral_add` draws its steps and its newel, `spiral_height_at` is where
+a walk on it stands, `spiral_well` the well a floor it passes is opened by, and `spiral_landing` the
+heading of the doorway a floor meets it at.  The wall round it is the caller's.
+
 A ladder (`ladder_kind`) goes up through the floor over it, standing flat against a wall: it cuts that
 floor's hatch, and draws its two rails (standing `LADDER_RAIL` over the hatch to hold on by), its rungs
 `LADDER_RUNG` apart, and a balustrade round the hatch's open sides.  Its rails and rungs are
