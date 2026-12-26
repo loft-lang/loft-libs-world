@@ -13,7 +13,7 @@ PLAIN = 2;
 HILL = 3;
 ROCK = 4;
 
-fn test_types() -> vector<hex_terrain::TerrainType> {
+fn sample_types() -> vector<hex_terrain::TerrainType> {
   ts: vector<hex_terrain::TerrainType> = [];
   ts += [hex_terrain::TerrainType { tt_key: "sea", tt_rise: 0.0, tt_steep: 1.5, tt_wet: true }];
   ts += [hex_terrain::TerrainType { tt_key: "lake", tt_rise: 0.0, tt_steep: 2.0, tt_wet: true }];
@@ -76,14 +76,14 @@ fn build_world(seed: integer) -> (hex_terrain::Terrain, hex_terrain::TerrainPara
       }
     }
   }
-  hex_terrain::terrain_relief_pass(t, test_types(), p);
+  hex_terrain::terrain_relief_pass(t, sample_types(), p);
   (t, p)
 }
 
 fn main() {
   println("=== hex_terrain package test ===");
   (t, p) = build_world(1337);
-  types = test_types();
+  types = sample_types();
 
   // 1) HYDROLOGY: after the flood every land cell drains (flow >= 0) and
   //    following the flow strictly descends to the sea — no pits, no cycles.
