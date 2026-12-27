@@ -621,11 +621,8 @@ pub fn terrain_lakes(t: const Terrain, types: const vector<TerrainType>, p: cons
     body: vector<integer> = [i];
     lake[i] = false;
     low = t.tr_h[i] ?? 0.0;
-    at = 0;
-#ends "every cell joins `body` at most once"
-    while at < len(body) {
-      b = body[at] ?? 0;
-      at += 1;
+    for at in 0..n {
+      b = body[at] ?? break;
       low = min(low, t.tr_h[b] ?? low);
       bc = (b % t.tr_nx) ?? 0;
       br = ((b - bc) / t.tr_nx) ?? 0;
