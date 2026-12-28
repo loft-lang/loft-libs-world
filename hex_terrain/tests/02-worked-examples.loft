@@ -518,7 +518,7 @@ fn test_a_map_that_is_only_read_can_be_asked_for_its_flow() {
 
 // @HXT-011 — A WORLD FROM A SEED.  `terrain_mainland()` with `terrain_rules()` is one land over the whole
 // map, its numbers drawn from the seed.  The same seed gives the same world, another seed one
-// with other seas and other mountains, and the highest cell is the height that was drawn.
+// with other seas and other hills.  Nothing clashed here, so all it has is what is left of old ranges.
 #test
 fn test_a_seed_gives_a_world_of_its_own() {
   p = terrain_world_params(5, 1500.0);
@@ -530,8 +530,8 @@ fn test_a_seed_gives_a_world_of_its_own() {
   for seed in 1..=6 {
     w = terrain_world(30, 30, terrain_world_params(seed, 1500.0), terrain_world_types(), terrain_mainland(), terrain_rules());
     l = w.tw_lands[0]!;
-    assert(close_to(l.la_top, l.la_shape.sh_top, 0.001), "seed {seed}: highest {l.la_top}, drawn {l.la_shape.sh_top}");
-    assert((l.la_grounds[4] ?? 0) > 30, "seed {seed} has mountains: {l.la_grounds}");
+    old = l.la_top / (l.la_shape.sh_top * l.la_shape.sh_old);
+    assert(old > 0.2 && old < 1.3, "seed {seed}: highest {l.la_top}, {l.la_shape.sh_old} left of {l.la_shape.sh_top}");
     assert(close_to(l.la_grounds[0] as float / 900.0, l.la_shape.sh_sea, 0.002) || abs((l.la_grounds[0] as float) / 900.0 - l.la_shape.sh_sea) < 0.002,
            "seed {seed}: sea {l.la_grounds[0]} of 900 cells, asked for {l.la_shape.sh_sea}");
     seas += [l.la_shape.sh_sea];
@@ -541,23 +541,83 @@ fn test_a_seed_gives_a_world_of_its_own() {
   assert((max_of(tops) ?? 0.0) - (min_of(tops) ?? 0.0) > 500.0, "and some stand higher: {tops}");
 }
 
-// Streams are what makes valleys: with `sh_wear` 0 the land stays as it was lifted.
-fn valleys(wear: float) -> integer {
-  seen = [0];
-  rules = terrain_rules();
-  rules.ru_shape = fn(_kind: integer, seed: integer, across: float) -> TerrainShape {
-    TerrainShape { sh_wear: wear, sh_top: 4000.0, sh_high: 0.6, sh_sea: 0.2, ..terrain_shape(seed, across) }
-  };
-  rules.ru_touch = fn(c: const TerrainCell) -> float { if c.ce_place == TERRAIN_VALLEY { seen[0] = (seen[0] ?? 0) + 1; } c.ce_h };
-  _ = terrain_world(40, 40, terrain_world_params(3, 1500.0), terrain_world_types(), terrain_mainland(), rules);
-  seen[0] ?? 0
+// The way water takes from every cell of land: how many of them reach the sea or the rim, and in how
+// many a cell's water goes to one that is not lower.
+fn drained(t: const Terrain) -> (integer, integer, integer) {
+  out = 0;
+  up = 0;
+  land = 0;
+  for r in 0..t.tr_ny { for c in 0..t.tr_nx {
+    i = terrain_idx(t, c, r);
+    if (t.tr_h[i] ?? 0.0) <= 0.0 { continue; }
+    land += 1;
+    (nc, nr) = (c, r);
+    for _ in 0..t.tr_nx * t.tr_ny {
+      (mc, mr) = terrain_flow_to(t, nc, nr);
+      if mc < 0 || mr < 0 || mc >= t.tr_nx || mr >= t.tr_ny || (mc == nc && mr == nr) { out += 1; break; }
+      if (t.tr_h[terrain_idx(t, mc, mr)] ?? 0.0) >= (t.tr_h[terrain_idx(t, nc, nr)] ?? 0.0) { up += 1; }
+      (nc, nr) = (mc, mr);
+    }
+  } }
+  (land, out, up)
 }
 
+// How the streams of high land run against the way the country slopes for some 9 km round, per cent
+// of them: straight down it, askew, and along it.
+fn against_the_slope(t: const Terrain, p: TerrainParams, over: float) -> (float, float, float) {
+  n = [0, 0, 0];
+  for r in 6..t.tr_ny - 6 { for c in 6..t.tr_nx - 6 {
+    i = terrain_idx(t, c, r);
+    if (t.tr_h[i] ?? 0.0) < over || (t.tr_acc[i] ?? 0.0) < 4.0 { continue; }
+    (x, y) = terrain_center(p, c, r);
+    gx = 0.0;
+    gy = 0.0;
+    for dr in -6..=6 { for dc in -6..=6 {
+      (ax, ay) = terrain_center(p, c + dc, r + dr);
+      h = max(0.0, t.tr_h[terrain_idx(t, c + dc, r + dr)] ?? 0.0) * exp(0.0 - ((ax - x) * (ax - x) + (ay - y) * (ay - y)) / 7.2e7);
+      gx += h * (ax - x);
+      gy += h * (ay - y);
+    } }
+    (ec, er) = (c, r);
+    for _ in 0..4 { (mc, mr) = terrain_flow_to(t, ec, er); if mc >= 0 && mr >= 0 { (ec, er) = (mc, mr); } }
+    (ex, ey) = terrain_center(p, ec, er);
+    cosine = (0.0 - (gx * (ex - x) + gy * (ey - y)) / (sqrt((gx * gx + gy * gy) * ((ex - x) * (ex - x) + (ey - y) * (ey - y))) ?? 1.0)) ?? 0.0;
+    k = if cosine > 0.866 { 0 } else if cosine > 0.5 { 1 } else { 2 };
+    n[k] = (n[k] ?? 0) + 1;
+  } }
+  all = ((n[0] ?? 0) + (n[1] ?? 0) + (n[2] ?? 0)) as float;
+  (((100 * (n[0] ?? 0)) as float / all) ?? 0.0, ((100 * (n[1] ?? 0)) as float / all) ?? 0.0, ((100 * (n[2] ?? 0)) as float / all) ?? 0.0)
+}
+
+// @HXT-017 — WATER FIRST, THEN THE MOUNTAINS.  Two lands that clashed: their mountains stand along the
+// border, higher than what is left of the old ranges elsewhere.  All water gets out and none runs
+// up.  Much of it runs along the mountains and not straight out of them, as it does round the real
+// Ortler: there 51 of 100 rivers over 700 m run straight out and 19 along.
 #test
-fn test_streams_make_the_valleys() {
-  with = valleys(2.5);
-  without = valleys(0.0);
-  assert(with > 40 && with > 3 * without, "{with} valley cells where streams cut, {without} where none did");
+fn test_water_runs_along_the_mountains_and_out_through_them() {
+  straight = 0.0;
+  along = 0.0;
+  for seed in 1..=4 {
+    w = two_lands(seed, [TerrainJoin { jo_a: 0, jo_b: 1, jo_land: 1.0, jo_rise: 1.0, jo_wide: 15000.0 }]);
+    (land, out, up) = drained(w.tw_map);
+    assert(land > 800 && out == land && up == 0, "seed {seed}: of {land} cells the water of {out} gets out, {up} steps go up");
+    a = against_the_slope(w.tw_map, terrain_world_params(seed, 1500.0), 700.0);
+    straight += a.0 / 4.0;
+    along += a.2 / 4.0;
+  }
+  println("straight out {straight:.0}%, along {along:.0}%");
+  assert(straight > 35.0 && straight < 65.0 && along > 10.0 && along < 35.0, "straight out {straight}, along {along}");
+}
+
+// A field of mountains is a border that kept on pushing: as high for `jo_field` metres into `jo_b`.
+#test
+fn test_ground_pushed_for_long_is_a_field_of_mountains() {
+  high = [0, 0];
+  for k in 0..2 { for seed in 1..=3 {
+    w = two_lands(seed, [TerrainJoin { jo_a: 1, jo_b: 0, jo_land: 1.0, jo_rise: 1.0, jo_wide: 8000.0, jo_field: k as float * 25000.0 }]);
+    for h in w.tw_map.tr_h { if h > 1200.0 { high[k] = (high[k] ?? 0) + 1; } }
+  } }
+  assert((high[1] ?? 0) * 2 > (high[0] ?? 0) * 3, "{high[0]} cells over 1200 m along a border, {high[1]} with a field behind it");
 }
 
 // Every cell of a cut world has a way down: nothing filled up, so nothing became a lake.
@@ -570,17 +630,17 @@ fn test_water_runs_down_from_everywhere() {
 }
 
 // @HXT-012 — A PROGRAM'S OWN ROUTINES.  Take `terrain_rules()` and replace what you care about.
-// A routine may be a closure, so it reads the program's own tables; here where the land lifts, how
-// its mountains share out their height, a level place to build on, and what each cell is.
+// A routine may be a closure, so it reads the program's own tables; here where there is land, how
+// hard it was pushed up, a level place to build on, and what each cell is.
 #test
 fn test_a_program_puts_its_own_routines_in() {
   bands = [0.0, 500.0, 1500.0];                       // the program's table: a type from each height up
   rules = terrain_rules();
   rules.ru_shape = fn(_kind: integer, seed: integer, across: float) -> TerrainShape {
-    TerrainShape { sh_sea: 0.25, sh_high: 0.75, sh_top: 2000.0, sh_swell: 0.0, sh_wear: 0.0, ..terrain_shape(seed, across) }
+    TerrainShape { sh_sea: 0.25, sh_top: 2000.0, sh_rough: 0.0, ..terrain_shape(seed, across) }
   };
-  rules.ru_lift = fn(_kind: integer, _s: const TerrainShape, _seed: integer, x: float, _y: float) -> float { x };     // rises east
-  rules.ru_curve = fn(_kind: integer, share: float) -> float { share };
+  rules.ru_lift = fn(_kind: integer, _s: const TerrainShape, _seed: integer, x: float, _y: float) -> float { x };     // land in the east
+  rules.ru_push = fn(_kind: integer, _s: const TerrainShape, _seed: integer, x: float, _y: float, _clash: float) -> float { if x > 12000.0 { 1.0 } else { 0.02 } };
   rules.ru_touch = fn(c: const TerrainCell) -> float { if c.ce_c == 10 && c.ce_r == 5 { 777.0 } else { c.ce_h } };
   rules.ru_ground = fn(c: const TerrainCell) -> integer {
     kind = 0;
@@ -590,7 +650,7 @@ fn test_a_program_puts_its_own_routines_in() {
   w = terrain_world(20, 10, terrain_world_params(1, 1000.0), types4(), terrain_mainland(), rules);
   t = &w.tw_map;
   assert((t.tr_h[terrain_idx(t, 0, 5)] ?? 0.0) < 0.0 && t.tr_mat[terrain_idx(t, 0, 5)] == 0, "the west is sea");
-  assert((t.tr_h[terrain_idx(t, 19, 5)] ?? 0.0) > 1900.0 && t.tr_mat[terrain_idx(t, 19, 5)] == 3, "the east is high rock");
+  assert(w.tw_lands[0].la_top > 1000.0 && w.tw_lands[0].la_top_c > 12, "the east is high: {w.tw_lands[0].la_top} m at {w.tw_lands[0].la_top_c}");
   assert(close_to(t.tr_h[terrain_idx(t, 10, 5)] ?? 0.0, 777.0, 0.0), "the level place is where it was put");
   assert(t.tr_mat[terrain_idx(t, 10, 5)] == 2, "and is asked for its ground at that height");
 }
@@ -605,7 +665,7 @@ fn temperate_and_ice(more: boolean) -> TerrainWorld {
   rules = terrain_rules();
   rules.ru_shape = fn(kind: integer, seed: integer, across: float) -> TerrainShape {
     base = terrain_shape(seed, across);
-    if kind == FROZEN { TerrainShape { sh_sea: 0.3, sh_high: 0.7, sh_top: 4000.0, sh_wear: 0.2, ..base } } else { base }
+    if kind == FROZEN { TerrainShape { sh_sea: 0.3, sh_top: 4000.0, sh_old: 1.0, ..base } } else { base }
   };
   rules.ru_ground = fn(c: const TerrainCell) -> integer { if c.ce_kind == FROZEN && c.ce_h > 0.0 { 5 } else { terrain_ground(c) } };
   rules.ru_lake = fn(kind: integer) -> integer { if kind == FROZEN { 5 } else { 1 } };
@@ -624,9 +684,9 @@ fn test_continents_differ_by_their_kind() {
   north = w.tw_lands[0]!;
   south = w.tw_lands[1]!;
   assert(north.la_name == "north" && south.la_kind == FROZEN && north.la_cells > 200 && south.la_cells > 200, "{north.la_cells} and {south.la_cells} cells of land");
-  assert(north.la_grounds[5] == 0 && (north.la_grounds[4] ?? 0) > 0, "no ice in the north: {north.la_grounds}");
+  assert(north.la_grounds[5] == 0 && north.la_top > 0.0, "no ice in the north: {north.la_grounds}");
   assert(south.la_grounds[5] == south.la_cells, "nothing but ice in the south: {south.la_grounds}");
-  assert(close_to(south.la_top, 4000.0, 0.001) && t.tr_h[terrain_idx(t, south.la_top_c, south.la_top_r)] == south.la_top, "its highest cell");
+  assert(south.la_top > 1.5 * north.la_top && t.tr_h[terrain_idx(t, south.la_top_c, south.la_top_r)] == south.la_top, "its highest cell");
   touching = 0;
   for r in 0..50 { for c in 0..44 { for d in 0..6 {
     (nc, nr) = hex_neighbor(c, r, d);
@@ -655,20 +715,20 @@ fn test_a_continent_more_leaves_the_numbers_of_the_others() {
 }
 
 // @HXT-014 — CONTINENTS THAT ARE JOINED.  A `TerrainJoin` says how two meet: how much of their
-// border is land and how hard they pushed into one another.  Two flat lands that pushed have their
+// border is land and how hard they pushed into one another.  Two lands that pushed have their
 // highest mountains along the border, two with a neck have sea and a way across it, and neither
 // shows its border as a cliff.
 fn two_lands(seed: integer, joins: const vector<TerrainJoin>) -> TerrainWorld {
-  two_of(seed, 0.4, 0.25, 1500.0, 2.5, joins)
+  two_of(seed, 0.4, 0.2, 1500.0, 0.4, joins)
 }
 
-// Two lands side by side, the first with a top of 4000 m; the numbers are their share of sea and of
-// mountain, and the other's top and how fast its streams cut.
-fn two_of(seed: integer, sea: float, high: float, top: float, wear: float, joins: const vector<TerrainJoin>) -> TerrainWorld {
+// Two lands side by side, the first with a top of 4000 m; the numbers are their share of sea and how
+// much is left of their old ranges, and the other's top and how much deeper its great streams cut.
+fn two_of(seed: integer, sea: float, old: float, top: float, gather: float, joins: const vector<TerrainJoin>) -> TerrainWorld {
   rules = terrain_rules();
   rules.ru_shape = fn(kind: integer, seed: integer, across: float) -> TerrainShape {
-    base = TerrainShape { sh_sea: sea, sh_high: high, sh_top: 4000.0, ..terrain_shape(seed, across) };
-    if kind == 0 { base } else { TerrainShape { sh_top: top, sh_wear: wear, ..base } }
+    base = TerrainShape { sh_sea: sea, sh_old: old, sh_top: 4000.0, ..terrain_shape(seed, across) };
+    if kind == 0 { base } else { TerrainShape { sh_top: top, sh_gather: gather, ..base } }
   };
   terrain_world(60, 40, terrain_world_params(seed, 1500.0), terrain_world_types(),
                 TerrainPlan { pl_continents: [terrain_continent("high", 0, 0.25, 0.5, 1.0), terrain_continent("low", 1, 0.75, 0.5, 1.0)],
@@ -737,23 +797,23 @@ fn test_joined_continents_meet_by_land() {
     u = border(pushed);
     k = border(neck);
     assert(k.0 > 0 && k.0 * 3 < u.0, "seed {seed}: a neck is narrow, {k.0} pairs of cells against {u.0}");
-    assert(u.1 > 1500.0 && u.1 > 2.0 * l.1, "seed {seed}: mountains where they pushed, {u.1} m against {l.1}");
+    assert(u.1 > 1000.0 && u.1 > 3.0 * l.1, "seed {seed}: mountains where they pushed, {u.1} m against {l.1}");
   }
 }
 
-// Mountains of 4000 m run on into a land of 1200, worn as fast and worn far slower: a step over the
-// border is on average no greater than one inside either.
+// Mountains of 4000 m run on into a land of 1200, cut as deep by its rivers and less: a step over the
+// border is on average hardly greater than one inside either, though the mountains stand there.
 #test
 fn test_a_border_is_no_cliff() {
-  for wear in [2.5, 0.3] {
+  for gather in [0.4, 0.2] {
     over = 0.0;
     inside = 0.0;
     for seed in 1..=4 {
-      b = border(two_of(seed, 0.2, 0.7, 1200.0, wear, [TerrainJoin { jo_a: 0, jo_b: 1, jo_land: 1.0, jo_rise: 0.3, jo_wide: 15000.0 }]));
+      b = border(two_of(seed, 0.2, 0.7, 1200.0, gather, [TerrainJoin { jo_a: 0, jo_b: 1, jo_land: 1.0, jo_rise: 0.3, jo_wide: 15000.0 }]));
       over += b.2;
       inside += b.3;
     }
-    assert(over > 0.0 && over < inside, "worn {wear}: {over / 4.0} m a cell over the border, {inside / 4.0} inside");
+    assert(over > 0.0 && over < 1.2 * inside, "gather {gather}: {over / 4.0} m a cell over the border, {inside / 4.0} inside");
   }
 }
 
