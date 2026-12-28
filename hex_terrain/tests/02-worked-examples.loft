@@ -515,3 +515,141 @@ fn test_a_map_that_is_only_read_can_be_asked_for_its_flow() {
   assert(outlet(t, 2, 2) == terrain_idx(t, 1, 2) || outlet(t, 2, 2) == terrain_idx(t, 1, 1), "the ramp drains west: {outlet(t, 2, 2)}");
   assert(outlet(t, 0, 2) == terrain_idx(t, 0, 2), "and the sea drains nowhere");
 }
+
+// @HXT-011 — A WORLD FROM A SEED.  `terrain_mainland()` with `terrain_rules()` is one land over the whole
+// map, its numbers drawn from the seed.  The same seed gives the same world, another seed one
+// with other seas and other mountains, and the highest cell is the height that was drawn.
+#test
+fn test_a_seed_gives_a_world_of_its_own() {
+  p = terrain_world_params(5, 1500.0);
+  a = terrain_world(30, 30, p, terrain_world_types(), terrain_mainland(), terrain_rules());
+  b = terrain_world(30, 30, p, terrain_world_types(), terrain_mainland(), terrain_rules());
+  assert(a.tw_map.tr_h == b.tw_map.tr_h && a.tw_map.tr_mat == b.tw_map.tr_mat, "one seed, one world");
+  seas: vector<float> = [];
+  tops: vector<float> = [];
+  for seed in 1..=6 {
+    w = terrain_world(30, 30, terrain_world_params(seed, 1500.0), terrain_world_types(), terrain_mainland(), terrain_rules());
+    l = w.tw_lands[0]!;
+    assert(close_to(l.la_top, l.la_shape.sh_top, 0.001), "seed {seed}: highest {l.la_top}, drawn {l.la_shape.sh_top}");
+    assert((l.la_grounds[4] ?? 0) > 30, "seed {seed} has mountains: {l.la_grounds}");
+    assert(close_to(l.la_grounds[0] as float / 900.0, l.la_shape.sh_sea, 0.002) || abs((l.la_grounds[0] as float) / 900.0 - l.la_shape.sh_sea) < 0.002,
+           "seed {seed}: sea {l.la_grounds[0]} of 900 cells, asked for {l.la_shape.sh_sea}");
+    seas += [l.la_shape.sh_sea];
+    tops += [l.la_top];
+  }
+  assert((max_of(seas) ?? 0.0) - (min_of(seas) ?? 0.0) > 0.1, "some worlds hold more sea: {seas}");
+  assert((max_of(tops) ?? 0.0) - (min_of(tops) ?? 0.0) > 500.0, "and some stand higher: {tops}");
+}
+
+// Streams are what makes valleys: with `sh_wear` 0 the land stays as it was lifted.
+fn valleys(wear: float) -> integer {
+  seen = [0];
+  rules = terrain_rules();
+  rules.ru_shape = fn(_kind: integer, seed: integer, across: float) -> TerrainShape {
+    TerrainShape { sh_wear: wear, sh_top: 4000.0, sh_high: 0.6, sh_sea: 0.2, ..terrain_shape(seed, across) }
+  };
+  rules.ru_touch = fn(c: const TerrainCell) -> float { if c.ce_place == TERRAIN_VALLEY { seen[0] = (seen[0] ?? 0) + 1; } c.ce_h };
+  _ = terrain_world(40, 40, terrain_world_params(3, 1500.0), terrain_world_types(), terrain_mainland(), rules);
+  seen[0] ?? 0
+}
+
+#test
+fn test_streams_make_the_valleys() {
+  with = valleys(2.5);
+  without = valleys(0.0);
+  assert(with > 40 && with > 3 * without, "{with} valley cells where streams cut, {without} where none did");
+}
+
+// Every cell of a cut world has a way down: nothing filled up, so nothing became a lake.
+#test
+fn test_water_runs_down_from_everywhere() {
+  for seed in 1..=4 {
+    w = terrain_world(30, 30, terrain_world_params(seed, 1500.0), terrain_world_types(), terrain_mainland(), terrain_rules());
+    assert(w.tw_lands[0].la_grounds[1] == 0, "seed {seed}: no lakes, {w.tw_lands[0].la_grounds}");
+  }
+}
+
+// @HXT-012 — A PROGRAM'S OWN ROUTINES.  Take `terrain_rules()` and replace what you care about.
+// A routine may be a closure, so it reads the program's own tables; here where the land lifts, how
+// its mountains share out their height, a level place to build on, and what each cell is.
+#test
+fn test_a_program_puts_its_own_routines_in() {
+  bands = [0.0, 500.0, 1500.0];                       // the program's table: a type from each height up
+  rules = terrain_rules();
+  rules.ru_shape = fn(_kind: integer, seed: integer, across: float) -> TerrainShape {
+    TerrainShape { sh_sea: 0.25, sh_high: 0.75, sh_top: 2000.0, sh_swell: 0.0, sh_wear: 0.0, ..terrain_shape(seed, across) }
+  };
+  rules.ru_lift = fn(_kind: integer, _s: const TerrainShape, _seed: integer, x: float, _y: float) -> float { x };     // rises east
+  rules.ru_curve = fn(_kind: integer, share: float) -> float { share };
+  rules.ru_touch = fn(c: const TerrainCell) -> float { if c.ce_c == 10 && c.ce_r == 5 { 777.0 } else { c.ce_h } };
+  rules.ru_ground = fn(c: const TerrainCell) -> integer {
+    kind = 0;
+    for b in bands { if c.ce_h > b { kind += 1; } }
+    kind
+  };
+  w = terrain_world(20, 10, terrain_world_params(1, 1000.0), types4(), terrain_mainland(), rules);
+  t = &w.tw_map;
+  assert((t.tr_h[terrain_idx(t, 0, 5)] ?? 0.0) < 0.0 && t.tr_mat[terrain_idx(t, 0, 5)] == 0, "the west is sea");
+  assert((t.tr_h[terrain_idx(t, 19, 5)] ?? 0.0) > 1900.0 && t.tr_mat[terrain_idx(t, 19, 5)] == 3, "the east is high rock");
+  assert(close_to(t.tr_h[terrain_idx(t, 10, 5)] ?? 0.0, 777.0, 0.0), "the level place is where it was put");
+  assert(t.tr_mat[terrain_idx(t, 10, 5)] == 2, "and is asked for its ground at that height");
+}
+
+// @HXT-013 — CONTINENTS, EACH OF A KIND.  A world is made from a list of them, plain records; the
+// routines are told the kind and answer for it, falling back on the library's.  There is always sea between two, `tw_lands` says what each turned out to be before anybody lands, and
+// `terrain_land_at` says whose a place is.  The south here is ice from shore to shore, lakes too.
+TEMPERATE = 0;
+FROZEN    = 1;
+
+fn temperate_and_ice(more: boolean) -> TerrainWorld {
+  rules = terrain_rules();
+  rules.ru_shape = fn(kind: integer, seed: integer, across: float) -> TerrainShape {
+    base = terrain_shape(seed, across);
+    if kind == FROZEN { TerrainShape { sh_sea: 0.3, sh_high: 0.7, sh_top: 4000.0, sh_wear: 0.2, ..base } } else { base }
+  };
+  rules.ru_ground = fn(c: const TerrainCell) -> integer { if c.ce_kind == FROZEN && c.ce_h > 0.0 { 5 } else { terrain_ground(c) } };
+  rules.ru_lake = fn(kind: integer) -> integer { if kind == FROZEN { 5 } else { 1 } };
+  types = terrain_world_types();
+  types += [TerrainType { tt_key: "ice", tt_rise: 10.0, tt_steep: 6.0, tt_wet: false }];
+  lands = [terrain_continent("north", TEMPERATE, 0.5, 0.25, 1.0), terrain_continent("south", FROZEN, 0.5, 0.85, 1.0)];
+  if more { lands += [terrain_continent("east", TEMPERATE, 0.95, 0.5, 0.6)]; }
+  terrain_world(44, 50, terrain_world_params(8, 1500.0), types, lands, rules)
+}
+
+#test
+fn test_continents_differ_by_their_kind() {
+  w = temperate_and_ice(false);
+  t = &w.tw_map;
+  p = terrain_world_params(8, 1500.0);
+  north = w.tw_lands[0]!;
+  south = w.tw_lands[1]!;
+  assert(north.la_name == "north" && south.la_kind == FROZEN && north.la_cells > 200 && south.la_cells > 200, "{north.la_cells} and {south.la_cells} cells of land");
+  assert(north.la_grounds[5] == 0 && (north.la_grounds[4] ?? 0) > 0, "no ice in the north: {north.la_grounds}");
+  assert(south.la_grounds[5] == south.la_cells, "nothing but ice in the south: {south.la_grounds}");
+  assert(close_to(south.la_top, 4000.0, 0.001) && t.tr_h[terrain_idx(t, south.la_top_c, south.la_top_r)] == south.la_top, "its highest cell");
+  touching = 0;
+  for r in 0..50 { for c in 0..44 { for d in 0..6 {
+    (nc, nr) = hex_neighbor(c, r, d);
+    if nc < 0 || nc >= 44 || nr < 0 || nr >= 50 { continue; }
+    i = terrain_idx(t, c, r);
+    j = terrain_idx(t, nc, nr);
+    if w.tw_part[i] != w.tw_part[j] && ((t.tr_h[i] ?? 0.0) > 0.0 || (t.tr_h[j] ?? 0.0) > 0.0) { touching += 1; }
+  } } }
+  assert(touching == 0, "sea lies between them: {touching} places where it does not");
+  for i in 0..44 { assert((t.tr_h[i] ?? 1.0) <= 0.0, "and round them, at the rim of the map"); }
+  (x, y) = terrain_center(p, south.la_top_c, south.la_top_r);
+  assert(terrain_land_at(w, p, x + 100.0, y - 100.0) == 1, "a place near that top is the south's");
+  assert(terrain_land_at(w, p, 0.0 - 5000.0, y) == null, "and off the map is nobody's");
+}
+
+#test
+fn test_a_continent_more_leaves_the_numbers_of_the_others() {
+  two = temperate_and_ice(false);
+  three = temperate_and_ice(true);
+  assert(len(three.tw_lands) == 3, "three");
+  for k in 0..2 {
+    assert(two.tw_lands[k].la_seed == three.tw_lands[k].la_seed, "continent {k} keeps its seed");
+  }
+  assert(three.tw_lands[0].la_seed != three.tw_lands[2].la_seed && three.tw_lands[0].la_shape.sh_top != three.tw_lands[2].la_shape.sh_top,
+         "and the third is not the first again");
+}

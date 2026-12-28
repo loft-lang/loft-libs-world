@@ -54,8 +54,8 @@ generation.**
 
 ## The worked examples
 
-`tests/02-worked-examples.loft` works the ten things a caller gets wrong
-(`@HXT-001..010`), cited from the functions they belong to: the overland lattice
+`tests/02-worked-examples.loft` works the things a caller gets wrong
+(`@HXT-001..013`), cited from the functions they belong to: the overland lattice
 is a THIRD lattice and is measured in metres (`@HXT-001`); sampling is pure but
 the record is not extent-independent (`@HXT-002`); hydrology rewrites the heights
 you authored and the passes have an order (`@HXT-003`); relief compounds by the
@@ -64,10 +64,60 @@ does not read its own height, because the kernel overlaps on purpose (`@HXT-005`
 outside the map is a plateau, never a refusal (`@HXT-006`); the shoreline and the
 finished water are two different questions (`@HXT-007`); a type boundary is a
 line, not a crossfade (`@HXT-008`); the distance to a river is true as far as a
-river reaches and no further (`@HXT-009`); and a lake's surface is flat where its
-cells are not (`@HXT-010`).
+river reaches and no further (`@HXT-009`); a lake's surface is flat where its
+cells are not (`@HXT-010`); a seed gives a world of its own (`@HXT-011`), made with a
+program's own routines where it has them (`@HXT-012`), of as many continents as it
+names (`@HXT-013`).
+
+## A world from a seed
+
+`terrain_world` makes the overland map itself. The seed says where land lifts and how
+rough it is. Streams then wear it down, so valleys branch and join, and each continent's
+heights are handed out by rank, so its numbers hold exactly and water still runs down.
+
+```loft
+p = terrain_world_params(seed, 1500.0);                // 1500 m cells
+w = terrain_world(220, 150, p, terrain_world_types(),
+                  [terrain_continent("north", TEMPERATE, 0.3, 0.3, 1.2),    // name, kind, place, size
+                   terrain_continent("south", FROZEN,    0.5, 0.95, 1.0)],
+                  rules);
+for l in w.tw_lands { println("{l.la_name}: {l.la_cells} cells of land, highest {l.la_top:.0} m"); }
+rivers = terrain_rivers(w.tw_map, terrain_world_types(), p);  // and sample `w.tw_map` as below
+```
+
+Continents are plain records, so a program can keep them in a file. `terrain_mainland()`
+is one land over the whole map. A kind is a number that means something to the program
+only: the routines in `TerrainRules` are told it. Take `terrain_rules()` and set the ones
+you want; each may be a closure over the program's own tables.
+
+| Routine | Decides |
+|---|---|
+| `ru_shape` | a continent's numbers: share of sea and mountain, highest point, breadth of the ranges, how fast streams cut |
+| `ru_lift` | where its land lifts |
+| `ru_curve` | how its mountains share out their height |
+| `ru_touch` | one cell's height, before water runs: an ice sheet, a level place to build on |
+| `ru_ground` | what a cell is, from its height, valley or ridge, water, distance to the sea |
+| `ru_lake` | what a lake is there: water, or the ice over it |
+
+```loft
+rules = terrain_rules();
+rules.ru_shape = fn(kind: integer, seed: integer, across: float) -> TerrainShape {
+  base = terrain_shape(seed, across);
+  if kind == FROZEN { TerrainShape { sh_high: 0.7, sh_top: 4000.0, sh_wear: 0.2, ..base } } else { base }
+};
+rules.ru_ground = fn(c: const TerrainCell) -> integer {
+  if c.ce_kind == FROZEN && c.ce_h > 0.0 { ICE } else { terrain_ground(c) }
+};
+```
+
+There is always sea between two continents. `w.tw_lands` tells what each became, and
+`terrain_land_at` whose a place is. A cut world has no lakes unless `ru_touch` digs them
+or its streams barely cut.
 
 ## Use
+
+This is for a map the program authors itself.
+
 
 ```loft
 use hex_terrain::*;
