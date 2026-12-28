@@ -67,13 +67,18 @@ line, not a crossfade (`@HXT-008`); the distance to a river is true as far as a
 river reaches and no further (`@HXT-009`); a lake's surface is flat where its
 cells are not (`@HXT-010`); a seed gives a world of its own (`@HXT-011`), made with a
 program's own routines where it has them (`@HXT-012`), of as many continents as it
-names (`@HXT-013`), apart or joined (`@HXT-014`).
+names (`@HXT-013`), apart or joined (`@HXT-014`); water runs along mountains as well as
+straight out of them (`@HXT-017`); a coast is smooth and has dunes (`@HXT-018`); great rivers
+are wide, open to the tide and build land (`@HXT-019`).
 
 ## A world from a seed
 
-`terrain_world` makes the overland map itself. The seed says where land lifts and how
-rough it is. Streams then wear it down, so valleys branch and join, and each continent's
-heights are handed out by rank, so its numbers hold exactly and water still runs down.
+`terrain_world` makes the overland map itself, **the water before the mountains**. The seed
+says where there is land. Every cell then gets a direction for its water, much like its
+neighbours'; where water meets itself again, that circle is opened towards a random point
+further away. Last, every cell is raised over the one its water runs to, by how hard the
+ground was pushed there: along the borders where continents clash, along old, worn ranges
+inside them, and hardly at all elsewhere. So most land is low, and mountains stand together.
 
 ```loft
 p = terrain_world_params(seed, 1500.0);                // 1500 m cells
@@ -94,9 +99,9 @@ you want; each may be a closure over the program's own tables.
 
 | Routine | Decides |
 |---|---|
-| `ru_shape` | a continent's numbers: share of sea and mountain, highest point, breadth of the ranges, how fast streams cut |
+| `ru_shape` | a continent's numbers: share of sea, highest point, how much is left of its old ranges and how far apart they are, how strongly valleys gather |
 | `ru_lift` | where its land lifts |
-| `ru_curve` | how its mountains share out their height |
+| `ru_push` | how hard the ground was pushed at a place, 0 to 1; it is told how hard continents clash there |
 | `ru_touch` | one cell's height, before water runs: an ice sheet, a level place to build on |
 | `ru_ground` | what a cell is, from its height, valley or ridge, water, distance to the sea |
 | `ru_lake` | what a lake is there: water, or the ice over it |
@@ -105,7 +110,7 @@ you want; each may be a closure over the program's own tables.
 rules = terrain_rules();
 rules.ru_shape = fn(kind: integer, seed: integer, across: float) -> TerrainShape {
   base = terrain_shape(seed, across);
-  if kind == FROZEN { TerrainShape { sh_high: 0.7, sh_top: 4000.0, sh_wear: 0.2, ..base } } else { base }
+  if kind == FROZEN { TerrainShape { sh_sea: 0.2, sh_top: 4000.0, sh_old: 0.8, ..base } } else { base }
 };
 rules.ru_ground = fn(c: const TerrainCell) -> integer {
   if c.ce_kind == FROZEN && c.ce_h > 0.0 { ICE } else { terrain_ground(c) }
@@ -115,9 +120,18 @@ rules.ru_ground = fn(c: const TerrainCell) -> integer {
 Two continents have sea between them unless a `TerrainJoin` joins them (`@HXT-014`):
 `jo_land` is how much of their border is land, from a narrow neck to all of it, and
 `jo_rise` how hard they pushed into one another, from running on level (0) to the highest
-mountains of both along the border (1). Over `jo_wide` metres the one becomes the other,
+mountains of the world along the border (1). `jo_field` is for a push that lasted: a whole
+field of mountains that many metres into `jo_b`. Over `jo_wide` metres the one becomes the other,
 so a border is no cliff, and there is always a way by land across. A cell there is told
 the other kind and how much of it (`ce_other`, `ce_mix`), so grounds can thin out over it.
+
+Coasts are made by `terrain_coast`, which `terrain_world` runs; run it yourself on a map of
+your own. The outline is smooth, land gains a little on the sea all along it, and low coasts
+have a beach with rows of dunes. A river grows nearly as fast as the water it gathers. At the
+sea the tide wears its mouth to a funnel, hardly so where it comes down steeply, and a great
+one builds land of mud out into the sea. A sample says how far inland it is (`ts_shore`), how
+much of a dune (`ts_dune`) and how much of the ground is mud (`ts_mud`). Set `tp_river_least`
+to the step you sample at, or the smallest rivers break up.
 
 On a large map, sample with `terrain_rivers_near(rivers, p, x0, y0, x1, y1)`: the same answers
 inside that box, without walking along every river (`@HXT-015`).
@@ -129,8 +143,13 @@ about it (`terrain_lie`, from twelve heights round it), and answers one point, s
 no map. Gentle ground is not touched. `TerrainCliffs` holds its numbers.
 
 `w.tw_lands` tells what each became, and
-`terrain_land_at` whose a place is. A cut world has no lakes unless `ru_touch` digs them
-or its streams barely cut.
+`terrain_land_at` whose a place is. Lakes lie among hills and
+mountains where rivers combine, `sh_lakes` of those places; most are small and a few run
+far up their valleys. On flat land the same places are too well drained for one, and
+`sh_moors` of them are moors: `ce_moor` tells `ru_ground` (`@HXT-020`). The one large water in low land is an inland
+sea, which storms and the tide broke open behind the mouth of a huge river, in the land its silt made
+(`@HXT-021`). `sh_inland` is how many km² that takes; as on Earth it takes a Rhine or a
+Nile, so a small world has none. The dunes keep the old coast line before it, as a row of islands.
 
 ## Use
 
