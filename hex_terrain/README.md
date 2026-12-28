@@ -122,6 +122,12 @@ the other kind and how much of it (`ce_other`, `ce_mix`), so grounds can thin ou
 On a large map, sample with `terrain_rivers_near(rivers, p, x0, y0, x1, y1)`: the same answers
 inside that box, without walking along every river (`@HXT-015`).
 
+Steep ground is a smooth slope until `terrain_crag_at` breaks it up (`@HXT-016`): crags of
+ledges and upright faces on spurs and the steepest sides, loose stone at the foot of the
+faces and in the hollows and chutes between them. It takes a height and how the ground lies
+about it (`terrain_lie`, from twelve heights round it), and answers one point, so it needs
+no map. Gentle ground is not touched. `TerrainCliffs` holds its numbers.
+
 `w.tw_lands` tells what each became, and
 `terrain_land_at` whose a place is. A cut world has no lakes unless `ru_touch` digs them
 or its streams barely cut.

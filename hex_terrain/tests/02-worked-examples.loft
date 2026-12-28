@@ -812,3 +812,92 @@ fn test_the_rivers_near_a_box_answer_as_all_of_them() {
   }
   assert(boxes > 10 && wet * 10 > points && kept * 2 < boxes * whole, "{boxes} boxes: {wet} of {points} points by a river, {kept} river points kept where all are {boxes * whole}");
 }
+
+// A mountainside: level ground, then a slope `steep` metres a metre with spurs and hollows in it.
+fn side_h(x: float, y: float, steep: float) -> float {
+  300.0 + max(0.0, x) * steep + if x > 0.0 { 40.0 * sin(y / 200.0) * min(1.0, x / 400.0) } else { 0.0 }
+}
+
+fn side_crag(c: const TerrainCliffs, x: float, y: float, steep: float) -> (TerrainCrag, TerrainLie) {
+  ring: vector<float> = [];
+  wide: vector<float> = [];
+  for k in 0..6 {
+    a = k as float * PI / 3.0;
+    ring += [side_h(x + 30.0 * cos(a), y + 30.0 * sin(a), steep)];
+    wide += [side_h(x + 90.0 * cos(a), y + 90.0 * sin(a), steep)];
+  }
+  l = terrain_lie(side_h(x, y, steep), ring, 30.0, wide, 90.0);
+  (terrain_crag_at(c, 11, side_h(x, y, steep), l, x, y), l)
+}
+
+// @HXT-016 — CLIFFS AND LOOSE STONE.  A mountainside of 45 degrees is not a tilted plane: it is
+// crags with ledges and faces, stone at their feet, and stone running down between them.
+#test
+fn test_steep_ground_breaks_into_crags_with_stone_under_and_between_them() {
+  c = terrain_cliffs();
+  step = 15.0;
+  most = 0.5 * c.cl_layer * (1.0 + 2.0 * c.cl_uneven);
+  n = 0; bare = 0; stone = 0; faces = 0; footed = 0; low = 1.0e9; tall = 0.0;
+  spur = 0.0; hollow = 0.0;
+  rows = 0; whole = 0;
+  for r in 0..160 {
+    was = side_crag(c, 100.0, r as float * step, 1.0).0;
+    broken = 0;
+    for q in 1..60 {
+      x = 100.0 + q as float * step;
+      y = r as float * step;
+      (g, l) = side_crag(c, x, y, 1.0);
+      n += 1;
+      assert(abs(g.cr_h - side_h(x, y, 1.0)) <= most, "{x},{y}: moved {g.cr_h - side_h(x, y, 1.0)} m, over {most}");
+      if g.cr_much > 0.5 { bare += 1; }
+      if g.cr_stone { stone += 1; }
+      // the same place, standing out and lying in
+      spur += terrain_crag_at(c, 11, side_h(x, y, 1.0), TerrainLie { li_spur: 0.08, ..l }, x, y).cr_much;
+      hollow += terrain_crag_at(c, 11, side_h(x, y, 1.0), TerrainLie { li_spur: -0.08, ..l }, x, y).cr_much;
+      if g.cr_h - was.cr_h > 45.0 {
+        faces += 1; broken += 1;
+        tall = max(tall, g.cr_h - was.cr_h);
+        low = min(low, g.cr_h - was.cr_h);
+        if was.cr_stone { footed += 1; }
+      }
+      was = g;
+    }
+    rows += 1;
+    if broken == 0 { whole += 1; }
+  }
+  assert(bare * 10 > n * 2 && stone * 10 > n * 3, "{n} places: {bare} crag, {stone} stone");
+  assert(faces > 100 && tall > 1.8 * low, "{faces} faces, {low} to {tall} m");
+  assert(footed * 10 >= faces * 9, "{footed} of {faces} faces stand in loose stone");
+  assert(whole * 20 > rows, "a way up between the crags in {whole} of {rows} rows");
+  assert(spur > 1.5 * hollow, "crag on spurs {spur}, in hollows {hollow}");
+  // Rock everywhere, lying level: straight up it the ledges come at heights of their own, and
+  // chutes are all that breaks it.
+  rock = TerrainCliffs { cl_bare: 9.0, cl_dip: 0.0, cl_fold: 0.0, ..c };
+  chutes = 0; asked = 0; near = 1.0e9; wide = 0.0;
+  for r in 0..60 {
+    from = 0.0; was_h = 0.0;
+    for q in 0..200 {
+      x = 500.0 + q as float * 5.0;
+      l = TerrainLie { li_dx: 1.0, li_dy: 0.0, li_spur: 0.0 };
+      g = terrain_crag_at(rock, 11, 300.0 + x, l, x, r as float * 40.0);
+      asked += 1;
+      if g.cr_much < 0.5 { chutes += 1; }
+      if g.cr_much < 1.0 { from = 0.0; }
+      if q > 0 && g.cr_much == 1.0 && g.cr_h - was_h > 25.0 {
+        if from > 0.0 { near = min(near, x - from); wide = max(wide, x - from); }
+        from = x;
+      }
+      was_h = g.cr_h;
+    }
+  }
+  assert(chutes * 50 > asked && chutes * 3 < asked, "{chutes} of {asked} places in a chute");
+  assert(wide > 1.6 * near, "ledges {near} to {wide} m apart");
+  // gentle ground stays exactly as it was
+  for r in 0..40 { for q in 0..40 {
+    x = 200.0 + q as float * 20.0;
+    y = r as float * 20.0;
+    g = side_crag(c, x, y, 0.1).0;
+    assert(g.cr_h == side_h(x, y, 0.1) && !g.cr_stone, "{x},{y}: gentle ground moved to {g}");
+  } }
+}
+

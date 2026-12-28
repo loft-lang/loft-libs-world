@@ -1931,3 +1931,108 @@ pub fn terrain_land_at(w: const TerrainWorld, p: TerrainParams, x: float, y: flo
   if c < 0 || c >= w.tw_map.tr_nx || r < 0 || r >= w.tw_map.tr_ny { return null; }
   w.tw_part[terrain_idx(w.tw_map, c, r)]
 }
+
+// ── Cliffs and loose stone ─────────────────────────────────────────────────
+
+// How steep ground breaks up into crags.  Metres, and metres climbed a metre for slopes.
+pub struct TerrainCliffs {
+  pub cl_steep:  float,   // slope above which ground breaks up; below it nothing changes
+  pub cl_bare:   float,   // -1 .. 1: how much of the steep ground is crag, not loose stone
+  pub cl_patch:  float,   // how broad a crag is
+  pub cl_layer:  float,   // height between two ledges, as a rule
+  pub cl_uneven: float,   // 0 .. 0.45: how much those heights differ
+  pub cl_ledge:  float,   // slope of a ledge
+  pub cl_rest:   float,   // slope loose stone rests at
+  pub cl_dip:    float,   // slope the layers of rock lie at
+  pub cl_fold:   float,   // how far they are bent up and down
+  pub cl_chute:  float,   // half the width of a chute between crags
+}
+
+pub fn terrain_cliffs() -> TerrainCliffs {
+  TerrainCliffs { cl_steep: 0.4, cl_bare: 0.42, cl_patch: 390.0, cl_layer: 127.0, cl_uneven: 0.42, cl_ledge: 0.1,
+                  cl_rest: 0.68, cl_dip: 0.15, cl_fold: 58.0, cl_chute: 18.0 }
+}
+
+// How the ground lies about a point: how much it climbs a metre along x and y, and how far it
+// stands out above what is round it (a spur is over 0, a hollow under it), a metre as well.
+pub struct TerrainLie {
+  pub li_dx:   float,
+  pub li_dy:   float,
+  pub li_spur: float,
+}
+
+// The lie at a place of height `h`, from the heights round it: six at `near` metres and six at
+// `far`, both from +x on, a sixth of a turn further each towards +y.
+pub fn terrain_lie(h: float, ring: const vector<float>, near: float, wide: const vector<float>, far: float) -> TerrainLie {
+  dx = (ring[0]? - ring[3]?) + 0.5 * (ring[1]? - ring[2]? - ring[4]? + ring[5]?);
+  dy = 0.8660254 * (ring[1]? + ring[2]? - ring[4]? - ring[5]?);
+  out = 0.0;
+  for w in wide { out += (h - w) / 6.0; }
+  TerrainLie { li_dx: (dx / (3.0 * near)) ?? 0.0, li_dy: (dy / (3.0 * near)) ?? 0.0, li_spur: (out / far) ?? 0.0 }
+}
+
+// Ground after it broke up.
+pub struct TerrainCrag {
+  pub cr_h:     float,
+  pub cr_stone: boolean,  // loose stone lies here
+  pub cr_much:  float,    // 0 .. 1: how much of a crag it is
+}
+
+fn th_smooth(a: float, b: float, x: float) -> float {
+  t = min(max(((x - a) / (b - a)) ?? 0.0, 0.0), 1.0);
+  t * t * (3.0 - 2.0 * t)
+}
+
+// The height layer `k` begins at, over the plane the layers lie along.
+fn th_layer(c: const TerrainCliffs, k: float) -> float { (k + c.cl_uneven * sin(k * 2.4)) * c.cl_layer }
+
+// 0 .. 1: whether a chute runs down here.  One follows a line of noise wherever that runs downhill.
+fn th_chute(c: const TerrainCliffs, seed: integer, lie: const TerrainLie, slope: float, x: float, y: float) -> float {
+  wl = c.cl_patch * 0.9;
+  n = terrain_fbm(seed, x, y, wl, 3, 121);
+  nx = (terrain_fbm(seed, x + 15.0, y, wl, 3, 121) - n) / 15.0;
+  ny = (terrain_fbm(seed, x, y + 15.0, wl, 3, 121) - n) / 15.0;
+  g = max(sqrt(nx * nx + ny * ny) ?? 0.0, 0.0000001);
+  down = (abs(nx * lie.li_dy - ny * lie.li_dx) / (g * slope)) ?? 0.0;
+  (1.0 - th_smooth(c.cl_chute, 2.2 * c.cl_chute, (abs(n) / g) ?? 0.0)) * th_smooth(0.6, 0.85, down)
+}
+
+// What steep ground of height `h` really looks like: crags of ledges and upright faces, with
+// loose stone under the faces and in chutes and hollows between the crags.
+//
+// Spurs and the steepest ground are bare; hollows gather stone; noise as broad as `cl_patch`
+// makes each crag begin and end, so no face runs all the way round a mountain.  Between two
+// ledges the ground still climbs what it did, so nothing moves by more than about a layer.
+// `much` under 1 keeps the ground as it was: near a river, or where a program wants no cliffs.
+//
+// The height of ONE point: a face is between two points on either side of it, and how sharp it
+// stands is how close together a program asks.
+//
+// Example: @HXT-016
+pub fn terrain_crag_at(c: const TerrainCliffs, seed: integer, h: float, lie: const TerrainLie,
+                       x: float, y: float, much: float = 1.0) -> TerrainCrag {
+  slope = sqrt(lie.li_dx * lie.li_dx + lie.li_dy * lie.li_dy) ?? 0.0;
+  if slope <= c.cl_steep || much <= 0.0 { return TerrainCrag { cr_h: h, cr_stone: false, cr_much: 0.0 }; }
+  loose = slope > c.cl_steep + 0.08 + 0.12 * terrain_fbm(seed, x, y, c.cl_patch * 0.4, 2, 124);
+  bare = c.cl_bare + 2.5 * lie.li_spur + 1.5 * terrain_fbm(seed, x, y, c.cl_patch, 3, 122) + 0.5 * (slope - 0.8);
+  part = th_smooth(0.35, 0.6, bare) * th_smooth(c.cl_steep, c.cl_steep + 0.2, slope) * min(much, 1.0);
+  if part > 0.0 { part *= 1.0 - th_chute(c, seed, lie, slope, x, y); }
+  if part <= 0.0 { return TerrainCrag { cr_h: h, cr_stone: loose, cr_much: 0.0 }; }
+
+  // Which layer, and how far up it.
+  z = h - c.cl_dip * (0.8 * x + 0.6 * y) - c.cl_fold * terrain_fbm(seed, x, y, c.cl_patch * 0.77, 3, 123);
+  k = floor((z / c.cl_layer) ?? 0.0);
+  if z < th_layer(c, k) { k -= 1.0; } else if z >= th_layer(c, k + 1.0) { k += 1.0; }
+  low = th_layer(c, k);
+  tall = th_layer(c, k + 1.0) - low;
+  f = ((z - low) / tall) ?? 0.0;
+
+  // From one face to the next: a ledge, then stone up to the foot of the face, whose height is
+  // what those two do not climb.
+  stone = 0.45 * min(max(((slope - c.cl_ledge) / (c.cl_rest - c.cl_ledge)) ?? 0.0, 0.0), 1.0);
+  long = (tall / slope) ?? 0.0;
+  foot = long * ((1.0 - stone) * c.cl_ledge + stone * c.cl_rest);
+  up = long * (min(f, 1.0 - stone) * c.cl_ledge + max(0.0, f - 1.0 + stone) * c.cl_rest);
+  TerrainCrag { cr_h: h + part * (up + 0.5 * max(0.0, tall - foot) - f * tall),
+                cr_stone: if part < 0.5 { loose } else { f >= 1.0 - stone }, cr_much: part }
+}
