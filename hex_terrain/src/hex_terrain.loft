@@ -474,6 +474,7 @@ pub struct TerrainSurf {
 //
 // Example: @HXT-002
 // Example: @HXT-008
+#long "one blend over the cells near a point: every sum it gathers is used by the next step"
 pub fn terrain_surface_at(t: Terrain, types: vector<TerrainType>, p: TerrainParams, x: float, y: float) -> TerrainSurf {
   nt = len(types);
   wm: vector<float> = [];
@@ -887,6 +888,7 @@ fn th_shape_river(t: Terrain, p: TerrainParams, vx: vector<float>, vy: vector<fl
 // depth/valley-width per vertex (slope-shaped + the estuary depth bonus).
 //
 // Example: @HXT-002
+#long "one course from head to mouth, shaped in numbered steps that each rework the last one's points"
 pub fn terrain_rivers(t: Terrain, types: vector<TerrainType>, p: TerrainParams) -> vector<TerrainRiver> {
   nx = t.tr_nx;
   ny = t.tr_ny;
@@ -922,6 +924,7 @@ pub fn terrain_rivers(t: Terrain, types: vector<TerrainType>, p: TerrainParams) 
         wc = hc;
         wr = hr;
         walking = true;
+#ends "every step follows the water to another cell, and water never comes back to one"
         while walking {
           cells_c += [wc];
           cells_r += [wr];
