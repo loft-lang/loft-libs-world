@@ -1049,6 +1049,37 @@ pub fn terrain_rivers(t: Terrain, types: vector<TerrainType>, p: TerrainParams) 
   out
 }
 
+// What a box needs of `rivers`: of each river that comes near it, the stretch that does.
+// `terrain_sample` answers the same with these for every point in the box, and sooner: a river is
+// whole from its head to its mouth, and on a large map that is long.  Only `ts_rdist` may be larger
+// past the distance it is exact to.
+//
+// Example: @HXT-015
+pub fn terrain_rivers_near(rivers: const vector<TerrainRiver>, p: TerrainParams, x0: float, y0: float,
+                           x1: float, y1: float) -> vector<TerrainRiver> {
+  out: vector<TerrainRiver> = [];
+  ap = p.tp_valley_max * 4.0;
+  for rv in rivers {
+    if rv.rv_x1 < x0 || rv.rv_x0 > x1 || rv.rv_y1 < y0 || rv.rv_y0 > y1 { continue; }
+    first = -1;
+    last = -1;
+    for k in 0..len(rv.rv_x) - 1 {
+      ax = rv.rv_x[k] ?? 0.0;
+      ay = rv.rv_y[k] ?? 0.0;
+      bx = rv.rv_x[k + 1] ?? 0.0;
+      by = rv.rv_y[k + 1] ?? 0.0;
+      if max(ax, bx) < x0 - ap || min(ax, bx) > x1 + ap || max(ay, by) < y0 - ap || min(ay, by) > y1 + ap { continue; }
+      if first < 0 { first = k; }
+      last = k + 1;
+    }
+    if first < 0 { continue; }
+    out += [TerrainRiver { rv_x: rv.rv_x[first..last + 1], rv_y: rv.rv_y[first..last + 1], rv_w: rv.rv_w[first..last + 1],
+                           rv_d: rv.rv_d[first..last + 1], rv_vw: rv.rv_vw[first..last + 1],
+                           rv_x0: rv.rv_x0, rv_y0: rv.rv_y0, rv_x1: rv.rv_x1, rv_y1: rv.rv_y1 }];
+  }
+  out
+}
+
 // ── Fine sampling (the game-facing surface) ────────────────────────────────
 
 // The terrain at one point, as `terrain_sample` answers it: the carved height, the land

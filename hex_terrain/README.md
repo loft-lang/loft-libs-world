@@ -55,7 +55,7 @@ generation.**
 ## The worked examples
 
 `tests/02-worked-examples.loft` works the things a caller gets wrong
-(`@HXT-001..014`), cited from the functions they belong to: the overland lattice
+(`@HXT-001..015`), cited from the functions they belong to: the overland lattice
 is a THIRD lattice and is measured in metres (`@HXT-001`); sampling is pure but
 the record is not extent-independent (`@HXT-002`); hydrology rewrites the heights
 you authored and the passes have an order (`@HXT-003`); relief compounds by the
@@ -118,6 +118,9 @@ Two continents have sea between them unless a `TerrainJoin` joins them (`@HXT-01
 mountains of both along the border (1). Over `jo_wide` metres the one becomes the other,
 so a border is no cliff, and there is always a way by land across. A cell there is told
 the other kind and how much of it (`ce_other`, `ce_mix`), so grounds can thin out over it.
+
+On a large map, sample with `terrain_rivers_near(rivers, p, x0, y0, x1, y1)`: the same answers
+inside that box, without walking along every river (`@HXT-015`).
 
 `w.tw_lands` tells what each became, and
 `terrain_land_at` whose a place is. A cut world has no lakes unless `ru_touch` digs them

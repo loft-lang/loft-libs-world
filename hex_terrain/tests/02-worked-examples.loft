@@ -773,3 +773,42 @@ fn test_a_cell_near_a_join_knows_the_other_side() {
                   pl_joins: [TerrainJoin { jo_a: 0, jo_b: 1, jo_land: 1.0, jo_rise: 0.0, jo_wide: 9000.0 }] }, rules);
   assert((halves[0] ?? 0) >= 40 && halves[1] == 0, "{halves[0]} cells on the border, {halves[1]} of them wrong about it");
 }
+
+// @HXT-015 — THE RIVERS NEAR A PLACE.  A game asks about one square at a time and need not walk
+// along every river of the world for it.
+#test
+fn test_the_rivers_near_a_box_answer_as_all_of_them() {
+  p = terrain_world_params(5, 1500.0);
+  types = terrain_world_types();
+  t = terrain_world(24, 20, p, types, terrain_mainland(), terrain_rules()).tw_map;
+  all = terrain_rivers(t, types, p);
+  far = 520.0;                           // as far as `ts_rdist` is exact
+  wet = 0;
+  points = 0;
+  kept = 0;
+  boxes = 0;
+  whole = 0;
+  for rv in all {
+    whole += len(rv.rv_x);
+    for v in 0..len(rv.rv_x) {
+      if v % 60 != 30 { continue; }
+      // a box beside the river, which leaves it through a side
+      x0 = (rv.rv_x[v] ?? 0.0) - 300.0;
+      y0 = (rv.rv_y[v] ?? 0.0) - 1100.0;
+      near = terrain_rivers_near(all, p, x0, y0, x0 + 1500.0, y0 + 1500.0);
+      boxes += 1;
+      for nv in near { kept += len(nv.rv_x); }
+      for k in 0..25 {
+        x = x0 + ((k % 5) ?? 0) as float * 375.0;
+        y = y0 + ((k / 5) ?? 0) as float * 375.0;
+        a = terrain_sample(t, types, p, all, x, y);
+        b = terrain_sample(t, types, p, near, x, y);
+        points += 1;
+        if a.ts_rdist < 130.0 { wet += 1; }
+        assert(a.ts_h == b.ts_h && a.ts_water == b.ts_water && a.ts_mat == b.ts_mat, "{x},{y}: {b} where all rivers say {a}");
+        assert(a.ts_rdist == b.ts_rdist || a.ts_rdist > far, "{x},{y}: the river at {b.ts_rdist}, really {a.ts_rdist}");
+      }
+    }
+  }
+  assert(boxes > 10 && wet * 10 > points && kept * 2 < boxes * whole, "{boxes} boxes: {wet} of {points} points by a river, {kept} river points kept where all are {boxes * whole}");
+}
