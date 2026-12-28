@@ -613,7 +613,7 @@ fn temperate_and_ice(more: boolean) -> TerrainWorld {
   types += [TerrainType { tt_key: "ice", tt_rise: 10.0, tt_steep: 6.0, tt_wet: false }];
   lands = [terrain_continent("north", TEMPERATE, 0.5, 0.25, 1.0), terrain_continent("south", FROZEN, 0.5, 0.85, 1.0)];
   if more { lands += [terrain_continent("east", TEMPERATE, 0.95, 0.5, 0.6)]; }
-  terrain_world(44, 50, terrain_world_params(8, 1500.0), types, lands, rules)
+  terrain_world(44, 50, terrain_world_params(8, 1500.0), types, TerrainPlan { pl_continents: lands, pl_joins: [] }, rules)
 }
 
 #test
@@ -652,4 +652,124 @@ fn test_a_continent_more_leaves_the_numbers_of_the_others() {
   }
   assert(three.tw_lands[0].la_seed != three.tw_lands[2].la_seed && three.tw_lands[0].la_shape.sh_top != three.tw_lands[2].la_shape.sh_top,
          "and the third is not the first again");
+}
+
+// @HXT-014 — CONTINENTS THAT ARE JOINED.  A `TerrainJoin` says how two meet: how much of their
+// border is land and how hard they pushed into one another.  Two flat lands that pushed have their
+// highest mountains along the border, two with a neck have sea and a way across it, and neither
+// shows its border as a cliff.
+fn two_lands(seed: integer, joins: const vector<TerrainJoin>) -> TerrainWorld {
+  two_of(seed, 0.4, 0.25, 1500.0, 2.5, joins)
+}
+
+// Two lands side by side, the first with a top of 4000 m; the numbers are their share of sea and of
+// mountain, and the other's top and how fast its streams cut.
+fn two_of(seed: integer, sea: float, high: float, top: float, wear: float, joins: const vector<TerrainJoin>) -> TerrainWorld {
+  rules = terrain_rules();
+  rules.ru_shape = fn(kind: integer, seed: integer, across: float) -> TerrainShape {
+    base = TerrainShape { sh_sea: sea, sh_high: high, sh_top: 4000.0, ..terrain_shape(seed, across) };
+    if kind == 0 { base } else { TerrainShape { sh_top: top, sh_wear: wear, ..base } }
+  };
+  terrain_world(60, 40, terrain_world_params(seed, 1500.0), terrain_world_types(),
+                TerrainPlan { pl_continents: [terrain_continent("high", 0, 0.25, 0.5, 1.0), terrain_continent("low", 1, 0.75, 0.5, 1.0)],
+                              pl_joins: [for j in joins { j }] }, rules)
+}
+
+// Whether one can walk over land from one continent to the other, highest cell to highest cell.
+fn walks(w: const TerrainWorld) -> boolean {
+  t = &w.tw_map;
+  n = t.tr_nx * t.tr_ny;
+  seen = [for _ in 0..n { false }];
+  todo = [terrain_idx(t, w.tw_lands[0]!.la_top_c, w.tw_lands[0]!.la_top_r)];
+  goal = terrain_idx(t, w.tw_lands[1]!.la_top_c, w.tw_lands[1]!.la_top_r);
+  for at in 0..n {
+    if at >= len(todo) { break; }
+    i = todo[at] ?? 0;
+    if i == goal { return true; }
+    c = (i % t.tr_nx) ?? 0;
+    for d in 0..6 {
+      (nc, nr) = hex_neighbor(c, ((i - c) / t.tr_nx) ?? 0, d);
+      if nc < 0 || nc >= t.tr_nx || nr < 0 || nr >= t.tr_ny { continue; }
+      j = terrain_idx(t, nc, nr);
+      if (seen[j] ?? true) || (t.tr_h[j] ?? 0.0) <= 0.0 { continue; }
+      seen[j] = true;
+      todo += [j];
+    }
+  }
+  false
+}
+
+// Pairs of cells over the border: how many are land on both sides, their mean height, the mean
+// step over it, and the mean step inside either continent, both for land over 700 m.
+fn border(w: const TerrainWorld) -> (integer, float, float, float) {
+  t = &w.tw_map;
+  land = 0;
+  height = 0.0;
+  step = [0.0, 0.0];
+  many = [0, 0];
+  for r in 0..t.tr_ny { for c in 0..t.tr_nx { for d in 0..3 {
+    (nc, nr) = hex_neighbor(c, r, d);
+    if nc < 0 || nc >= t.tr_nx || nr < 0 || nr >= t.tr_ny { continue; }
+    i = terrain_idx(t, c, r);
+    j = terrain_idx(t, nc, nr);
+    a = t.tr_h[i] ?? 0.0;
+    b = t.tr_h[j] ?? 0.0;
+    if a <= 0.0 || b <= 0.0 { continue; }
+    over = if w.tw_part[i] == w.tw_part[j] { 1 } else { 0 };
+    if a > 700.0 || b > 700.0 { step[over] = (step[over] ?? 0.0) + abs(a - b); many[over] = (many[over] ?? 0) + 1; }
+    if over == 1 { continue; }
+    land += 1;
+    height += a + b;
+  } } }
+  (land, (height / (2.0 * (land as float))) ?? 0.0, ((step[0] ?? 0.0) / ((many[0] ?? 0) as float)) ?? 0.0, ((step[1] ?? 0.0) / ((many[1] ?? 0) as float)) ?? 0.0)
+}
+
+#test
+fn test_joined_continents_meet_by_land() {
+  for seed in 1..=4 {
+    apart = two_lands(seed, []);
+    assert(border(apart).0 == 0 && !walks(apart), "seed {seed}: not joined, so sea between them");
+    level = two_lands(seed, [TerrainJoin { jo_a: 0, jo_b: 1, jo_land: 1.0, jo_rise: 0.0, jo_wide: 15000.0 }]);
+    pushed = two_lands(seed, [TerrainJoin { jo_a: 0, jo_b: 1, jo_land: 1.0, jo_rise: 1.0, jo_wide: 15000.0 }]);
+    neck = two_lands(seed, [TerrainJoin { jo_a: 1, jo_b: 0, jo_land: 0.1, jo_rise: 0.0, jo_wide: 9000.0 }]);
+    assert(walks(level) && walks(pushed) && walks(neck), "seed {seed}: a way by land over each");
+    l = border(level);
+    u = border(pushed);
+    k = border(neck);
+    assert(k.0 > 0 && k.0 * 3 < u.0, "seed {seed}: a neck is narrow, {k.0} pairs of cells against {u.0}");
+    assert(u.1 > 1500.0 && u.1 > 2.0 * l.1, "seed {seed}: mountains where they pushed, {u.1} m against {l.1}");
+  }
+}
+
+// Mountains of 4000 m run on into a land of 1200, worn as fast and worn far slower: a step over the
+// border is on average no greater than one inside either.
+#test
+fn test_a_border_is_no_cliff() {
+  for wear in [2.5, 0.3] {
+    over = 0.0;
+    inside = 0.0;
+    for seed in 1..=4 {
+      b = border(two_of(seed, 0.2, 0.7, 1200.0, wear, [TerrainJoin { jo_a: 0, jo_b: 1, jo_land: 1.0, jo_rise: 0.3, jo_wide: 15000.0 }]));
+      over += b.2;
+      inside += b.3;
+    }
+    assert(over > 0.0 && over < inside, "worn {wear}: {over / 4.0} m a cell over the border, {inside / 4.0} inside");
+  }
+}
+
+// Near a border a cell says how much of the other land it is, so a ground can thin out over it.
+#test
+fn test_a_cell_near_a_join_knows_the_other_side() {
+  halves = [0, 0];
+  rules = terrain_rules();
+  rules.ru_touch = fn(c: const TerrainCell) -> float {
+    if c.ce_mix > 0.4 { halves[0] = (halves[0] ?? 0) + 1; if c.ce_other == c.ce_kind { halves[1] = (halves[1] ?? 0) + 1; } }
+    if c.ce_mix == 0.0 && c.ce_other != c.ce_kind { halves[1] = (halves[1] ?? 0) + 1; }
+    if c.ce_mix > 0.5 { halves[1] = (halves[1] ?? 0) + 1; }
+    c.ce_h
+  };
+  _ = terrain_world(30, 24, terrain_world_params(2, 1500.0), terrain_world_types(),
+    TerrainPlan { pl_continents: [terrain_continent("a", 7, 0.25, 0.5, 1.0), terrain_continent("b", 8, 0.75, 0.5, 1.0)],
+                  pl_joins: [TerrainJoin { jo_a: 0, jo_b: 1, jo_land: 1.0, jo_rise: 0.0, jo_wide: 9000.0 }] }, rules);
+  assert((halves[0] ?? 0) >= 40 && halves[1] == 0, "{halves[0]} cells on the border, {halves[1]} of them wrong about it");
 }

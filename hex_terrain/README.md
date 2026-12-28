@@ -55,7 +55,7 @@ generation.**
 ## The worked examples
 
 `tests/02-worked-examples.loft` works the things a caller gets wrong
-(`@HXT-001..013`), cited from the functions they belong to: the overland lattice
+(`@HXT-001..014`), cited from the functions they belong to: the overland lattice
 is a THIRD lattice and is measured in metres (`@HXT-001`); sampling is pure but
 the record is not extent-independent (`@HXT-002`); hydrology rewrites the heights
 you authored and the passes have an order (`@HXT-003`); relief compounds by the
@@ -67,7 +67,7 @@ line, not a crossfade (`@HXT-008`); the distance to a river is true as far as a
 river reaches and no further (`@HXT-009`); a lake's surface is flat where its
 cells are not (`@HXT-010`); a seed gives a world of its own (`@HXT-011`), made with a
 program's own routines where it has them (`@HXT-012`), of as many continents as it
-names (`@HXT-013`).
+names (`@HXT-013`), apart or joined (`@HXT-014`).
 
 ## A world from a seed
 
@@ -77,15 +77,17 @@ heights are handed out by rank, so its numbers hold exactly and water still runs
 
 ```loft
 p = terrain_world_params(seed, 1500.0);                // 1500 m cells
-w = terrain_world(220, 150, p, terrain_world_types(),
-                  [terrain_continent("north", TEMPERATE, 0.3, 0.3, 1.2),    // name, kind, place, size
-                   terrain_continent("south", FROZEN,    0.5, 0.95, 1.0)],
-                  rules);
+plan = TerrainPlan {
+  pl_continents: [terrain_continent("asia",  TEMPERATE, 0.5, 0.3, 1.4),     // name, kind, place, size
+                  terrain_continent("india", TEMPERATE, 0.6, 0.8, 0.7),
+                  terrain_continent("south", FROZEN,    0.1, 0.95, 0.8)],
+  pl_joins: [TerrainJoin { jo_a: 1, jo_b: 0, jo_land: 1.0, jo_rise: 1.0, jo_wide: 30000.0 }] };
+w = terrain_world(220, 150, p, terrain_world_types(), plan, rules);
 for l in w.tw_lands { println("{l.la_name}: {l.la_cells} cells of land, highest {l.la_top:.0} m"); }
 rivers = terrain_rivers(w.tw_map, terrain_world_types(), p);  // and sample `w.tw_map` as below
 ```
 
-Continents are plain records, so a program can keep them in a file. `terrain_mainland()`
+The plan is plain records, so a program can keep it in a file. `terrain_mainland()`
 is one land over the whole map. A kind is a number that means something to the program
 only: the routines in `TerrainRules` are told it. Take `terrain_rules()` and set the ones
 you want; each may be a closure over the program's own tables.
@@ -110,7 +112,14 @@ rules.ru_ground = fn(c: const TerrainCell) -> integer {
 };
 ```
 
-There is always sea between two continents. `w.tw_lands` tells what each became, and
+Two continents have sea between them unless a `TerrainJoin` joins them (`@HXT-014`):
+`jo_land` is how much of their border is land, from a narrow neck to all of it, and
+`jo_rise` how hard they pushed into one another, from running on level (0) to the highest
+mountains of both along the border (1). Over `jo_wide` metres the one becomes the other,
+so a border is no cliff, and there is always a way by land across. A cell there is told
+the other kind and how much of it (`ce_other`, `ce_mix`), so grounds can thin out over it.
+
+`w.tw_lands` tells what each became, and
 `terrain_land_at` whose a place is. A cut world has no lakes unless `ru_touch` digs them
 or its streams barely cut.
 
