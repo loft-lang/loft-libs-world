@@ -70,7 +70,7 @@ program's own routines where it has them (`@HXT-012`), of as many continents as 
 names (`@HXT-013`), apart or joined (`@HXT-014`); water runs along mountains as well as
 straight out of them (`@HXT-017`); a coast is smooth and has dunes (`@HXT-018`); great rivers
 are wide, open to the tide and build land (`@HXT-019`); ways join places, cross each other and
-never turn in a point (`@HXT-022..024`).
+never turn in a point (`@HXT-022..024`); pieces join at the sides (`@HXT-025`).
 
 ## A world from a seed
 
@@ -167,6 +167,16 @@ land, and `terrain_way_lines` answers them as lines with a height of their own, 
 the ground, in a tunnel or on a bridge. `terrain_lines_meet` gives a second kind of way level
 crossings with the first, and `terrain_line_at` says how far a point is from the nearest line
 (`@HXT-023`). What stands under or on a line is the program's.
+
+## Pieces on the triangles
+
+What fills a triangle can be drawn by hand, once: a `TerrainPiece` holds the ways that cross it, end in
+it or leave one another. `terrain_pieces_lay` turns pieces onto every triangle `takes` names and joins
+them. Each triangle draws its own as if it were alone; then each side pairs what reaches it from both,
+and a pair meets on one spot in one direction. What is left over ends short of the side or past it. So
+any piece may lie beside any other. A stroke ends before a place where `land` answers null and before a
+stroke it does not belong to, and no strokes close a ring. `terrain_stroke_thick` says how thick one is
+along its length (`@HXT-025`). Whether it is a tree, a wall or a river is the program's to say.
 
 ## Use
 

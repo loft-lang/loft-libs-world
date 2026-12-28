@@ -1280,3 +1280,51 @@ fn test_no_way_turns_back_in_a_point() {
   println("{two} stretches, then {three}");
   assert(three > two, "nothing was laid between them");
 }
+
+// @HXT-025: a piece is drawn once and laid on many triangles.  Where two meet, both cross the side at one
+// spot and are equally thick there; a limb starts on its stem; what is left over never ends on a side; and
+// nothing lies where the land takes none.
+#test
+fn test_pieces_join_at_the_sides_and_split() {
+  p = terrain_params(3, 1000.0);
+  t = terrain_new(12, 10);
+  pieces = [
+    TerrainPiece { pc_name: "splits", pc_weight: 1.0, pc_ways: [
+      TerrainPieceWay { pw_from: "AB", pw_at: 0.5, pw_to: "AC", pw_end: 0.6, pw_via: [0.40, 0.16, 0.26, 0.36, 0.14, 0.50] },
+      TerrainPieceWay { pw_from: "", pw_at: 0.0, pw_to: "BC", pw_end: 0.4, pw_via: [0.46, 0.26, 0.50, 0.36], pw_off: 0, pw_t: 0.14 }] },
+    TerrainPiece { pc_name: "two", pc_weight: 1.0, pc_ways: [
+      TerrainPieceWay { pw_from: "AB", pw_at: 0.3, pw_to: "AC", pw_end: 0.3, pw_via: [0.16, 0.15] },
+      TerrainPieceWay { pw_from: "AB", pw_at: 0.7, pw_to: "BC", pw_end: 0.4, pw_via: [0.56, 0.22] }] },
+  ];
+  assert(terrain_pieces_fault(pieces) == "", terrain_pieces_fault(pieces));
+  bad = [TerrainPiece { pc_name: "out", pc_weight: 1.0, pc_ways: [TerrainPieceWay { pw_from: "AB", pw_at: 0.5, pw_to: "", pw_end: 0.0, pw_via: [0.8, 0.4] }] }];
+  assert(terrain_pieces_fault(bad).contains("outside"), "a point outside the triangle: '{terrain_pieces_fault(bad)}'");
+
+  all = terrain_pieces_lay(t, p, pieces, [for _ in 0..240 { true }], 7, 50.0, 50.0, fn(x: float, _y: float) -> float? { if x > 8000.0 { null } else { 10.0 } });
+  joined = 0;
+  limbs = 0;
+  for s in all {
+    i = s#index;
+    for x in s.so_x { assert(x <= 8000.0, "stroke {i} lies where there is no land, at {x}"); }
+    if s.so_stem >= 0 {
+      limbs += 1;
+      m = all[s.so_stem]?;
+      assert(abs(m.so_x[s.so_root]? - s.so_x[0]?) + abs(m.so_y[s.so_root]? - s.so_y[0]?) < 0.001, "limb {i} starts beside its stem");
+    }
+    if s.so_b < 0 { continue; }
+    joined += 1;
+    o = all[s.so_b]?;
+    j = if o.so_a == i { 0 } else { len(o.so_x) - 1 };
+    assert(o.so_a == i || o.so_b == i, "{i} goes on into {s.so_b}, which knows nothing of it");
+    assert(abs(o.so_x[j]? - s.so_x[-1]?) + abs(o.so_y[j]? - s.so_y[-1]?) < 0.001, "{i} and {s.so_b} do not meet");
+    assert(abs(terrain_stroke_thick(all, i, len(s.so_x) - 1) - terrain_stroke_thick(all, s.so_b, j)) < 0.0001, "{i} is not as thick as {s.so_b} where they meet");
+    // Both go through the spot in one direction.
+    k = if j == 0 { 1 } else { j - 1 };
+    ax = s.so_x[-1]? - s.so_x[-2]?; ay = s.so_y[-1]? - s.so_y[-2]?;
+    bx = o.so_x[k]? - o.so_x[j]?; by = o.so_y[k]? - o.so_y[j]?;
+    bend = (ax * bx + ay * by) / (sqrt(ax * ax + ay * ay)? * sqrt(bx * bx + by * by)?) ?? 0.0;
+    assert(bend > 0.97, "a kink where {i} and {s.so_b} meet: {bend}");
+  }
+  println("{len(all)} strokes, {limbs} limbs, {joined} joined at their end");
+  assert(joined > 20 && limbs > 20, "{joined} joined and {limbs} limbs of {len(all)}");
+}
