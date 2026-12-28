@@ -1140,3 +1140,143 @@ fn test_storms_open_inland_seas_in_low_land() {
   println("inland sea {opened} cells");
   assert(opened >= 8, "{opened} cells of inland sea in four worlds");
 }
+
+// Level land 50 m high, 20 x 14 cells of 1500 m, with a ridge up the middle, 700 m high, that stops short
+// of the top four rows.
+fn ridge_map(types: vector<TerrainType>, p: TerrainParams) -> Terrain {
+  t = terrain_new(20, 14);
+  for r in 0..14 { for c in 0..20 {
+    i = terrain_idx(t, c, r);
+    t.tr_mat[i] = 2;
+    t.tr_h[i] = if (c == 10 || c == 9) && r < 10 { 700.0 } else { 50.0 };
+  } }
+  terrain_relief_pass(t, types, p);
+  t
+}
+
+fn way_rule() -> TerrainWayRule { TerrainWayRule { wr_grade: 0.12, wr_climb: 4.0, wr_cut: 40.0 } }
+
+// Length of all lines, and of what lies in tunnels.
+fn way_length(lines: const vector<TerrainLine>) -> (float, float) {
+  long = 0.0;
+  under = 0.0;
+  for l in lines { for i in 0..len(l.tl_x) - 1 {
+    dx = l.tl_x[i + 1]? - l.tl_x[i]?;
+    dy = l.tl_y[i + 1]? - l.tl_y[i]?;
+    d = sqrt(dx * dx + dy * dy)?;
+    long += d;
+    if (l.tl_on[i]?) == 1 { under += d; }
+  } }
+  (long, under)
+}
+
+// @HXT-022: a way goes round a ridge, or under it where digging is worth the price; it never climbs
+// steeper than its rule, every stretch runs on into the next, and a second way uses the first.
+#test
+fn test_a_way_goes_round_a_ridge_or_under_it() {
+  types = terrain_world_types();
+  p = terrain_world_params(3, 1500.0);
+  t = ridge_map(types, p);
+  none: vector<TerrainRiver> = [];
+  (ax, ay) = terrain_center(p, 5, 3);
+  (bx, by) = terrain_center(p, 14, 3);
+  round_it = terrain_ways(t, types, p, none, way_rule());
+  far = terrain_way_join(round_it, ax + 300.0, ay + 300.0, 50.0, bx + 300.0, by + 300.0, 50.0) ?? -1.0;
+  dug = terrain_ways(t, types, p, none, TerrainWayRule { wr_under: 3.0, wr_deep: 900.0, ..way_rule() });
+  near = terrain_way_join(dug, ax + 300.0, ay + 300.0, 50.0, bx + 300.0, by + 300.0, 50.0) ?? -1.0;
+  dear = terrain_ways(t, types, p, none, TerrainWayRule { wr_under: 30.0, wr_deep: 900.0, ..way_rule() });
+  _ = terrain_way_join(dear, ax + 300.0, ay + 300.0, 50.0, bx + 300.0, by + 300.0, 50.0);
+  over = way_length(terrain_way_lines(round_it, t, types, p, none));
+  under = way_length(terrain_way_lines(dug, t, types, p, none));
+  asked = way_length(terrain_way_lines(dear, t, types, p, none));
+  println("round {over.0:.0} m at {far:.0}, under {under.0:.0} m of which {under.1:.0} dug at {near:.0}");
+  assert(over.0 > 20000.0 && over.1 == 0.0, "round it: {over.0} m, {over.1} of them dug");
+  assert(under.0 < 17000.0 && under.1 > 1500.0, "under it: {under.0} m, {under.1} of them dug");
+  assert(asked.1 == 0.0, "too dear to dig, and {asked.1} m were");
+
+  // The second way: beside the first, so most of it is there already.
+  again = terrain_way_join(round_it, ax + 300.0, ay + 300.0, 50.0, bx - 1200.0, by + 300.0, 50.0) ?? -1.0;
+  assert(again > 0.0 && again < 0.6 * far, "{again} beside a way of {far}");
+  lines = terrain_way_lines(round_it, t, types, p, none);
+  worst = 1.0;
+  steep = 0.0;
+  loose = 0;
+  for l in lines {
+    m = len(l.tl_x);
+    for i in 0..m - 1 {
+      dx = l.tl_x[i + 1]? - l.tl_x[i]?;
+      dy = l.tl_y[i + 1]? - l.tl_y[i]?;
+      steep = max(steep, (abs(l.tl_z[i + 1]? - l.tl_z[i]?) / sqrt(dx * dx + dy * dy))?);
+    }
+    for e in [0, m - 1] {
+      e1 = if e == 0 { 1 } else { m - 2 };
+      met = false;
+      best = -1.0;
+      for o in lines {
+        if o#index == l#index { continue; }
+        n = len(o.tl_x);
+        for f in [0, n - 1] {
+          if abs(o.tl_x[f]? - l.tl_x[e]?) + abs(o.tl_y[f]? - l.tl_y[e]?) > 0.5 { continue; }
+          assert(abs(o.tl_z[f]? - l.tl_z[e]?) < 0.5, "a step of {o.tl_z[f]? - l.tl_z[e]?} m where two meet");
+          met = true;
+          f1 = if f == 0 { 1 } else { n - 2 };
+          ux = l.tl_x[e]? - l.tl_x[e1]?; uy = l.tl_y[e]? - l.tl_y[e1]?;
+          vx = o.tl_x[f1]? - o.tl_x[f]?; vy = o.tl_y[f1]? - o.tl_y[f]?;
+          best = max(best, ((ux * vx + uy * vy) / sqrt((ux * ux + uy * uy) * (vx * vx + vy * vy)))?);
+        }
+      }
+      if met { worst = min(worst, best); } else { loose += 1; }
+    }
+  }
+  println("{len(lines)} stretches, straightest-on {worst:.3}, steepest {steep:.3}, {loose} ends");
+  assert(steep < 0.16, "a grade of {steep}");
+  assert(loose <= 3, "{loose} ends that lead nowhere, for three places");
+  assert(worst > 0.94, "lines meet at a bend whose cosine is {worst}");
+}
+
+// @HXT-023: which line is nearest, and how high; and a road that crosses a railway takes its height.
+#test
+fn test_the_nearest_line_and_a_level_crossing() {
+  types = terrain_world_types();
+  p = terrain_world_params(3, 1500.0);
+  t = terrain_new(12, 12);
+  for i in 0..144 { t.tr_mat[i] = 2; t.tr_h[i] = 50.0; }
+  terrain_relief_pass(t, types, p);
+  none: vector<TerrainRiver> = [];
+  rail = terrain_ways(t, types, p, none, TerrainWayRule { wr_spot: 0.3, ..way_rule() });
+  road = terrain_ways(t, types, p, none, TerrainWayRule { wr_spot: 0.7, ..way_rule() });
+  assert(terrain_way_join(rail, 3000.0, 7400.0, 50.0, 14500.0, 7400.0, 50.0) != null, "a railway east");
+  assert(terrain_way_join(road, 8600.0, 2600.0, 50.0, 8600.0, 12000.0, 50.0) != null, "a road south");
+  tracks = terrain_way_lines(rail, t, types, p, none);
+  roads = terrain_way_lines(road, t, types, p, none);
+  for l in tracks { for i in 0..len(l.tl_z) { l.tl_z[i] = 90.0; } }
+  terrain_lines_meet(roads, tracks, 100.0, 0.2);
+  crossed = 0;
+  for l2 in roads { for i2 in 0..len(l2.tl_x) {
+    at = terrain_line_at(terrain_lines_near(tracks, l2.tl_x[i2]?, l2.tl_y[i2]?, l2.tl_x[i2]?, l2.tl_y[i2]?, 300.0), l2.tl_x[i2]?, l2.tl_y[i2]?);
+    if at.la_off < 40.0 { crossed += 1; assert(abs(l2.tl_z[i2]? - 90.0) < 0.5, "crossed at {l2.tl_z[i2]}"); }
+    if at.la_off > 420.0 { assert(l2.tl_z[i2]? < 89.0, "{at.la_off} m off and at {l2.tl_z[i2]}"); }
+  } }
+  assert(crossed >= 1, "the road crosses the railway");
+  assert(terrain_line_at([], 0.0, 0.0).la_off > 1.0e8, "no lines, nothing near");
+}
+
+// @HXT-024: where two ways join into one, a train cannot turn back in a point: joining the two
+// places behind them lays the third side of the triangle, though using both ways again is cheaper.
+#test
+fn test_no_way_turns_back_in_a_point() {
+  types = terrain_world_types();
+  p = terrain_world_params(3, 1500.0);
+  t = terrain_new(16, 12);
+  for i in 0..192 { t.tr_mat[i] = 2; t.tr_h[i] = 50.0; }
+  terrain_relief_pass(t, types, p);
+  none: vector<TerrainRiver> = [];
+  w = terrain_ways(t, types, p, none, TerrainWayRule { wr_shared: 0.05, ..way_rule() });
+  assert(terrain_way_join(w, 5000.0, 3500.0, 50.0, 20000.0, 7400.0, 50.0) != null, "one from the north west");
+  assert(terrain_way_join(w, 5000.0, 11500.0, 50.0, 20000.0, 7400.0, 50.0) != null, "one from the south west");
+  two = len(terrain_way_lines(w, t, types, p, none));
+  assert(terrain_way_join(w, 5000.0, 3500.0, 50.0, 5000.0, 11500.0, 50.0) != null, "and those two");
+  three = len(terrain_way_lines(w, t, types, p, none));
+  println("{two} stretches, then {three}");
+  assert(three > two, "nothing was laid between them");
+}

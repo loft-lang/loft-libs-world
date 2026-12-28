@@ -69,7 +69,8 @@ cells are not (`@HXT-010`); a seed gives a world of its own (`@HXT-011`), made w
 program's own routines where it has them (`@HXT-012`), of as many continents as it
 names (`@HXT-013`), apart or joined (`@HXT-014`); water runs along mountains as well as
 straight out of them (`@HXT-017`); a coast is smooth and has dunes (`@HXT-018`); great rivers
-are wide, open to the tide and build land (`@HXT-019`).
+are wide, open to the tide and build land (`@HXT-019`); ways join places, cross each other and
+never turn in a point (`@HXT-022..024`).
 
 ## A world from a seed
 
@@ -150,6 +151,22 @@ far up their valleys. On flat land the same places are too well drained for one,
 sea, which storms and the tide broke open behind the mouth of a huge river, in the land its silt made
 (`@HXT-021`). `sh_inland` is how many km² that takes; as on Earth it takes a Rhine or a
 Nile, so a small world has none. The dunes keep the old coast line before it, as a row of islands.
+
+## Roads and railways over a map
+
+`terrain_ways(t, types, p, rivers, rule)` looks at the land once for one kind of way. `rule`
+holds how steep it may be and what climbing, a slope, wet ground, a river, a tunnel and a
+high bridge cost, in metres of open way; a price of 0 for a tunnel or a bridge means it makes
+none. `terrain_way_join` then joins two places by the cheapest course and answers its price,
+or null when it would cost more than you allow. What is laid is cheap to use again, so many
+joins make a network. A way goes round a ridge or under it, whichever is cheaper
+(`@HXT-022`), and never turns back in a point (`@HXT-024`).
+
+When all is joined, `terrain_ways_ease` draws the ways out straight and brings them down to the
+land, and `terrain_way_lines` answers them as lines with a height of their own, each point on
+the ground, in a tunnel or on a bridge. `terrain_lines_meet` gives a second kind of way level
+crossings with the first, and `terrain_line_at` says how far a point is from the nearest line
+(`@HXT-023`). What stands under or on a line is the program's.
 
 ## Use
 
