@@ -54,16 +54,18 @@ generation.**
 
 ## The worked examples
 
-`tests/02-worked-examples.loft` works the eight things a caller gets wrong
-(`@HXT-001..008`), cited from the functions they belong to: the overland lattice
+`tests/02-worked-examples.loft` works the ten things a caller gets wrong
+(`@HXT-001..010`), cited from the functions they belong to: the overland lattice
 is a THIRD lattice and is measured in metres (`@HXT-001`); sampling is pure but
 the record is not extent-independent (`@HXT-002`); hydrology rewrites the heights
 you authored and the passes have an order (`@HXT-003`); relief compounds by the
 COUNT of steep neighbours and water takes none (`@HXT-004`); a cell's own centre
 does not read its own height, because the kernel overlaps on purpose (`@HXT-005`);
 outside the map is a plateau, never a refusal (`@HXT-006`); the shoreline and the
-finished water are two different questions (`@HXT-007`); and a type boundary is a
-line, not a crossfade (`@HXT-008`).
+finished water are two different questions (`@HXT-007`); a type boundary is a
+line, not a crossfade (`@HXT-008`); the distance to a river is true as far as a
+river reaches and no further (`@HXT-009`); and a lake's surface is flat where its
+cells are not (`@HXT-010`).
 
 ## Use
 
@@ -78,5 +80,7 @@ terrain_hydrology(t, p, lake);            // flood-fill, flow, accumulation;
 // ... classify land materials (content side) ...
 terrain_relief_pass(t, types, p);
 rivers = terrain_rivers(t, types, p);
-smp = terrain_sample(t, types, p, rivers, x, y);   // height/material/water
+smp = terrain_sample(t, types, p, rivers, x, y);   // height/material/water/river distance
+lakes = terrain_lakes(t, types, p);                // each lake's level, once
+lvl = terrain_lake_level(t, p, lakes, x, y);       // the flat water at a point, or null
 ```

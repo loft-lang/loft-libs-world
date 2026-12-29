@@ -405,3 +405,113 @@ fn test_a_type_boundary_is_a_line_and_the_steeper_type_wins() {
   assert(flips == 1, "41 samples across one tile cross the boundary exactly once, got {flips}");
   assert(soft <= 4, "and only {soft} of them are inside the softening zone — a line, not a fade");
 }
+
+// @HXT-009 — HOW FAR A RIVER IS, AND HOW FAR THAT CAN BE TRUSTED.  `ts_rdist` is the true
+// distance to the nearest course for as far as a river has any influence, 520 m with the
+// default parameters.  Past it a course may not have been looked at, so test it against a
+// distance under that — a bank, a floodplain, a road that keeps off the water.
+#test
+fn test_the_distance_to_a_river_is_true_as_far_as_a_river_reaches() {
+  p = terrain_params(SEED, TILE);
+  ty = types4();
+  t = cooked(8, 8, false);
+  rivers = terrain_rivers(t, ty, p);
+  near = 0;
+  far = 0;
+  for k in 0..400 {
+    x = 10.0 + 197.0 * ((k % 20) as float);
+    y = 10.0 + 171.0 * (((k / 20) ?? 0) as float);
+    // The same distance the long way round: every piece of every course.
+    want = 1.0e9;
+    for rv in rivers {
+      for i in 0..len(rv.rv_x) - 1 {
+        ax = rv.rv_x[i]?; ay = rv.rv_y[i]?;
+        ex = rv.rv_x[i + 1]? - ax; ey = rv.rv_y[i + 1]? - ay;
+        along = min(max(((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey) ?? 0.0, 0.0), 1.0);
+        dx = x - ax - along * ex; dy = y - ay - along * ey;
+        want = min(want, sqrt(dx * dx + dy * dy)?);
+      }
+    }
+    got = terrain_sample(t, ty, p, rivers, x, y).ts_rdist;
+    if want < 520.0 {
+      near += 1;
+      assert(abs(got - want) < 0.01, "({x}, {y}): {got}, the courses say {want}");
+    } else {
+      far += 1;
+      assert(got >= 520.0, "({x}, {y}): {got}, with none nearer than {want}");
+    }
+  }
+  assert(near > 50 && far > 20, "the points lie on both sides of it: {near} near, {far} far");
+}
+
+// @HXT-010 — A LAKE'S SURFACE IS FLAT AND ITS CELLS ARE NOT.  The flood lifts every cell of a
+// basin 5 cm over the one it drains to, and a sample blends those with the shore.  Drawn from
+// either, a lake is a dish.  `terrain_lakes` answers one level for each whole lake, and
+// `terrain_lake_level` the one at a point.
+#test
+fn test_a_lake_lies_level_from_shore_to_shore() {
+  p = terrain_params(SEED, TILE);
+  ty = types4();
+  // Two basins in high land, apart: three rows of seven cells, and one cell on its own.
+  t = ramp(16, 11, false);
+  for i in 0..len(t.tr_h) { if (t.tr_mat[i] ?? 0) != SEA { t.tr_h[i] = 300.0; } }
+  for r in 2..5 { for c in 3..10 { t.tr_h[terrain_idx(t, c, r)] = 40.0; } }
+  t.tr_h[terrain_idx(t, 12, 8)] = 20.0;
+  terrain_hydrology(t, p, LAKE);
+  terrain_relief_pass(t, ty, p);
+  levels = terrain_lakes(t, ty, p);
+  assert(len(levels) == 16 * 11, "one for each cell: {len(levels)}");
+
+  low = 1.0e9; high = 0.0;
+  for r in 2..5 { for c in 3..10 {
+    h = t.tr_h[terrain_idx(t, c, r)]?;
+    low = min(low, h); high = max(high, h);
+  } }
+  assert(high - low > 0.05, "the cells of one lake stand at {low} to {high}");
+  for r in 2..5 { for c in 3..10 { assert(levels[terrain_idx(t, c, r)] == low, "cell ({c}, {r}) of the lake lies at {low}"); } }
+  assert(levels[terrain_idx(t, 12, 8)] == t.tr_h[terrain_idx(t, 12, 8)], "the other lake has its own");
+  assert(levels[terrain_idx(t, 13, 2)] == null && levels[terrain_idx(t, 0, 5)] == null, "land and the sea have none");
+
+  // Wherever the finished world says lake, there is a level, and it is one of the two.
+  rivers = terrain_rivers(t, ty, p);
+  wet = 0;
+  for k in 0..3600 {
+    x = 130.0 * ((k % 60) as float);
+    y = 75.0 * (((k / 60) ?? 0) as float);
+    if terrain_sample(t, ty, p, rivers, x, y).ts_water != 3 { continue; }
+    wet += 1;
+    here = terrain_lake_level(t, p, levels, x, y);
+    assert(here == low || here == levels[terrain_idx(t, 12, 8)], "({x}, {y}) is lake and lies at {here}");
+  }
+  assert(wet > 200, "the lakes were sampled: {wet} points");
+  (dx, dy) = terrain_center(p, 13, 2);
+  assert(terrain_lake_level(t, p, levels, dx, dy) == null, "away from any lake there is none");
+}
+
+// Between two lakes a sample blends cells of both, and the nearer one's level is the answer.
+#test
+fn test_between_two_lakes_the_nearer_one_answers() {
+  p = terrain_params(SEED, TILE);
+  t = ramp(7, 5, false);
+  t.tr_mat[terrain_idx(t, 2, 2)] = LAKE;       // at 220 m
+  t.tr_mat[terrain_idx(t, 4, 2)] = LAKE;       // at 420 m, with one cell of land between
+  levels = terrain_lakes(t, types4(), p);
+  (x, y) = terrain_center(p, 3, 2);
+  west = terrain_lake_level(t, p, levels, x - 0.01 * TILE, y);
+  east = terrain_lake_level(t, p, levels, x + 0.01 * TILE, y);
+  assert(west == 220.0 && east == 420.0, "either side of the middle: {west} and {east}");
+}
+
+// `terrain_idx` and `terrain_flow_to` only read the map, so a function that was handed one to
+// read can ask them.
+fn outlet(t: const Terrain, c: integer, r: integer) -> integer {
+  (oc, orow) = terrain_flow_to(t, c, r);
+  terrain_idx(t, oc, orow)
+}
+
+#test
+fn test_a_map_that_is_only_read_can_be_asked_for_its_flow() {
+  t = cooked(5, 5, false);
+  assert(outlet(t, 2, 2) == terrain_idx(t, 1, 2) || outlet(t, 2, 2) == terrain_idx(t, 1, 1), "the ramp drains west: {outlet(t, 2, 2)}");
+  assert(outlet(t, 0, 2) == terrain_idx(t, 0, 2), "and the sea drains nowhere");
+}

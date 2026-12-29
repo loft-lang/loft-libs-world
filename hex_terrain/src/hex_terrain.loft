@@ -132,7 +132,7 @@ pub fn terrain_new(nx: integer, ny: integer) -> Terrain {
 }
 
 // The flat index of column c, row r.  The one place the row-major layout is written down.
-pub fn terrain_idx(t: Terrain, c: integer, r: integer) -> integer {
+pub fn terrain_idx(t: const Terrain, c: integer, r: integer) -> integer {
   r * t.tr_nx + c
 }
 
@@ -147,7 +147,7 @@ pub fn terrain_center(p: TerrainParams, c: integer, r: integer) -> (float, float
 }
 
 // The downstream cell of (c, r) — itself when it has no flow direction.
-pub fn terrain_flow_to(t: Terrain, c: integer, r: integer) -> (integer, integer) {
+pub fn terrain_flow_to(t: const Terrain, c: integer, r: integer) -> (integer, integer) {
   d = t.tr_flow[r * t.tr_nx + c] ?? -1;
   if d < 0 {
     return (c, r);
@@ -598,6 +598,79 @@ pub fn terrain_water_at(t: Terrain, types: vector<TerrainType>, p: TerrainParams
   sf.sf_h <= p.tp_sea || terrain_lake_field(p, x, y, sf.sf_lakey) >= 0.5
 }
 
+// The level each lake's water lies at, a cell's own by its index; null for a cell that is no
+// lake.  Run it once, after `terrain_hydrology` and the land's own materials, as
+// `terrain_rivers` is.
+//
+// A lake is every wet cell above the sea that touches another of it.  Its cells do not stand
+// at one height: the flood raises each a little over the one it drains to, so that water
+// flows.  The level is that of the lowest, where the lake runs out.
+//
+// Example: @HXT-010
+pub fn terrain_lakes(t: const Terrain, types: const vector<TerrainType>, p: const TerrainParams) -> vector<float?> {
+  n = t.tr_nx * t.tr_ny;
+  levels: vector<float?> = [];
+  lake: vector<boolean> = [];
+  for i in 0..n {
+    levels += [null];
+    lake += [(types[t.tr_mat[i] ?? 0]?.tt_wet) && (t.tr_h[i] ?? 0.0) > p.tp_sea];
+  }
+  for i in 0..n {
+    if !(lake[i] ?? false) { continue; }
+    // `body` grows while it is walked: a cell joins it once, as it leaves `lake`.
+    body: vector<integer> = [i];
+    lake[i] = false;
+    low = t.tr_h[i] ?? 0.0;
+    for at in 0..n {
+      b = body[at] ?? break;
+      low = min(low, t.tr_h[b] ?? low);
+      bc = (b % t.tr_nx) ?? 0;
+      br = ((b - bc) / t.tr_nx) ?? 0;
+      for d in 0..6 {
+        (nc, nr) = hex_neighbor(bc, br, d);
+        if nc < 0 || nc >= t.tr_nx || nr < 0 || nr >= t.tr_ny { continue; }
+        j = terrain_idx(t, nc, nr);
+        if lake[j] ?? false {
+          lake[j] = false;
+          body += [j];
+        }
+      }
+    }
+    for b in body { levels[b] = low; }
+  }
+  levels
+}
+
+// The level of the lake at (x, y): that of the nearest lake cell `terrain_sample` blends there,
+// null when it blends none.  `levels` is what `terrain_lakes` answered.  Wherever the sample
+// says lake (`ts_water` 3) there is one; it answers on the shore as well, where the sample's
+// own height climbs out of the water.
+//
+// Example: @HXT-010
+pub fn terrain_lake_level(t: const Terrain, p: const TerrainParams, levels: const vector<float?>, x: float, y: float) -> float? {
+  vs = 1.5 * p.tp_tile / SQRT3;
+  rk = p.tp_tile * 1.02;
+  ry0 = round((y / vs) ?? 0.0) as integer;
+  near = rk * rk;
+  level: float? = null;
+  for r in ry0 - 1..ry0 + 2 {
+    off = 0.5 * ((r & 1) as float);
+    c0 = floor(((x / p.tp_tile) ?? 0.0) - off) as integer;
+    for c in c0 - 1..c0 + 3 {
+      cx = ((c as float) + off) * p.tp_tile;
+      cy = (r as float) * vs;
+      d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+      if d2 >= near { continue; }
+      // Outside the map its outermost cell stands in, as it does in the sample.
+      own = levels[terrain_idx(t, min(max(c, 0), t.tr_nx - 1), min(max(r, 0), t.tr_ny - 1))];
+      if own == null { continue; }
+      near = d2;
+      level = own;
+    }
+  }
+  level
+}
+
 // ── Rivers ─────────────────────────────────────────────────────────────────
 
 // One river course PIECE: fine polyline (ends ON the shorelines) with
@@ -948,7 +1021,12 @@ pub struct TerrainSample {
   pub ts_h:     float,    // carved fine height
   pub ts_mat:   integer,  // winning land material
   pub ts_water: integer,  // 0 dry, 1 river, 2 sea, 3 lake
-  ts_rdist: float,    // distance to the nearest river course (1e9 = none)
+  // Distance to the nearest river course.  Exact up to four times `tp_valley_max`, 520 m with
+  // `terrain_params`' own; a course further off may be left out, so a larger answer says only
+  // that none is nearer than that.  1e9 = none looked at.
+  //
+  // Example: @HXT-009
+  pub ts_rdist: float,
 }
 
 // The full sample: surface + ADDITIVE valley carving from every course near
