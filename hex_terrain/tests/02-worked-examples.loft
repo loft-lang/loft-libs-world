@@ -533,7 +533,7 @@ fn test_a_seed_gives_a_world_of_its_own() {
     old = l.la_top / (l.la_shape.sh_top * l.la_shape.sh_old);
     // an old range may be worn away, or run past a small land: then only its low country is left
     least = 0.7 * l.la_shape.sh_low / l.la_shape.sh_old;
-    assert(old > least && old < 1.3, "seed {seed}: highest {l.la_top}, {l.la_shape.sh_old} left of {l.la_shape.sh_top}");
+    assert((old ?? 0.0) > (least ?? 9.9) && (old ?? 9.9) < 1.3, "seed {seed}: highest {l.la_top}, {l.la_shape.sh_old} left of {l.la_shape.sh_top}");
     assert(abs((l.la_grounds[0] as float) / 900.0 - l.la_shape.sh_sea) < 0.002,
            "seed {seed}: sea {l.la_grounds[0]} of 900 cells, asked for {l.la_shape.sh_sea}");
     seas += [l.la_shape.sh_sea];
@@ -622,11 +622,26 @@ fn test_ground_pushed_for_long_is_a_field_of_mountains() {
   assert((high[1] ?? 0) * 2 > (high[0] ?? 0) * 3, "{high[0]} cells over 1200 m along a border, {high[1]} with a field behind it");
 }
 
-// Every cell of a cut world has a way down: nothing filled up, so nothing became a lake.
+// Every cell of a cut world has a way down, never uphill, to the sea or off the map.
 #test
 fn test_water_runs_down_from_everywhere() {
   for seed in 1..=4 {
-    w = terrain_world(30, 30, terrain_world_params(seed, 1500.0), terrain_world_types(), terrain_mainland(), terrain_rules());
+    t = terrain_world(30, 30, terrain_world_params(seed, 1500.0), terrain_world_types(), terrain_mainland(), terrain_rules()).tw_map;
+    for r in 0..30 { for c in 0..30 {
+      at = (c, r);
+      down = false;
+      for _ in 0..900 {
+        h = t.tr_h[terrain_idx(t, at.0, at.1)]?;
+        rim = at.0 == 0 || at.1 == 0 || at.0 == 29 || at.1 == 29;
+        if h <= 0.0 || rim { down = true; break; }
+        to = terrain_flow_to(t, at.0, at.1);
+        if to == at { break; }
+        below = t.tr_h[terrain_idx(t, to.0, to.1)]?;
+        assert(below <= h, "seed {seed}: water climbs from {h} to {below}");
+        at = to;
+      }
+      assert(down, "seed {seed}: the water of cell {c},{r} stops at {at.0},{at.1}");
+    } }
   }
 }
 
