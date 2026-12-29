@@ -65,12 +65,14 @@ pub struct TerrainType {
 // Algorithm parameters (engine side).  terrain_params() gives the blueprint's
 // user-tuned defaults; every field is meters unless noted.
 pub struct TerrainParams {
-  tp_seed:        integer,
+  pub tp_seed:        integer,
   tp_tile:        float,    // overland hex pitch
   pub tp_sea:         float,    // sea level
   tp_lake_fill:   float,    // flood-fill raise that makes a cell a lake
   pub tp_acc_min:     float,    // accumulation (tiles) before a stream is a river
   tp_meander:     float,    // fractal displacement strength K
+  pub tp_river_least: float = 4.0,    // how wide the smallest river is: no less than the steps a game samples at, or it breaks up
+  pub tp_dune:    float = 16.0,   // how high the dunes behind a beach stand; their rows and their belt grow with it
   tp_seg_min:     float,    // stop subdividing below this segment length
   pub tp_nb_base:     float,    // relief multiplier with zero steep neighbors
   pub tp_nb_boost:    float,    // ADDED per steep neighbor (compounding)
@@ -87,7 +89,7 @@ pub struct TerrainParams {
 // that follow.  Hold one and the terrain is reproducible — same params, same world.
 pub fn terrain_params(seed: integer, tile: float) -> TerrainParams {
   TerrainParams { tp_seed: seed, tp_tile: tile, tp_sea: 0.0, tp_lake_fill: 4.0,
-    tp_acc_min: 6.0, tp_meander: 0.34, tp_seg_min: 28.0,
+    tp_acc_min: 6.0, tp_meander: 0.34, tp_river_least: 4.0, tp_seg_min: 28.0,
     tp_nb_base: 0.6, tp_nb_boost: 0.2, tp_steep_delta: 60.0,
     tp_carve_max: 22.0, tp_valley_w: 46.0, tp_valley_max: 130.0,
     tp_detail_wl: 420.0, tp_ridge_wl: 950.0, tp_warp: 240.0 }
@@ -106,6 +108,8 @@ pub struct Terrain {
   pub tr_acc:    vector<float>,   // flow accumulation (tiles)
   pub tr_relief: vector<float>,   // compounded neighbor relief (0 on wet cells)
   pub tr_wet:    vector<boolean>, // water-flow cell: wet material OR river acc
+  pub tr_coast:  vector<float> = [],   // how much land lies round it, over 0 for land (`terrain_coast`)
+  pub tr_mud:    vector<float> = [],   // and how much of what rivers brought, 0..1; both empty without coasts
 }
 
 // An empty nx-by-ny terrain: height, material and moisture per cell, all parallel, so a
@@ -232,13 +236,127 @@ pub fn terrain_ridge_at(p: TerrainParams, x: float, y: float) -> float {
 
 // ── Hydrology on the lattice ───────────────────────────────────────────────
 
+// Cells waiting for their turn: the lowest first, and the lower index first among equals.  A
+// binary heap over two parallel vectors, of which the first `hp_n` places are in use.  A cell
+// may wait twice; whoever takes it out skips the second time.
+struct ThHeap {
+  hp_n:   integer,
+  hp_key: vector<float>,
+  hp_at:  vector<integer>,
+}
+
+fn th_before(h: const ThHeap, a: integer, b: integer) -> boolean {
+  ka = h.hp_key[a] ?? 0.0;
+  kb = h.hp_key[b] ?? 0.0;
+  ka < kb || (ka == kb && (h.hp_at[a] ?? 0) < (h.hp_at[b] ?? 0))
+}
+
+fn th_swap(h: ThHeap, a: integer, b: integer) {
+  k = h.hp_key[a] ?? 0.0;
+  i = h.hp_at[a] ?? 0;
+  h.hp_key[a] = h.hp_key[b] ?? 0.0;
+  h.hp_at[a] = h.hp_at[b] ?? 0;
+  h.hp_key[b] = k;
+  h.hp_at[b] = i;
+}
+
+fn th_push(h: ThHeap, key: float, at: integer) {
+  i = h.hp_n;
+  if i < len(h.hp_at) {
+    h.hp_key[i] = key;
+    h.hp_at[i] = at;
+  } else {
+    h.hp_key += [key];
+    h.hp_at += [at];
+  }
+  h.hp_n = i + 1;
+  for _ in 0..64 {                       // i halves every round
+    if i == 0 { break; }
+    up = ((i - 1) / 2) ?? 0;
+    if !th_before(h, i, up) { break; }
+    th_swap(h, i, up);
+    i = up;
+  }
+}
+
+// The lowest cell, taken out; -1 when none waits.
+fn th_pop(h: ThHeap) -> integer {
+  if h.hp_n == 0 { return -1; }
+  h.hp_n -= 1;
+  th_swap(h, 0, h.hp_n);
+  i = 0;
+  for _ in 0..64 {                       // i at least doubles every round
+    low = i;
+    if 2 * i + 1 < h.hp_n && th_before(h, 2 * i + 1, low) { low = 2 * i + 1; }
+    if 2 * i + 2 < h.hp_n && th_before(h, 2 * i + 2, low) { low = 2 * i + 2; }
+    if low == i { break; }
+    th_swap(h, i, low);
+    i = low;
+  }
+  h.hp_at[h.hp_n] ?? -1
+}
+
+// The cells of `v` from the lowest to the highest.
+fn th_ranked(v: const vector<float>) -> vector<integer> {
+  h = ThHeap { hp_n: 0, hp_key: [], hp_at: [] };
+  for i in 0..len(v) { th_push(h, v[i] ?? 0.0, i); }
+  [for _ in 0..len(v) { th_pop(h) }]
+}
+
+// Water let in from the sea and the rim of the map, rising: every other cell is reached over
+// its lowest way out.
+struct ThFlood {
+  fl_level: vector<float>,    // how high water stands before it leaves the cell
+  fl_from:  vector<integer>,  // the cell it leaves by; -1 for the sea and the rim
+  fl_order: vector<integer>,  // the cells as they were reached, so a way out before what uses it
+}
+
+fn th_flood(hs: const vector<float>, nx: integer, ny: integer, sea: float) -> ThFlood {
+  n = nx * ny;
+  f = ThFlood { fl_level: [for _ in 0..n { 1.0e18 }], fl_from: [for _ in 0..n { -1 }], fl_order: [] };
+  closed = [for _ in 0..n { false }];
+  wait = ThHeap { hp_n: 0, hp_key: [], hp_at: [] };
+  for i in 0..n {
+    c = (i % nx) ?? 0;
+    r = ((i - c) / nx) ?? 0;
+    if c == 0 || r == 0 || c == nx - 1 || r == ny - 1 || (hs[i] ?? 0.0) <= sea {
+      f.fl_level[i] = hs[i] ?? 0.0;
+      th_push(wait, hs[i] ?? 0.0, i);
+    }
+  }
+  for _ in 0..7 * n {                    // once for itself, and at most once for each neighbour
+    i = th_pop(wait);
+    if i < 0 { break; }
+    if closed[i] ?? true { continue; }
+    closed[i] = true;
+    f.fl_order += [i];
+    c = (i % nx) ?? 0;
+    r = ((i - c) / nx) ?? 0;
+    for d in 0..6 {
+      (nc, nr) = hex_neighbor(c, r, d);
+      if nc < 0 || nc >= nx || nr < 0 || nr >= ny { continue; }
+      j = nr * nx + nc;
+      if closed[j] ?? true { continue; }
+      nl = max(hs[j] ?? 0.0, (f.fl_level[i] ?? 0.0) + 0.05);
+      if nl < (f.fl_level[j] ?? 0.0) {
+        f.fl_level[j] = nl;
+        f.fl_from[j] = i;
+        th_push(wait, nl, j);
+      }
+    }
+  }
+  f
+}
+
 // PRIORITY-FLOOD pit fill + steepest-descent flow + accumulation.  After this
 // every land cell drains to the sea; cells the flood raised by more than
-// tp_lake_fill become lakes (material set to lake_mat).  Selection-based
-// flood (O(n^2)) — overland grids are small and this runs once at gen time.
+// tp_lake_fill become lakes (material set to lake_mat).
 //
 // Example: @HXT-003
-pub fn terrain_hydrology(t: Terrain, p: TerrainParams, lake_mat: integer) {
+pub fn terrain_hydrology(t: Terrain, p: TerrainParams, lake_mat: integer) { th_hydrology(t, p, lake_mat, []) }
+
+// The same, a cell's water going to the cell `ways` names as long as that is the lower of the two.
+fn th_hydrology(t: Terrain, p: TerrainParams, lake_mat: integer, ways: const vector<integer>) {
   nx = t.tr_nx;
   ny = t.tr_ny;
   n = nx * ny;
@@ -246,67 +364,8 @@ pub fn terrain_hydrology(t: Terrain, p: TerrainParams, lake_mat: integer) {
   tm = &t.tr_mat;     // plain bind now COPIES, so `&` is required to write through)
   tf = &t.tr_flow;
   ta = &t.tr_acc;
-  orig: vector<float> = [];
-  level: vector<float> = [];
-  state: vector<integer> = [];   // 0 = untouched, 1 = open, 2 = closed
-  for i in 0..n {
-    orig += [th[i] ?? 0.0];
-    level += [1.0e18];
-    state += [0];
-  }
-  for r in 0..ny {
-    for c in 0..nx {
-      i = r * nx + c;
-      edge = c == 0 || r == 0 || c == nx - 1 || r == ny - 1;
-      seeded = edge;
-      if (th[i] ?? 0.0) <= p.tp_sea {
-        seeded = true;
-      }
-      if seeded {
-        if i < len(level) {
-          level[i] = th[i] ?? 0.0;
-        }
-        if i < len(state) {
-          state[i] = 1;
-        }
-      }
-    }
-  }
-  done = false;
-  while !done {
-    best = -1;
-    bl = 1.0e18;
-    for i in 0..n {
-      if (state[i] ?? 2) == 1 && (level[i] ?? 1.0e18) < bl {
-        bl = level[i] ?? 1.0e18;
-        best = i;
-      }
-    }
-    if best < 0 {
-      done = true;
-    } else {
-      if best < len(state) { state[best] = 2; }
-      bc = (best % nx) ?? 0;
-      br = ((best - bc) / nx) ?? 0;
-      for d in 0..6 {
-        (nc, nr) = hex_neighbor(bc, br, d);
-        if nc >= 0 && nc < nx && nr >= 0 && nr < ny {
-          j = nr * nx + nc;
-          if (state[j] ?? 2) != 2 {
-            nl = max(orig[j] ?? 0.0, bl + 0.05);
-            if nl < (level[j] ?? 1.0e18) {
-              if j < len(level) {
-                level[j] = nl;
-              }
-            }
-            if j < len(state) {
-              state[j] = 1;
-            }
-          }
-        }
-      }
-    }
-  }
+  orig = [for h in t.tr_h { h }];
+  level = th_flood(orig, nx, ny, p.tp_sea).fl_level;
   for i in 0..n {
     if i < len(th) {
       th[i] = level[i] ?? 0.0;
@@ -334,38 +393,24 @@ pub fn terrain_hydrology(t: Terrain, p: TerrainParams, lake_mat: integer) {
             bi = d;
           }
         }
+        way = if i < len(ways) { ways[i] ?? -1 } else { -1 };
+        if way >= 0 && (th[way] ?? 1.0e18) < (th[i] ?? 0.0) {
+          for d in 0..6 { if hex_neighbor(c, r, d) == ((way % nx) ?? 0, ((way - (way % nx ?? 0)) / nx) ?? 0) { bi = d; } }
+        }
         if i < len(tf) { tf[i] = bi; }
       }
     }
   }
-  // accumulation: high cells drain first (selection over a worklist)
-  taken: vector<boolean> = [];
-  for _ in 0..n {
-    taken += [false];
-  }
-  for _ in 0..n {
-    best = -1;
-    bh = 0.0 - 1.0e18;
-    for i in 0..n {
-      if !(taken[i] ?? true) && (th[i] ?? 0.0) > bh {
-        bh = th[i] ?? 0.0;
-        best = i;
-      }
-    }
-    if best >= 0 {
-      if best < len(taken) { taken[best] = true; }
-      bc = (best % nx) ?? 0;
-      br = ((best - bc) / nx) ?? 0;
-      bi = tf[best] ?? -1;
-      if bi >= 0 && (th[best] ?? 0.0) > p.tp_sea {
-        (nc, nr) = hex_neighbor(bc, br, bi);
-        if nc >= 0 && nc < nx && nr >= 0 && nr < ny {
-          j = nr * nx + nc;
-          if j < len(ta) {
-            ta[j] = (ta[j] ?? 1.0) + (ta[best] ?? 1.0);
-          }
-        }
-      }
+  // accumulation: high cells drain first
+  high_first = th_ranked([for h in t.tr_h { 0.0 - h }]);
+  for best in high_first {
+    bi = tf[best] ?? -1;
+    if bi < 0 || (th[best] ?? 0.0) <= p.tp_sea { continue; }
+    bc = (best % nx) ?? 0;
+    (nc, nr) = hex_neighbor(bc, ((best - bc) / nx) ?? 0, bi);
+    if nc >= 0 && nc < nx && nr >= 0 && nr < ny {
+      j = nr * nx + nc;
+      ta[j] = (ta[j] ?? 1.0) + (ta[best] ?? 1.0);
     }
   }
 }
@@ -433,6 +478,135 @@ pub struct TerrainSurf {
   pub sf_moist:  float,
   pub sf_watery: float,    // blended weight of wet-material cells
   pub sf_lakey:  float,    // blended weight of wet cells ABOVE sea level
+  pub sf_shore:  float = 1.0e9,   // about how many metres inland of the coast, under 0 in the sea; 1e9 on a map without coasts
+  pub sf_dune:   float = 0.0,     // 0..1: how much of a dune stands here
+  pub sf_mud:    float = 0.0,     // 0..1: how much of the ground a river brought
+}
+
+// COASTS.  A cell is land or sea, and blending cells leaves the outline of hexes along every shore.
+// `terrain_coast` gives each cell how much land lies round it, two cells far, so the outline runs
+// smoothly past any one of them.  Land gains on the sea all along it: bays fill in, but not where
+// a river comes out, and never so that two lands meet.  A river that drains much brings mud, and
+// builds land out into the sea round its mouth.  Land stays land.
+//
+// Run it once, after `terrain_hydrology` and before `terrain_rivers`; `terrain_world` does.
+//
+// Example: @HXT-018
+pub fn terrain_coast(t: Terrain, p: TerrainParams) {
+  n = t.tr_nx * t.tr_ny;
+  land = [for h in t.tr_h { h > p.tp_sea }];
+  near = [for l in land { if l { 1.0 } else { 0.0 } }];
+  for _ in 0..2 {
+    wide: vector<float> = [];
+    for i in 0..n {
+      sum = near[i] ?? 0.0;
+      many = 1.0;
+      for j in th_beside(t.tr_nx, t.tr_ny, i) { sum += near[j] ?? 0.0; many += 1.0; }
+      wide += [(sum / many) ?? 0.0];
+    }
+    near = wide;
+  }
+  mud = [for _ in 0..n { 0.0 }];
+  open = [for _ in 0..n { false }];            // a river comes out here
+  for i in 0..n {
+    if !(land[i] ?? false) || (t.tr_acc[i] ?? 0.0) < TH_OPEN || (t.tr_flow[i] ?? -1) < 0 { continue; }
+    c = (i % t.tr_nx) ?? 0;
+    (nc, nr) = hex_neighbor(c, ((i - c) / t.tr_nx) ?? 0, t.tr_flow[i] ?? 0);
+    if nc < 0 || nc >= t.tr_nx || nr < 0 || nr >= t.tr_ny { continue; }
+    mouth = nr * t.tr_nx + nc;
+    if land[mouth] ?? true { continue; }
+    open[mouth] = true;
+    // where the tide is strong it carries the mud off and leaves a firth, as on the Forth; elsewhere a delta grows
+    if (t.tr_acc[i] ?? 0.0) < TH_MUDDY || terrain_draw(p.tp_seed, 9000 + 2 * i, 0.0, 1.0) < 0.5 { continue; }
+    much = min(1.0, 0.45 + 0.55 * ((((t.tr_acc[i] ?? 0.0) - TH_MUDDY) / 200.0) ?? 0.0));
+    mud[mouth] = max(mud[mouth] ?? 0.0, much);
+    for j in th_beside(t.tr_nx, t.tr_ny, mouth) {
+      mud[j] = max(mud[j] ?? 0.0, 0.7 * much);
+      for k in th_beside(t.tr_nx, t.tr_ny, j) { mud[k] = max(mud[k] ?? 0.0, 0.25 * much); }
+    }
+  }
+  t.tr_mud = mud;
+  t.tr_coast = [for v in near { v - 0.5 + TH_GAIN }];
+  dry = land;
+  for i in 0..n {
+    v = t.tr_coast[i] ?? 0.0;
+    if v > 0.0 && !(dry[i] ?? true) && !(open[i] ?? true) && th_one_shore(t, dry, i) { dry[i] = true; }
+    // a narrow strip between two waters is no less land: the row of dunes before an inland sea
+    t.tr_coast[i] = if dry[i] ?? false { max(v, if th_turns(t, dry, i) >= 4 { 0.13 } else { 0.04 }) } else { min(v, -0.08) + 0.75 * (mud[i] ?? 0.0) };
+  }
+}
+
+// Whether the land round sea cell `i` is one stretch, so that filling the cell in joins nothing and
+// cuts no water off.
+fn th_one_shore(t: const Terrain, dry: const vector<boolean>, i: integer) -> boolean { th_turns(t, dry, i) == 2 }
+
+// How many times one goes from land to water or back, once round cell `i`; 0 at the edge of the map.
+fn th_turns(t: const Terrain, dry: const vector<boolean>, i: integer) -> integer {
+  c = (i % t.tr_nx) ?? 0;
+  r = ((i - c) / t.tr_nx) ?? 0;
+  turns = 0;
+  for d in 0..6 {
+    (ac, ar) = hex_neighbor(c, r, d);
+    (bc, br) = hex_neighbor(c, r, (d + 1) % 6 ?? 0);
+    if ac < 0 || ac >= t.tr_nx || ar < 0 || ar >= t.tr_ny || bc < 0 || bc >= t.tr_nx || br < 0 || br >= t.tr_ny { return 0; }
+    if (dry[terrain_idx(t, ac, ar)] ?? false) != (dry[terrain_idx(t, bc, br)] ?? false) { turns += 1; }
+  }
+  turns
+}
+
+const TH_OPEN  = 15.0;     // cells a river drains before it keeps its bay open
+const TH_MUDDY = 40.0;     // and before its mud builds land instead
+const TH_GAIN  = 0.06;     // how far land gains on the sea, of what lies between all land and all sea
+const TH_SHORE = 3.0;      // cells over which a shore goes from all land to all sea
+const TH_BEACH = 45.0;     // metres from the water to the first dune
+
+// The mud of the cell (x, y) is in.
+fn th_mud_near(t: const Terrain, p: TerrainParams, x: float, y: float) -> float {
+  r = round((y / (1.5 * p.tp_tile / SQRT3)) ?? 0.0) as integer;
+  c = round((x / p.tp_tile - 0.5 * ((r & 1) as float)) ?? 0.0) as integer;
+  if c < 0 || r < 0 || c >= t.tr_nx || r >= t.tr_ny { return 0.0; }
+  t.tr_mud[r * t.tr_nx + c] ?? 0.0
+}
+
+// Mud lies in tongues and patches, not in the shape of the cells it came to.
+fn th_ragged(p: TerrainParams, mud: float, x: float, y: float) -> float {
+  if mud <= 0.0 { return 0.0; }
+  th_unit(1.5 * mud - 0.3 + 0.55 * terrain_fbm(p.tp_seed, x, y, 0.9 * p.tp_tile, 4, 66))
+}
+
+// The ground near a shore: `h` is what the land would be there, `coarse` that without its detail.
+fn th_at_shore(p: TerrainParams, sf: TerrainSurf, round: float, x: float, y: float) {
+  u = round + (1.0 - 0.6 * sf.sf_mud) * (0.045 * terrain_fbm(p.tp_seed, x, y, 1.6 * p.tp_tile, 2, 60)
+                                         + 0.012 * terrain_fbm(p.tp_seed, x, y, 0.3 * p.tp_tile, 2, 61));
+  if sf.sf_mud > 0.0 {
+    // land built of mud is broken: channels wind through it and lagoons lie in it, most of all outside
+    lane = 1.0 - abs(terrain_fbm(p.tp_seed, x, y, 1.1 * p.tp_tile, 3, 67)) / 0.045;
+    pool = (terrain_fbm(p.tp_seed, x, y, 0.55 * p.tp_tile, 3, 68) - 0.13) / 0.08;
+    u -= (u + 0.03) * th_unit(max(lane, pool)) * th_unit(2.5 * sf.sf_mud) * th_unit(((0.42 - round) / 0.12) ?? 0.0);
+  }
+  d = u * TH_SHORE * p.tp_tile;
+  sf.sf_shore = d;
+  over = sf.sf_h - p.tp_sea;
+  if d <= 0.0 {
+    // the sea bed falls away, slowly over mud
+    sf.sf_h = p.tp_sea - 0.5 - min(200.0, (0.0 - d) * (0.03 - 0.024 * sf.sf_mud));
+    return;
+  }
+  low = 1.0 + min(7.0, d * 0.012 * (1.0 - 0.7 * sf.sf_mud));
+  up = th_unit((d / (p.tp_tile * (0.6 + 1.2 * sf.sf_mud))) ?? 1.0);
+  up = up * up * (3.0 - 2.0 * up);
+  up_to = low + max(0.0, over - low) * up;
+  // dunes stand behind the beach of low land, not everywhere, and never on mud
+  flat = 1.0 - th_unit(((up_to - 12.0) / 14.0) ?? 0.0);
+  some = th_unit(0.65 + 0.5 * (1.0 - th_unit(((sf.sf_blend - p.tp_sea) / 10.0) ?? 1.0)) + 2.0 * terrain_fbm(p.tp_seed, x, y, 4.0 * p.tp_tile, 2, 62));
+  belt = 24.0 * p.tp_dune * (1.0 + 0.6 * terrain_fbm(p.tp_seed, x, y, 1.2 * p.tp_tile, 2, 63));
+  sf.sf_dune = flat * some * (1.0 - th_unit(3.0 * sf.sf_mud)) * th_unit(((d - TH_BEACH) / (2.5 * p.tp_dune)) ?? 0.0) * th_unit(((TH_BEACH + belt - d) / (5.6 * p.tp_dune)) ?? 0.0);
+  sf.sf_h = p.tp_sea + up_to;
+  if sf.sf_dune > 0.0 {
+    // rows of them along the shore, broken here and there
+    row = 0.5 + 0.5 * cos(2.0 * PI * (((d - TH_BEACH) / (7.5 * p.tp_dune)) ?? 0.0) + 2.5 * terrain_fbm(p.tp_seed, x, y, 31.0 * p.tp_dune, 2, 64));
+    sf.sf_h += p.tp_dune * sf.sf_dune * (0.25 + 0.75 * row) * (0.75 + 0.5 * terrain_fbm(p.tp_seed, x, y, 14.0 * p.tp_dune, 2, 65));
+  }
 }
 
 // Smooth kernel blend of the overland cells around (x, y) + the boundary-line
@@ -440,6 +614,7 @@ pub struct TerrainSurf {
 //
 // Example: @HXT-002
 // Example: @HXT-008
+#long "one blend over the cells near a point: every sum it gathers is used by the next step"
 pub fn terrain_surface_at(t: Terrain, types: vector<TerrainType>, p: TerrainParams, x: float, y: float) -> TerrainSurf {
   nt = len(types);
   wm: vector<float> = [];
@@ -457,6 +632,9 @@ pub fn terrain_surface_at(t: Terrain, types: vector<TerrainType>, p: TerrainPara
   moisum = 0.0;
   watsum = 0.0;
   laksum = 0.0;
+  coasts = len(t.tr_coast) > 0;
+  coasum = 0.0;
+  mudsum = 0.0;
   for dr in 0..3 {
     r = ry0 + dr - 1;
     off = 0.5 * ((r & 1) as float);
@@ -476,6 +654,7 @@ pub fn terrain_surface_at(t: Terrain, types: vector<TerrainType>, p: TerrainPara
         hsum = hsum + w * (t.tr_h[i] ?? 0.0);
         relsum = relsum + w * (t.tr_relief[i] ?? 0.0);
         moisum = moisum + w * (t.tr_moist[i] ?? 0.5);
+        if coasts { coasum += w * (t.tr_coast[i] ?? 0.0); mudsum += w * (t.tr_mud[i] ?? 0.0); }
         mi = t.tr_mat[i] ?? 0;
         if mi < len(wm) {
           wm[mi] = (wm[mi] ?? 0.0) + w;
@@ -546,8 +725,10 @@ pub fn terrain_surface_at(t: Terrain, types: vector<TerrainType>, p: TerrainPara
   detail = terrain_detail_at(p, x, y);
   ridge = terrain_ridge_at(p, x, y);
   hf = hb + steep_eff * detail + rise_eff * (rel / 100.0) * ridge;
-  TerrainSurf { sf_h: hf, sf_blend: hb, sf_mat: m1, sf_mix: mt, sf_relief: rel,
-                sf_moist: moisum * iw, sf_watery: watsum * iw, sf_lakey: laksum * iw }
+  out = TerrainSurf { sf_h: hf, sf_blend: hb, sf_mat: m1, sf_mix: mt, sf_relief: rel,
+                sf_moist: moisum * iw, sf_watery: watsum * iw, sf_lakey: laksum * iw, sf_mud: th_ragged(p, mudsum * iw, x, y) };
+  if coasts { th_at_shore(p, out, coasum * iw, x, y); }
+  out
 }
 
 // Lightweight coarse-blend height only (for slopes along river courses).
@@ -586,7 +767,10 @@ pub fn terrain_blend_h(t: Terrain, p: TerrainParams, x: float, y: float) -> floa
 
 // The fractally jittered lake contour field (>= 0.5 = lake water).
 pub fn terrain_lake_field(p: TerrainParams, x: float, y: float, lakey: float) -> float {
-  lakey + 0.11 * terrain_fbm(p.tp_seed, x, y, 330.0, 4, 70)
+  // Bays and headlands: a lake of one cell would otherwise be round.  They fade out where no
+  // lake cell reaches, so no water lies there without a level.
+  bays = 0.55 * min(max(4.0 * lakey, 0.0), 1.0);
+  lakey + 0.11 * terrain_fbm(p.tp_seed, x, y, 330.0, 4, 70) + bays * terrain_fbm(p.tp_seed, x, y, 0.9 * p.tp_tile, 3, 71)
 }
 
 // Is (x, y) open water (sea by the fine height contour, or lake)?  PRE-carve —
@@ -681,11 +865,15 @@ pub struct TerrainRiver {
   rv_w:  vector<float>,    // water half-width test: dist < rv_w/2
   rv_d:  vector<float>,    // carve depth
   rv_vw: vector<float>,    // carve falloff width
+  rv_l:  vector<float>,    // how high its water stands: never higher than upstream
   rv_x0: float,   // bbox (+ tp_valley_max*4 = the influence apron)
   rv_y0: float,
   rv_x1: float,
   rv_y1: float,
 }
+
+// How wide the water is at point `k` of its course, metres.
+pub fn terrain_river_wide(rv: const TerrainRiver, k: integer) -> float { rv.rv_w[k] ?? 0.0 }
 
 fn th_cellhash(seed: integer, a1: integer, a2: integer, b1: integer, b2: integer, ch: integer) -> float {
   // the products in 64 bits on every build, as `th_hash` works its own out
@@ -801,7 +989,24 @@ fn th_shore_cross(t: Terrain, types: vector<TerrainType>, p: TerrainParams, dx0:
 // Per-vertex shaping: water width from accumulation; carve depth slope-shaped
 // (gorges steep, floodplains flat) + the ESTUARY bonus near sea level (the
 // carved mouth dips below the sea -> the sea floods inland, size-proportional).
-fn th_shape_river(t: Terrain, p: TerrainParams, vx: vector<float>, vy: vector<float>, vv: vector<float>) -> TerrainRiver {
+//
+// `tidal` says the last point is the sea's shore: there the flood pushes in and wears the mouth to a
+// funnel, longer and wider the more land the river drains, and hardly any where it comes down steeply.
+// Its size is that of Britain's firths: the Forth drains 1000 km2 and is 3 km wide, the Severn 11000 and 9.
+fn th_shape_river(t: Terrain, types: vector<TerrainType>, p: TerrainParams, vx: vector<float>, vy: vector<float>, vv: vector<float>, tidal: boolean) -> TerrainRiver {
+  back = [for _ in vx { 1.0e9 }];              // metres to the mouth
+  if tidal {
+    run = 0.0;
+    for k in rev(0..len(vx)) {
+      if k + 1 < len(vx) { run += sqrt((vx[k + 1]? - vx[k]?) * (vx[k + 1]? - vx[k]?) + (vy[k + 1]? - vy[k]?) * (vy[k + 1]? - vy[k]?)) ?? 0.0; }
+      back[k] = run;
+    }
+  }
+  widest = p.tp_valley_max;
+  mouth = 90.0 * (sqrt(0.8660254 * (vv[len(vv) - 1] ?? 1.0) * p.tp_tile * p.tp_tile / 1000000.0) ?? 0.0);  // metres, at the sea
+  if th_mud_near(t, p, vx[len(vx) - 1] ?? 0.0, vy[len(vy) - 1] ?? 0.0) > 0.0 { mouth *= 0.2; }   // a delta has little tide
+  ll: vector<float> = [];
+  level = 1.0e18;
   ww: vector<float> = [];
   dd: vector<float> = [];
   vw: vector<float> = [];
@@ -835,16 +1040,27 @@ fn th_shape_river(t: Terrain, p: TerrainParams, vx: vector<float>, vy: vector<fl
     fall = (max(h0, 0.0) / 14.0) ?? 0.0;
     base = 3.0 + 1.7 * skv;
     dep = base * (0.45 + 0.55 * fs) + base * 0.90 * exp(0.0 - fall);
-    dd += [min(p.tp_carve_max, dep)];
-    vw += [min(p.tp_valley_max, (24.0 + 11.0 * skv) * (1.6 - 0.6 * fs))];
-    ww += [min(26.0, 2.2 + 1.35 * skv)];
+    // how steeply the land comes down, whatever the sea bed does
+    fx = max(p.tp_sea, terrain_blend_h(t, p, kx + 300.0, ky)) - max(p.tp_sea, terrain_blend_h(t, p, kx - 300.0, ky));
+    fy = max(p.tp_sea, terrain_blend_h(t, p, kx, ky + 300.0)) - max(p.tp_sea, terrain_blend_h(t, p, kx, ky - 300.0));
+    flood = if (back[k] ?? 1.0e9) > 20.0 * p.tp_tile { 0.0 } else { (1.0 - 0.8 * min(1.0, ((abs(fx) + abs(fy)) / 30.0) ?? 0.0)) * exp(0.0 - ((back[k] ?? 1.0e9) / (2.2 * mouth) ?? 1.0e9)) };
+    dd += [min(p.tp_carve_max, dep) + flood * (5.0 + 0.5 * skv)];
+    wide = min(p.tp_valley_max, (24.0 + 11.0 * skv) * (1.6 - 0.6 * fs)) + flood * min(400.0, 60.0 + 20.0 * skv);
+    vw += [wide];
+    widest = max(widest, wide + 0.125 * mouth * flood);
+    // nearly as much wider as there is more water: a brook stays one, and a river many have joined is great
+    ww += [max(p.tp_river_least, pow(kv, 0.8) ?? 0.0) + mouth * flood];
+    level = min(level, terrain_surface_at(t, types, p, kx, ky).sf_h - dd[k]?);
+    // the tide's own water, level with the sea, thins out up the river
+    if flood > 0.05 { level = min(level, p.tp_sea - 1.0 + max(0.0, level - p.tp_sea + 1.0) * th_unit(((0.3 - flood) / 0.25) ?? 0.0)); }
+    ll += [level];
     x0 = min(x0, kx);
     y0 = min(y0, ky);
     x1 = max(x1, kx);
     y1 = max(y1, ky);
   }
-  ap = p.tp_valley_max * 4.0;
-  TerrainRiver { rv_x: vx, rv_y: vy, rv_w: ww, rv_d: dd, rv_vw: vw,
+  ap = widest * 4.0;
+  TerrainRiver { rv_x: vx, rv_y: vy, rv_w: ww, rv_d: dd, rv_vw: vw, rv_l: ll,
                  rv_x0: x0 - ap, rv_y0: y0 - ap, rv_x1: x1 + ap, rv_y1: y1 + ap }
 }
 
@@ -853,6 +1069,7 @@ fn th_shape_river(t: Terrain, p: TerrainParams, vx: vector<float>, vy: vector<fl
 // depth/valley-width per vertex (slope-shaped + the estuary depth bonus).
 //
 // Example: @HXT-002
+#long "one course from head to mouth, shaped in numbered steps that each rework the last one's points"
 pub fn terrain_rivers(t: Terrain, types: vector<TerrainType>, p: TerrainParams) -> vector<TerrainRiver> {
   nx = t.tr_nx;
   ny = t.tr_ny;
@@ -878,6 +1095,8 @@ pub fn terrain_rivers(t: Terrain, types: vector<TerrainType>, p: TerrainParams) 
       }
     }
   }
+  // a course goes on until it joins one already drawn: many streams share a great river
+  drawn = [for _ in 0..n { false }];
   for hr in 0..ny {
     for hc in 0..nx {
       hi = hr * nx + hc;
@@ -888,10 +1107,14 @@ pub fn terrain_rivers(t: Terrain, types: vector<TerrainType>, p: TerrainParams) 
         wc = hc;
         wr = hr;
         walking = true;
+        joins = false;
+#ends "every step follows the water to another cell, and water never comes back to one"
         while walking {
           cells_c += [wc];
           cells_r += [wr];
-          bi = t.tr_flow[wr * nx + wc] ?? -1;
+          joins = drawn[wr * nx + wc] ?? true;
+          bi = if joins { -1 } else { t.tr_flow[wr * nx + wc] ?? -1 };
+          drawn[wr * nx + wc] = true;
           if bi < 0 {
             walking = false;        // lake/pit mouth
           } else {
@@ -910,7 +1133,8 @@ pub fn terrain_rivers(t: Terrain, types: vector<TerrainType>, p: TerrainParams) 
             }
           }
         }
-        if len(cells_c) >= 3 {
+        th_out_to_sea(t, cells_c, cells_r);
+        if len(cells_c) >= 3 || joins {
           // 2) anchor polyline: control pt -> edge crossing -> control pt ...
           axs: vector<float> = [];
           ays: vector<float> = [];
@@ -924,12 +1148,14 @@ pub fn terrain_rivers(t: Terrain, types: vector<TerrainType>, p: TerrainParams) 
               (ex, ey) = terrain_edge_cross(p, pc, pr, kc, kr);
               axs += [ex];
               ays += [ey];
-              avs += [t.tr_acc[pr * nx + pc] ?? 1.0];
+              avs += [if k > 1 && (t.tr_flow[pr * nx + pc] ?? -1) < 0 { avs[len(avs) - 1] ?? 1.0 } else { t.tr_acc[pr * nx + pc] ?? 1.0 }];
             }
             (px2, py2) = terrain_control_pt(p, kc, kr);
             axs += [px2];
             ays += [py2];
-            avs += [t.tr_acc[kr * nx + kc] ?? 1.0];
+            // the sea counts the water of all that end in it: this one brings its own
+            own = avs[len(avs) - 1] ?? 1.0;
+            avs += [if k > 0 && (t.tr_flow[kr * nx + kc] ?? -1) < 0 { own } else { max(t.tr_acc[kr * nx + kc] ?? 1.0, own) }];
           }
           // 3) fractal displacement over the anchors
           fdx: vector<float> = [];
@@ -994,7 +1220,7 @@ pub fn terrain_rivers(t: Terrain, types: vector<TerrainType>, p: TerrainParams) 
                 py3 += [qy2];
                 pv3 += [kv];
                 if len(px3) >= 3 {
-                  out += [th_shape_river(t, p, px3, py3, pv3)];
+                  out += [th_shape_river(t, types, p, px3, py3, pv3, len(t.tr_coast) > 0 && terrain_surface_at(t, types, p, kx, ky).sf_h <= p.tp_sea)];
                 }
                 px3 = [];
                 py3 = [];
@@ -1003,11 +1229,65 @@ pub fn terrain_rivers(t: Terrain, types: vector<TerrainType>, p: TerrainParams) 
             }
           }
           if len(px3) >= 3 {
-            out += [th_shape_river(t, p, px3, py3, pv3)];
+            out += [th_shape_river(t, types, p, px3, py3, pv3, false)];
           }
         }
       }
     }
+  }
+  out
+}
+
+// A river whose mud filled in the sea it ran to goes on over it, to where there is sea.
+fn th_out_to_sea(t: const Terrain, cs: vector<integer>, rs: vector<integer>) {
+  if len(t.tr_coast) == 0 { return; }
+  for _ in 0..4 {
+    here = terrain_idx(t, cs[len(cs) - 1]?, rs[len(rs) - 1]?);
+    // land it still runs over, or the sea itself
+    if (t.tr_flow[here] ?? -1) >= 0 || (t.tr_coast[here] ?? 0.0) < 0.0 - 0.1 { return; }
+    best = -1;
+    low = 1.0e9;
+    for j in th_beside(t.tr_nx, t.tr_ny, here) {
+      jc = (j % t.tr_nx) ?? 0;
+      jr = ((j - jc) / t.tr_nx) ?? 0;
+      been = false;
+      for k in 0..len(cs) { if cs[k] == jc && rs[k] == jr { been = true; } }
+      if !been && (t.tr_flow[j] ?? -1) < 0 && (t.tr_coast[j] ?? 0.0) < low { low = t.tr_coast[j] ?? 0.0; best = j; }
+    }
+    if best < 0 { return; }
+    c = (best % t.tr_nx) ?? 0;
+    cs += [c];
+    rs += [((best - c) / t.tr_nx) ?? 0];
+  }
+}
+
+// What a box needs of `rivers`: of each river that comes near it, the stretch that does.
+// `terrain_sample` answers the same with these for every point in the box, and sooner: a river is
+// whole from its head to its mouth, and on a large map that is long.  Only `ts_rdist` may be larger
+// past the distance it is exact to.
+//
+// Example: @HXT-015
+pub fn terrain_rivers_near(rivers: const vector<TerrainRiver>, p: TerrainParams, x0: float, y0: float,
+                           x1: float, y1: float) -> vector<TerrainRiver> {
+  out: vector<TerrainRiver> = [];
+  for rv in rivers {
+    if rv.rv_x1 < x0 || rv.rv_x0 > x1 || rv.rv_y1 < y0 || rv.rv_y0 > y1 { continue; }
+    ap = 4.0 * max(p.tp_valley_max, max_of(rv.rv_vw) ?? 0.0) + 0.5 * (max_of(rv.rv_w) ?? 0.0);
+    first = -1;
+    last = -1;
+    for k in 0..len(rv.rv_x) - 1 {
+      ax = rv.rv_x[k] ?? 0.0;
+      ay = rv.rv_y[k] ?? 0.0;
+      bx = rv.rv_x[k + 1] ?? 0.0;
+      by = rv.rv_y[k + 1] ?? 0.0;
+      if max(ax, bx) < x0 - ap || min(ax, bx) > x1 + ap || max(ay, by) < y0 - ap || min(ay, by) > y1 + ap { continue; }
+      if first < 0 { first = k; }
+      last = k + 1;
+    }
+    if first < 0 { continue; }
+    out += [TerrainRiver { rv_x: rv.rv_x[first..last + 1], rv_y: rv.rv_y[first..last + 1], rv_w: rv.rv_w[first..last + 1],
+                           rv_d: rv.rv_d[first..last + 1], rv_vw: rv.rv_vw[first..last + 1], rv_l: rv.rv_l[first..last + 1],
+                           rv_x0: rv.rv_x0, rv_y0: rv.rv_y0, rv_x1: rv.rv_x1, rv_y1: rv.rv_y1 }];
   }
   out
 }
@@ -1027,6 +1307,9 @@ pub struct TerrainSample {
   //
   // Example: @HXT-009
   pub ts_rdist: float,
+  pub ts_shore: float = 1.0e9,   // as `terrain_surface_at` answers them: metres inland of the coast, ...
+  pub ts_dune:  float = 0.0,     // ... how much of a dune, and how much of it mud a river brought
+  pub ts_mud:   float = 0.0,
 }
 
 // The full sample: surface + ADDITIVE valley carving from every course near
@@ -1039,12 +1322,16 @@ pub fn terrain_sample(t: Terrain, types: vector<TerrainType>, p: TerrainParams, 
   carve = 0.0;
   gdist = 1.0e9;
   gw = 0.0;
+  bed = 1.0e18;                                // the water of the nearest rivers, and how much it decides here
+  bedw = 0.0;
   for ri in 0..len(rivers) {
     rv = rivers[ri];
     if rv != null && x >= rv.rv_x0 && x <= rv.rv_x1 && y >= rv.rv_y0 && y <= rv.rv_y1 {
       cd = 1.0e9;
       cdep = 0.0;
       cvw = p.tp_valley_w;
+      cw = 0.0;
+      cl = 0.0;
       for k in 0..len(rv.rv_x) - 1 {
         ax = rv.rv_x[k] ?? 0.0;
         ay = rv.rv_y[k] ?? 0.0;
@@ -1062,12 +1349,20 @@ pub fn terrain_sample(t: Terrain, types: vector<TerrainType>, p: TerrainParams, 
             cd = d;
             cdep = (rv.rv_d[k] ?? 0.0) * (1.0 - tt) + (rv.rv_d[k + 1] ?? 0.0) * tt;
             cvw = (rv.rv_vw[k] ?? p.tp_valley_w) * (1.0 - tt) + (rv.rv_vw[k + 1] ?? p.tp_valley_w) * tt;
+            cw = (rv.rv_w[k] ?? 0.0) * (1.0 - tt) + (rv.rv_w[k + 1] ?? 0.0) * tt;
+            cl = (rv.rv_l[k] ?? 0.0) * (1.0 - tt) + (rv.rv_l[k + 1] ?? 0.0) * tt;
             if d < gdist {
               gdist = d;
-              gw = (rv.rv_w[k] ?? 0.0) * (1.0 - tt) + (rv.rv_w[k + 1] ?? 0.0) * tt;
+              gw = cw;
             }
           }
         }
+      }
+      // the valley begins where the water ends
+      cd = max(0.0, cd - 0.5 * cw);
+      if cd < 0.5 * cvw {
+        near = 1.0 - ((cd / (0.5 * cvw)) ?? 0.0);
+        if near > bedw || (near == bedw && cl < bed) { bed = cl; bedw = near; }
       }
       if cd < cvw * 4.0 {
         carve = carve + cdep * exp(0.0 - ((cd / cvw) ?? 0.0)) * (1.0 - ((cd / (4.0 * cvw)) ?? 0.0));
@@ -1075,6 +1370,8 @@ pub fn terrain_sample(t: Terrain, types: vector<TerrainType>, p: TerrainParams, 
     }
   }
   h = sf.sf_h - min(carve, p.tp_carve_max * 1.25);
+  // water lies level from bank to bank, and its banks come down to it
+  if bedw > 0.0 && sf.sf_h > p.tp_sea { h += (bed - h) * bedw * bedw * (3.0 - 2.0 * bedw); }
   water = 0;
   if h <= p.tp_sea {
     water = 2;     // sea — including the flooded estuary
@@ -1087,5 +1384,2353 @@ pub fn terrain_sample(t: Terrain, types: vector<TerrainType>, p: TerrainParams, 
       }
     }
   }
-  TerrainSample { ts_h: h, ts_mat: sf.sf_mat, ts_water: water, ts_rdist: gdist }
+  TerrainSample { ts_h: h, ts_mat: sf.sf_mat, ts_water: water, ts_rdist: gdist,
+                  ts_shore: sf.sf_shore, ts_dune: sf.sf_dune, ts_mud: sf.sf_mud }
+}
+
+// ── A whole world from a seed ──────────────────────────────────────────────
+//
+// `terrain_world` makes the overland map itself, as one or more CONTINENTS, with sea between two
+// of them unless the plan JOINS them.  WATER COMES FIRST and mountains last:
+//
+//   parts    each cell goes to the nearest continent, over a border that wanders
+//   land     a field over each continent, ranked: the lowest share of it is sea.  Where two are
+//            joined there is a way by land from one to the other
+//   ways     every cell of land is given a direction for its water, that knows of no mountain
+//   circles  the water is followed.  Where it meets itself again it is sent towards a random point
+//            further away, until it runs into water that is not its own
+//   push     how hard the ground was pushed up: hardest where continents clash, less along old
+//            ranges since worn down, a little everywhere
+//   heights  a cell stands over the one its water runs to, by its push, and by less where much
+//            water passes.  So ranges stand on the divides, and water runs along them too, and
+//            out through gaps.  A cell far over a lower neighbour drains there instead
+//   touch    the program may change a cell's height
+//   water    `terrain_hydrology`, by those ways as far as they still run down
+//   lakes    where rivers combine among hills; most small, a few long and large
+//   inland   low land behind a great river's mouth that storms and the tide broke into
+//   coast    `terrain_coast`: smooth shores, and land built out of mud where great rivers end
+//   ground   the program says what each cell is
+//   relief   `terrain_relief_pass`
+//
+// WHAT IS NUMBERS AND WHAT IS A ROUTINE.  Which continents there are and how they join is a
+// `TerrainPlan` of plain records, that a program can keep in a file.  Each continent has a KIND, a number that means
+// something to the program only: temperate, all ice, islands.  `TerrainRules` holds the routines
+// a program may replace, once for the whole world; each is told the kind it is asked about, and
+// each has a default.  Take `terrain_rules()` and set the ones you care about.  A routine may be
+// a closure over the program's own tables.  It must answer from what it is given and nothing
+// that changes, or the same seed no longer gives the same world.
+
+// How one continent differs from the next.  Heights are metres over the sea, lengths metres.
+pub struct TerrainShape {
+  pub sh_sea:       float,    // share of its part of the map that is sea, 0..1
+  pub sh_deep:      float,    // the deepest sea
+  pub sh_wide:      float,    // how broad the lumps are its land and sea come in
+  pub sh_top:       float,    // about how high ground stands that was pushed with all strength
+  pub sh_low:       float,    // how hard all of it was pushed, 0..1
+  pub sh_old:       float,    // how much is left of its old ranges, 0..1 of `sh_top`
+  pub sh_old_apart: float,    // and how far apart those lie
+  pub sh_rough:     float,    // how unevenly rock comes up from cell to cell, 0..1
+  pub sh_gather:    float,    // how much deeper a great stream cuts than a small one
+  pub sh_steep:     float,    // metres a cell may stand over a lower neighbour before its water goes there: this many where
+                              // the ground was pushed with all strength, a fifth of it on a plain
+  pub sh_fold:       float,    // metres a cell lies under or over its neighbours to be a valley or a ridge
+  pub sh_lakes:     float = 0.35, // of the places among hills and mountains where rivers combine, how many hold a lake
+  pub sh_inland:    float = 100000.0, // km2 a river drains before its silt makes land an inland sea can break into: the Rhine
+                                      // drains 185000, so a small world has none
+  pub sh_moors:     float = 0.5,  // and of those on flat land, where a lake would drain, how many are a moor
+}
+
+// Where a cell lies among its neighbours: `ce_place`.
+pub TERRAIN_SLOPE  = 0;
+pub TERRAIN_VALLEY = 1;        // lower than both cells on some line through it
+pub TERRAIN_RIDGE  = 2;        // higher than both, and not a valley on another line
+
+// What a program is told of a cell.
+pub struct TerrainCell {
+  pub ce_seed:  integer,       // its continent's
+  pub ce_part:  integer,       // its continent, as an index into the list the world was made from
+  pub ce_kind:  integer,       // and that continent's `co_kind`
+  pub ce_c:     integer,
+  pub ce_r:     integer,
+  pub ce_x:     float,         // its centre, metres (`terrain_center`)
+  pub ce_y:     float,
+  pub ce_h:     float,         // its height now, metres over the sea
+  pub ce_acc:   float,         // how many cells drain through it, itself included
+  pub ce_place: integer,       // TERRAIN_SLOPE, TERRAIN_VALLEY or TERRAIN_RIDGE
+  pub ce_drop:  float,         // the greatest difference in height with a neighbour
+  pub ce_other: integer,       // the kind of the continent joined to its own nearby; its own kind when there is none
+  pub ce_mix:   float,         // how much of that other one is here: 0.5 on the border, 0 away from it
+  pub ce_shore: integer,       // cells to the nearest sea, 0 in it; TERRAIN_NO_SEA on a map without
+  pub ce_moor:  boolean = false, // flat ground where rivers combine, too wet to dry and too well drained for a lake
+}
+
+pub TERRAIN_NO_SEA = 1000000;
+
+// The routines a program may put in place of the library's own.  The first integer of the ones
+// that are not given a cell is the continent's kind.
+pub struct TerrainRules {
+  // A continent's numbers: kind, seed, and how many metres across its part of the map is.
+  pub ru_shape:  fn(integer, integer, float) -> TerrainShape,
+  // Where there is land rather than sea: kind, numbers, seed, and a point in metres.  Only the
+  // order of the answers counts.
+  pub ru_lift:   fn(integer, const TerrainShape, integer, float, float) -> float,
+  // How hard the ground was pushed up, 0..1: the same, and how hard continents that clash push there.
+  pub ru_push:   fn(integer, const TerrainShape, integer, float, float, float) -> float,
+  // A cell's height, before water fills what is hollow: an ice sheet, a crater, a level place
+  // to build on.
+  pub ru_touch:  fn(const TerrainCell) -> float,
+  // What a cell is, as an index into the program's types.  Asked after water has run, for every
+  // cell that is not a lake.
+  pub ru_ground: fn(const TerrainCell) -> integer,
+  // And what a lake is on a continent of this kind, an index too: water, or the ice over it.
+  pub ru_lake:   fn(integer) -> integer,
+}
+
+// One continent of a world.
+pub struct TerrainContinent {
+  pub co_name:  text,
+  pub co_kind:  integer,       // what the program calls this sort of land; the library's routines treat all alike
+  pub co_x:     float,         // its middle, as a share of the map's width and height, 0..1
+  pub co_y:     float,
+  pub co_size:  float,         // how far it reaches beside the others: 2 takes ground from a 1
+  pub co_shore: float,         // how strongly its land draws together round its middle; 0 lets it run off the map
+}
+
+// How two continents meet by land.  Two that are not joined always have sea between them.
+pub struct TerrainJoin {
+  pub jo_a:    integer,        // the two, as indexes into `pl_continents`
+  pub jo_b:    integer,
+  pub jo_land: float,          // how much of their border is land: 1 all of it, little a neck of land
+  pub jo_rise: float,          // how hard they pushed into one another, 0..1: 0 they run on level, 1
+                               // mountains as high as theirs come stand along the border
+  pub jo_wide: float,          // metres from the border over which one becomes the other, and mountains end
+  pub jo_field: float = 0.0,   // metres into `jo_b` that were pushed up as hard as the border, for a long
+                               // time: a field of mountains where it is many times `jo_wide`
+}
+
+// The continents of a world and how they join.
+pub struct TerrainPlan {
+  pub pl_continents: vector<TerrainContinent>,
+  pub pl_joins:      vector<TerrainJoin>,
+}
+
+// What there is to know of a continent before anybody lands on it.
+pub struct TerrainLand {
+  pub la_name:    text,
+  pub la_kind:    integer,
+  pub la_seed:    integer,
+  pub la_shape:   TerrainShape,
+  pub la_cells:   integer,           // of land
+  pub la_x:       float,             // the middle of its land, metres
+  pub la_y:       float,
+  pub la_top:     float,             // its highest cell, metres over the sea, and where that is
+  pub la_top_c:   integer,
+  pub la_top_r:   integer,
+  pub la_grounds: vector<integer>,   // cells of each of the program's types, sea and lakes too
+}
+
+// A world: the map every other routine here reads, whose each cell is, and its continents.
+pub struct TerrainWorld {
+  pub tw_map:   Terrain,
+  pub tw_part:  vector<integer>,     // per cell, its continent; the sea round one is its too
+  pub tw_lands: vector<TerrainLand>, // as many as the plan has continents, in that order
+}
+
+// A number for this seed between `least` and `most`, the same every time; `ch` tells one draw
+// from another.
+pub fn terrain_draw(seed: integer, ch: integer, least: float, most: float) -> float {
+  least + (most - least) * terrain_hash01(seed, 9173, ch, 97)
+}
+
+// The library's own numbers: no two continents alike.
+//
+// Example: @HXT-011
+pub fn terrain_shape(seed: integer, across: float) -> TerrainShape {
+  TerrainShape { sh_sea: terrain_draw(seed, 1, 0.15, 0.55), sh_deep: 200.0,
+    sh_wide: across * terrain_draw(seed, 4, 0.22, 0.5),
+    sh_top: terrain_draw(seed, 3, 2600.0, 4800.0), sh_low: 0.03,
+    sh_old: terrain_draw(seed, 2, 0.15, 0.55), sh_old_apart: across * terrain_draw(seed, 5, 0.6, 1.2),
+    sh_rough: 0.35, sh_gather: 0.4, sh_steep: 500.0, sh_fold: 150.0 }
+}
+
+fn th_shape(_kind: integer, seed: integer, across: float) -> TerrainShape { terrain_shape(seed, across) }
+
+// Where there is land when a program does not say: noise in lumps `sh_wide` broad.
+pub fn terrain_lift(_kind: integer, s: const TerrainShape, seed: integer, x: float, y: float) -> float {
+  terrain_fbm(seed, x, y, s.sh_wide, 4, 11)
+}
+
+// How hard the ground was pushed when a program does not say: by a clash as hard as that is, and
+// along old ranges.  Those follow winding lines `sh_old_apart` from one another, and stretches of
+// them are worn away.
+//
+// Example: @HXT-017
+pub fn terrain_push(_kind: integer, s: const TerrainShape, seed: integer, x: float, y: float, clash: float) -> float {
+  off = (terrain_fbm(seed, x, y, s.sh_old_apart, 2, 21) / 0.2) ?? 0.0;
+  left = th_unit(0.6 + 0.9 * terrain_fbm(seed, x, y, s.sh_old_apart * 0.7, 2, 22));
+  max(max(clash, s.sh_low), s.sh_old * left * exp(0.0 - off * off))
+}
+
+fn th_untouched(c: const TerrainCell) -> float { c.ce_h }
+
+fn th_lake(_kind: integer) -> integer { 1 }
+
+// The row of `terrain_world_types()` a cell is, by its height alone.
+pub fn terrain_ground(c: const TerrainCell) -> integer {
+  if c.ce_moor && c.ce_h > 0.0 { 5 } else if c.ce_h <= 0.0 { 0 } else if c.ce_h < 120.0 { 2 } else if c.ce_h < 700.0 { 3 } else { 4 }
+}
+
+// The library's own routines; `ru_ground` and `ru_lake` answer the rows of `terrain_world_types()`.
+//
+// Example: @HXT-012
+pub fn terrain_rules() -> TerrainRules {
+  TerrainRules { ru_shape: th_shape, ru_lift: terrain_lift, ru_push: terrain_push,
+                 ru_touch: th_untouched, ru_ground: terrain_ground, ru_lake: th_lake }
+}
+
+// A continent round a point of the map (shares of its width and height), with sea about it where
+// nothing is joined to it.
+//
+// Example: @HXT-013
+pub fn terrain_continent(name: text, kind: integer, x: float, y: float, size: float) -> TerrainContinent {
+  TerrainContinent { co_name: name, co_kind: kind, co_x: x, co_y: y, co_size: size, co_shore: 1.0 }
+}
+
+// One land over the whole map, of kind 0, running off its rim.
+//
+// Example: @HXT-011
+pub fn terrain_mainland() -> TerrainPlan {
+  TerrainPlan { pl_joins: [], pl_continents: [TerrainContinent { co_name: "", co_kind: 0, co_x: 0.5, co_y: 0.5, co_size: 1.0, co_shore: 0.0 }] }
+}
+
+// Sea, lake, plain, hill and mountain, with a rise made for cells that differ by hundreds of
+// metres.  Pair them with `terrain_world_params`.
+pub fn terrain_world_types() -> vector<TerrainType> {
+  [TerrainType { tt_key: "sea",      tt_rise: 0.0,  tt_steep: 1.0,  tt_wet: true },
+   TerrainType { tt_key: "lake",     tt_rise: 0.0,  tt_steep: 1.0,  tt_wet: true },
+   TerrainType { tt_key: "plain",    tt_rise: 6.0,  tt_steep: 2.5,  tt_wet: false },
+   TerrainType { tt_key: "hill",     tt_rise: 8.0,  tt_steep: 14.0, tt_wet: false },
+   TerrainType { tt_key: "mountain", tt_rise: 44.0, tt_steep: 60.0, tt_wet: false },
+   TerrainType { tt_key: "moor",     tt_rise: 2.0,  tt_steep: 2.0,  tt_wet: false }]
+}
+
+// `terrain_params` for a world whose cells differ by hundreds of metres.  There nearly every
+// neighbour is steep, and adding for each of them would double the mountains.
+pub fn terrain_world_params(seed: integer, tile: float) -> TerrainParams {
+  p = terrain_params(seed, tile);
+  p.tp_nb_boost = 0.0;
+  p
+}
+
+// `v` held between 0 and 1.
+fn th_unit(v: float) -> float { max(0.0, min(1.0, v)) }
+
+// The cells beside cell `i` that are on the map.
+fn th_beside(nx: integer, ny: integer, i: integer) -> vector<integer> {
+  c = (i % nx) ?? 0;
+  r = ((i - c) / nx) ?? 0;
+  out: vector<integer> = [];
+  for d in 0..6 {
+    (nc, nr) = hex_neighbor(c, r, d);
+    if nc >= 0 && nc < nx && nr >= 0 && nr < ny { out += [nr * nx + nc]; }
+  }
+  out
+}
+
+// Per cell, the steps to the nearest one of `from`; TERRAIN_NO_SEA when there is none.
+fn th_steps(from: const vector<boolean>, nx: integer, ny: integer) -> vector<integer> {
+  out = [for f in from { if f { 0 } else { TERRAIN_NO_SEA } }];
+  now = [for i in 0..len(from) if from[i] ?? false { i }];
+  for far in 1..=len(from) {
+    if len(now) == 0 { break; }
+    next: vector<integer> = [];
+    for i in now { for j in th_beside(nx, ny, i) {
+      if (out[j] ?? 0) == TERRAIN_NO_SEA { out[j] = far; next += [j]; }
+    } }
+    now = next;
+  }
+  out
+}
+
+// Whose each cell is: the continent whose middle is nearest for its size, over a wandering border.
+fn th_parts(t: const Terrain, p: TerrainParams, lands: const vector<TerrainContinent>) -> vector<integer> {
+  wide = p.tp_tile * (t.tr_nx as float);
+  (_, tall) = terrain_center(p, 0, t.tr_ny);
+  out: vector<integer> = [];
+  for r in 0..t.tr_ny { for c in 0..t.tr_nx {
+    (x, y) = terrain_center(p, c, r);
+    x += 0.08 * wide * terrain_fbm(p.tp_seed, x, y, wide * 0.25, 3, 15);
+    y += 0.08 * wide * terrain_fbm(p.tp_seed, x, y, wide * 0.25, 3, 16);
+    best = 0;
+    near = 1.0e18;
+    for k in 0..len(lands) {
+      l = &lands[k];
+      d = ((sqrt((x - l.co_x * wide) * (x - l.co_x * wide) + (y - l.co_y * tall) * (y - l.co_y * tall)) ?? 0.0)
+           / max(0.001, l.co_size)) ?? 0.0;
+      if d < near { near = d; best = k; }
+    }
+    out += [best];
+  } }
+  out
+}
+
+// The continent joined to a cell's own that is felt there: which, how much (1 on the border, 0
+// where it ends), how hard the two pushed, and how narrow their join is, 0..1.
+struct ThNear { ne_part: integer, ne_much: float, ne_rise: float, ne_neck: float }
+
+// The borders of a world.
+struct ThBorders {
+  bo_shut: vector<boolean>,          // a cell that is sea whatever its lift says
+  bo_open: vector<boolean>,          // a cell on a border that is land
+  bo_near: vector<vector<ThNear>>,   // per cell, what is joined to its continent nearby
+}
+
+fn th_borders(t: const Terrain, p: TerrainParams, plan: const TerrainPlan, part: const vector<integer>) -> ThBorders {
+  n = t.tr_nx * t.tr_ny;
+  b = ThBorders { bo_shut: [for _ in 0..n { false }], bo_open: [for _ in 0..n { false }], bo_near: [] };
+  for _ in 0..n { b.bo_near += [[]]; }
+  // a cell beside another continent is shut unless every such pair is joined, and open there
+  meets = [for _ in 0..n { 0 }];
+  for i in 0..n {
+    beside = th_beside(t.tr_nx, t.tr_ny, i);
+    k = part[i] ?? 0;
+    b.bo_shut[i] = len(beside) < 6 && plan.pl_continents[k]!.co_shore > 0.0;
+    seen: vector<integer> = [];
+    for j in beside {
+      q = part[j] ?? k;
+      if q != k && !seen.contains(q) { seen += [q]; }
+    }
+    meets[i] = len(seen);
+  }
+  for join in plan.pl_joins {
+    seam = [for i in 0..n if th_meets(t, part, i, join.jo_a, join.jo_b) { i }];
+    if len(seam) == 0 || join.jo_land <= 0.0 { continue; }
+    loud: vector<float> = [];
+    for i in seam {
+      c = (i % t.tr_nx) ?? 0;
+      (x, y) = terrain_center(p, c, ((i - c) / t.tr_nx) ?? 0);
+      loud += [0.0 - terrain_fbm(p.tp_seed, x, y, p.tp_tile * 12.0, 2, 18)];
+    }
+    order = th_ranked(loud);
+    many = max(1, round(th_unit(join.jo_land) * (len(seam) as float)) as integer);
+    open = [for _ in 0..n { false }];
+    for k in 0..min(many, len(seam)) { open[seam[order[k] ?? 0] ?? 0] = true; }
+    first = seam[order[0] ?? 0] ?? 0;            // and across from the first, so there is a way over
+    for j in th_beside(t.tr_nx, t.tr_ny, first) { if part[j] != part[first] && seam.contains(j) { open[j] = true; } }
+    for i in seam { if open[i] ?? false { meets[i] = (meets[i] ?? 0) - 1; } }
+    far = th_steps(open, t.tr_nx, t.tr_ny);
+    reach = max(1.0, (join.jo_wide / p.tp_tile) ?? 1.0);
+    for i in 0..n {
+      if open[i] ?? false { b.bo_open[i] = true; }
+      k = part[i] ?? 0;
+      if k != join.jo_a && k != join.jo_b { continue; }
+      u = th_unit(1.0 - (((far[i] ?? 0) as float) / reach) ?? 0.0);
+      if u > 0.0 {
+        b.bo_near[i] += [ThNear { ne_part: if k == join.jo_a { join.jo_b } else { join.jo_a },
+                                  ne_much: u * u * (3.0 - 2.0 * u), ne_rise: th_unit(join.jo_rise),
+                                  ne_neck: 1.0 - th_unit(join.jo_land) }];
+      }
+    }
+  }
+  for i in 0..n {
+    if (meets[i] ?? 0) > 0 { b.bo_shut[i] = true; }
+    if b.bo_shut[i] ?? false { b.bo_open[i] = false; }
+  }
+  b
+}
+
+// Whether cell `i` is of one of two continents and beside the other.
+fn th_meets(t: const Terrain, part: const vector<integer>, i: integer, a: integer, b: integer) -> boolean {
+  k = part[i] ?? -1;
+  if k != a && k != b { return false; }
+  other = if k == a { b } else { a };
+  for j in th_beside(t.tr_nx, t.tr_ny, i) { if part[j] == other { return true; } }
+  false
+}
+
+// What a cell is when its own continent says `own` and the ones joined to it nearby say `others`:
+// the same on both sides of a border, halfway between them, and its own away from it.
+fn th_blend(own: float, near: const vector<ThNear>, others: const vector<float>) -> float {
+  sum = own;
+  weight = 1.0;
+  for k in 0..len(near) {
+    u = near[k]!.ne_much;
+    v = others[k] ?? own;
+    sum += u * v;
+    weight += u;
+  }
+  (sum / weight) ?? own
+}
+
+// `x` read off a line that climbs: `xs` and `ys` both from low to high, level past its ends.
+fn th_along(xs: const vector<float>, ys: const vector<float>, x: float) -> float {
+  n = len(xs);
+  if n == 0 { return 0.0; }
+  lo = 0;
+  hi = n;
+  for _ in 0..64 {
+    if lo >= hi { break; }
+    mid = ((lo + hi) / 2) ?? 0;
+    if (xs[mid] ?? 0.0) < x { lo = mid + 1; } else { hi = mid; }
+  }
+  if lo == 0 { return ys[0] ?? 0.0; }
+  if lo == n { return ys[n - 1] ?? 0.0; }
+  a = xs[lo - 1] ?? 0.0;
+  part_way = ((x - a) / ((xs[lo] ?? 0.0) - a)) ?? 0.0;
+  (ys[lo - 1] ?? 0.0) + part_way * ((ys[lo] ?? 0.0) - (ys[lo - 1] ?? 0.0))
+}
+
+// `v` from low to high.
+fn th_sorted(v: const vector<float>) -> vector<float> { [for i in th_ranked(v) { v[i] ?? 0.0 }] }
+
+// One continent while it is made.
+struct ThPart {
+  pa_whose: ThWhose,
+  pa_shape: TerrainShape,
+  pa_shore: float,
+  pa_cells: vector<integer>,
+  pa_room:  integer,          // the most steps any of its cells is from forced sea
+  pa_field: vector<float>,    // what its lift answers over its cells, from low to high
+  pa_rank:  vector<float>,    // and the rank of each of those, 0..1
+  pa_from:  vector<float>,    // a climbing line: these ...
+  pa_to:    vector<float>,    // ... to its heights
+}
+
+// How strongly land comes up in a cell as continent `a` sees it: the rank of its lift there, 0..1,
+// less towards forced sea.
+fn th_urge(a: const ThPart, rank: float, edge: integer) -> float {
+  in_from = 1.0 - th_unit(((edge as float) / (0.7 * (a.pa_room as float))) ?? 0.0);
+  rank - 1.5 * a.pa_shore * in_from * in_from
+}
+
+// The same at a point that need not be its own.
+fn th_urge_at(ru: const TerrainRules, a: const ThPart, x: float, y: float, edge: integer) -> float {
+  v = ru.ru_lift(a.pa_whose.wh_kind, a.pa_shape, a.pa_whose.wh_seed, x, y);
+  th_urge(a, th_along(a.pa_field, a.pa_rank, v), edge)
+}
+
+// Sea and land: metres under the sea, 0 and less, and anything over it for land.  `edge` is a
+// cell's distance to forced sea.
+fn th_coast(t: const Terrain, p: TerrainParams, ru: const TerrainRules, parts: vector<ThPart>, b: const ThBorders,
+             edge: const vector<integer>) -> vector<float> {
+  n = t.tr_nx * t.tr_ny;
+  key = [for _ in 0..n { 0.0 }];
+  for a in parts {
+    many = len(a.pa_cells);
+    field: vector<float> = [];
+    for i in a.pa_cells {
+      c = (i % t.tr_nx) ?? 0;
+      (x, y) = terrain_center(p, c, ((i - c) / t.tr_nx) ?? 0);
+      field += [ru.ru_lift(a.pa_whose.wh_kind, a.pa_shape, a.pa_whose.wh_seed, x, y)];
+      e = edge[i] ?? 0;
+      if e != TERRAIN_NO_SEA { a.pa_room = max(a.pa_room, e); }
+    }
+    order = th_ranked(field);
+    for k in 0..many {
+      i = a.pa_cells[order[k] ?? 0] ?? 0;
+      a.pa_field += [field[order[k] ?? 0] ?? 0.0];
+      rank = ((k as float) / (many as float)) ?? 0.0;
+      a.pa_rank += [rank];
+      key[i] = th_urge(a, rank, edge[i] ?? 0);
+    }
+  }
+  for i in 0..n {
+    if b.bo_shut[i] ?? false { key[i] = 0.0 - 1.0e9; continue; }
+    near = &b.bo_near[i];
+    if len(near) == 0 { continue; }
+    c = (i % t.tr_nx) ?? 0;
+    (x, y) = terrain_center(p, c, ((i - c) / t.tr_nx) ?? 0);
+    others: vector<float> = [];
+    push = 0.0;
+    for l in near {
+      others += [th_urge_at(ru, parts[l.ne_part]!, x, y, edge[i] ?? 0)];
+      // where they pushed land comes up highest; a neck comes up out of the sea between them
+      push = max(push, max(l.ne_rise, 0.6 * l.ne_neck) * l.ne_much);
+    }
+    key[i] = th_blend(key[i] ?? 0.0, near, others) + push;
+  }
+  out = [for _ in 0..n { 0.0 }];
+  for a in parts { th_shares(a, key, out); }
+  mixed = [for h in out { h }];
+  for i in 0..n {
+    if len(b.bo_near[i]!) == 0 || (b.bo_shut[i] ?? false) { continue; }
+    others = [for l in b.bo_near[i]! { th_along(parts[l.ne_part]!.pa_from, parts[l.ne_part]!.pa_to, key[i] ?? 0.0) }];
+    mixed[i] = th_blend(out[i] ?? 0.0, b.bo_near[i]!, others);
+  }
+  mixed
+}
+
+// One continent's cells dealt out over sea and land by the order of `key`, written over `out`.
+fn th_shares(a: ThPart, key: const vector<float>, out: &vector<float>) {
+  n = len(a.pa_cells);
+  shut = 0;
+  for i in a.pa_cells { if (key[i] ?? 0.0) < 0.0 - 1.0e8 { shut += 1; } }
+  sea = max(th_unit(a.pa_shape.sh_sea), ((shut as float) / (n as float)) ?? 0.0);
+  keys = [for i in a.pa_cells { key[i] ?? 0.0 }];
+  order = th_ranked(keys);
+  for k in 0..n {
+    share = ((k as float) / (n as float)) ?? 0.0;
+    i = a.pa_cells[order[k] ?? 0] ?? 0;
+    out[i] = if share < sea { 0.0 - 1.0 - a.pa_shape.sh_deep * (((sea - share) / sea) ?? 0.0) }
+             else { 10.0 + a.pa_shape.sh_deep * (((share - sea) / (1.0 - sea)) ?? 0.0) };
+  }
+  a.pa_from = [for k in order { keys[k] ?? 0.0 }];
+  a.pa_to = th_sorted([for i in a.pa_cells { out[i] ?? 0.0 }]);
+}
+
+const TH_A_MOOR = -3;      // likewise a moor
+const TH_A_LAKE = -2;      // a lake, until its continent says what that is
+const TH_LEAN   = 9.0;     // cells over which the directions of water lean the same way
+const TH_TRIES  = 200;     // times a circle is sent somewhere further away before it takes any way out
+const TH_ROUNDS = 12;      // times heights are made and water changes over to a lower neighbour
+
+// Whether water leaves the land in cell `i`: the sea, or the rim of the map.
+fn th_leaves(t: const Terrain, hs: const vector<float>, i: integer) -> boolean {
+  c = (i % t.tr_nx) ?? 0;
+  r = ((i - c) / t.tr_nx) ?? 0;
+  (hs[i] ?? 0.0) <= 0.0 || c == 0 || r == 0 || c == t.tr_nx - 1 || r == t.tr_ny - 1
+}
+
+// Per cell, the one its water goes to; -1 where it leaves the land.  From every cell it gets there:
+// each is given a direction, and then the circles are opened.
+fn th_ways(t: const Terrain, p: TerrainParams, hs: const vector<float>) -> vector<integer> {
+  n = t.tr_nx * t.tr_ny;
+  out = [for i in 0..n { if th_leaves(t, hs, i) { 0 - 1 } else { th_lean(t, p, i) } }];
+  done = [for k in out { k < 0 }];             // its water is known to leave the land
+  met = [for _ in 0..n { -1 }];                // the last search that came by
+  search = 0;
+  for start in 0..n {
+    for turn in 0..=TH_TRIES {
+      if done[start] ?? true { break; }
+      search += 1;
+      i = start;
+      for _ in 0..n {
+        if (done[i] ?? true) || met[i] == search { break; }
+        met[i] = search;
+        i = out[i] ?? -1;
+      }
+      if done[i] ?? true {
+        i = start;
+        for _ in 0..n { if done[i] ?? true { break; } done[i] = true; i = out[i] ?? -1; }
+      } else {
+        th_open(t, p, i, turn, out);
+      }
+    }
+  }
+  th_let_out(t, done, out);
+  out
+}
+
+// The neighbour a cell's water first goes to: a direction of its own, much like those round it.
+fn th_lean(t: const Terrain, p: TerrainParams, i: integer) -> integer {
+  c = (i % t.tr_nx) ?? 0;
+  r = ((i - c) / t.tr_nx) ?? 0;
+  (x, y) = terrain_center(p, c, r);
+  own = terrain_hash01(p.tp_seed, c, r, 31) + terrain_hash01(p.tp_seed, c, r, 32) - 1.0;
+  a = 2.0 * PI * (1.6 * terrain_fbm(p.tp_seed, x, y, p.tp_tile * TH_LEAN, 3, 20) + 0.2 * own + terrain_hash01(p.tp_seed, 7, 7, 33));
+  best = -1;
+  most = -1.0e18;
+  for j in th_beside(t.tr_nx, t.tr_ny, i) {
+    jc = (j % t.tr_nx) ?? 0;
+    (jx, jy) = terrain_center(p, jc, ((j - jc) / t.tr_nx) ?? 0);
+    v = (jx - x) * cos(a) + (jy - y) * sin(a);
+    if v > most { most = v; best = j; }
+  }
+  best
+}
+
+// A circle opened: from its cell nearest to a random point further away the water is led towards
+// that point, until it comes where water does not run into the circle.
+fn th_open(t: const Terrain, p: TerrainParams, on: integer, turn: integer, out: &vector<integer>) {
+  own = [on];                                  // the circle, and then all that drains into it
+  mine = [for _ in out { false }];
+  mine[on] = true;
+  i = out[on] ?? -1;
+  for _ in 0..len(out) { if i < 0 || i == on { break; } own += [i]; mine[i] = true; i = out[i] ?? -1; }
+  round = len(own);
+  for at in 0..len(out) {
+    if at >= len(own) { break; }
+    for j in th_beside(t.tr_nx, t.tr_ny, own[at] ?? 0) {
+      if !(mine[j] ?? true) && out[j] == own[at] { mine[j] = true; own += [j]; }
+    }
+  }
+  far = p.tp_tile * (3.0 + 2.0 * (sqrt(len(own) as float) ?? 0.0) + 0.5 * (turn as float));
+  a = 2.0 * PI * terrain_hash01(p.tp_seed, on, turn, 34);
+  (x, y) = th_center(t, p, on);
+  gx = x + far * cos(a);
+  gy = y + far * sin(a);
+  i = on;
+  near = 1.0e18;
+  for k in 0..round {
+    (kx, ky) = th_center(t, p, own[k] ?? 0);
+    d = (kx - gx) * (kx - gx) + (ky - gy) * (ky - gy);
+    if d < near { near = d; i = own[k] ?? 0; }
+  }
+  passed = [i];
+  for _ in own {
+    best = -1;
+    near = 1.0e18;
+    for j in th_beside(t.tr_nx, t.tr_ny, i) {
+      if passed.contains(j) { continue; }
+      (jx, jy) = th_center(t, p, j);
+      d = (sqrt((jx - gx) * (jx - gx) + (jy - gy) * (jy - gy)) ?? 0.0) + 0.8 * p.tp_tile * terrain_hash01(p.tp_seed, j, turn, 35);
+      if d < near { near = d; best = j; }
+    }
+    if best < 0 { break; }
+    out[i] = best;
+    if !(mine[best] ?? false) { break; }
+    passed += [best];
+    i = best;
+  }
+}
+
+fn th_center(t: const Terrain, p: TerrainParams, i: integer) -> (float, float) {
+  c = (i % t.tr_nx) ?? 0;
+  terrain_center(p, c, ((i - c) / t.tr_nx) ?? 0)
+}
+
+// Whatever water never found its way out takes the shortest one to water that did.
+fn th_let_out(t: const Terrain, done: vector<boolean>, out: &vector<integer>) {
+  now = [for i in 0..len(done) if done[i] ?? false { i }];
+  for at in 0..len(done) {
+    if at >= len(now) { break; }
+    for j in th_beside(t.tr_nx, t.tr_ny, now[at] ?? 0) {
+      if !(done[j] ?? true) { done[j] = true; out[j] = now[at] ?? -1; now += [j]; }
+    }
+  }
+}
+
+// Per cell, how hard the continents that clash pushed it, 0..1.
+fn th_clash(t: const Terrain, p: TerrainParams, plan: const TerrainPlan, part: const vector<integer>) -> vector<float> {
+  n = t.tr_nx * t.tr_ny;
+  out = [for _ in 0..n { 0.0 }];
+  for join in plan.pl_joins {
+    if join.jo_rise <= 0.0 { continue; }
+    seam = [for i in 0..n if th_meets(t, part, i, join.jo_a, join.jo_b) { th_center(t, p, i) }];
+    for i in 0..n {
+      (x, y) = th_center(t, p, i);
+      near = 1.0e18;
+      for s in seam { near = min(near, (s.0 - x) * (s.0 - x) + (s.1 - y) * (s.1 - y)); }
+      wide = max(p.tp_tile, join.jo_wide) * (1.0 + 0.5 * terrain_fbm(p.tp_seed, x, y, 30000.0, 2, 23));
+      field = if part[i] == join.jo_b { join.jo_field * (1.0 + 0.5 * terrain_fbm(p.tp_seed, x, y, 40000.0, 2, 24)) } else { 0.0 };
+      off = (max(0.0, (sqrt(near) ?? 0.0) - field) / wide) ?? 0.0;
+      hard = th_unit(join.jo_rise) * (0.75 + 0.5 * terrain_fbm(p.tp_seed, x, y, 40000.0, 2, 25));
+      out[i] = max(out[i] ?? 0.0, hard * exp(0.0 - off * off));
+    }
+  }
+  out
+}
+
+// What the ground of one cell does.
+struct ThGround {
+  gr_aim:    float,     // how high its continent's hardest pushed cell would stand here
+  gr_push:   float,     // how high it was pushed over the cell below it: metres, before water cuts
+  gr_gather: float,
+  gr_steep:  float,
+  gr_part:   integer,
+}
+
+fn th_ground(t: const Terrain, p: TerrainParams, ru: const TerrainRules, parts: const vector<ThPart>, b: const ThBorders,
+             part: const vector<integer>, clash: const vector<float>) -> vector<ThGround> {
+  most = [for _ in parts { 0.0 }];
+  out: vector<ThGround> = [];
+  for i in 0..len(part) {
+    (x, y) = th_center(t, p, i);
+    k = part[i] ?? 0;
+    near = &b.bo_near[i];
+    // near a border the numbers of both lands count, so nothing changes at a line
+    lands = [k];
+    for l in near { lands += [l.ne_part]; }
+    pushes = [for q in lands { th_unit(ru.ru_push(parts[q]!.pa_whose.wh_kind, parts[q]!.pa_shape, parts[q]!.pa_whose.wh_seed, x, y, clash[i] ?? 0.0)) }];
+    push = th_blend(pushes[0]?, near, [for q in 1..len(lands) { pushes[q]? }]);
+    s = parts[k]!.pa_shape;
+    others = [for l in near { parts[l.ne_part]!.pa_shape }];
+    top = th_blend(s.sh_top, near, [for o in others { o.sh_top }]);
+    rough = th_unit(th_blend(s.sh_rough, near, [for o in others { o.sh_rough }]));
+    most[k] = max(most[k] ?? 0.0, push);
+    out += [ThGround { gr_aim: top, gr_push: top * push * (1.0 + rough * terrain_fbm(p.tp_seed, x, y, p.tp_tile * 2.7, 2, 13)),
+                       gr_gather: th_blend(s.sh_gather, near, [for o in others { o.sh_gather }]),
+                       gr_steep: (0.2 + 0.8 * th_unit((push / max(s.sh_old, 0.01)) ?? 1.0)) * th_blend(s.sh_steep, near, [for o in others { o.sh_steep }]), gr_part: k }];
+  }
+  for g in out { g.gr_aim = max(1.0, g.gr_aim * (most[g.gr_part] ?? 0.0)); }
+  out
+}
+
+// Every cell of land, each after the one its water goes to.
+fn th_upstream(ways: const vector<integer>) -> vector<integer> {
+  waits = [for _ in ways { 0 }];
+  for j in ways { if j >= 0 { waits[j] = (waits[j] ?? 0) + 1; } }
+  down = [for i in 0..len(ways) if waits[i] == 0 { i }];
+  for at in 0..len(ways) {
+    if at >= len(down) { break; }
+    j = ways[down[at] ?? 0] ?? -1;
+    if j < 0 { continue; }
+    waits[j] = (waits[j] ?? 0) - 1;
+    if waits[j] == 0 { down += [j]; }
+  }
+  [for i in rev(0..len(down)) { down[i] ?? 0 }]
+}
+
+// Land raised over what its water runs to, written over `hs`, and `ways` changed where a cell came
+// to stand far over a lower neighbour.
+fn th_raise(t: const Terrain, b: const ThBorders, lands: integer, ground: const vector<ThGround>, ways: &vector<integer>, hs: &vector<float>) {
+  n = len(ways);
+  scale = [for _ in 0..lands { 0.27 }];        // per continent, so that its highest cell comes near its aim
+  dry = [for h in hs { h > 0.0 }];
+  for round in 0..=TH_ROUNDS {
+    up = th_upstream(ways);
+    acc = [for _ in 0..n { 1.0 }];
+    for at in rev(0..len(up)) {
+      i = up[at] ?? 0;
+      j = ways[i] ?? -1;
+      if j >= 0 { acc[j] = (acc[j] ?? 1.0) + (acc[i] ?? 1.0); }
+    }
+    high = [for _ in scale { 0.0 }];
+    for i in up {
+      if !(dry[i] ?? false) { continue; }
+      g = &ground[i];
+      j = ways[i] ?? -1;
+      under = if j >= 0 { max(0.0, hs[j] ?? 0.0) } else { 0.0 };
+      near = &b.bo_near[i];
+      by = th_blend(scale[g.gr_part] ?? 0.0, near, [for l in near { scale[l.ne_part] ?? 0.0 }]);
+      hs[i] = under + max(0.5, (by * g.gr_push / (pow(acc[i] ?? 1.0, g.gr_gather) ?? 1.0)) ?? 0.0);
+      high[g.gr_part] = max(high[g.gr_part] ?? 0.0, ((hs[i] ?? 0.0) / g.gr_aim) ?? 0.0);
+    }
+    if round == TH_ROUNDS { break; }
+    for k in 0..len(scale) { if (high[k] ?? 0.0) > 0.0 { scale[k] = max(0.1, min(0.8, (scale[k] ?? 0.0) * (pow(high[k] ?? 1.0, -0.7) ?? 1.0))); } }
+    for i in 0..n {
+      if !(dry[i] ?? false) || (ways[i] ?? -1) < 0 { continue; }
+      best = ways[i] ?? -1;
+      for j in th_beside(t.tr_nx, t.tr_ny, i) { if (hs[j] ?? 0.0) < (hs[best] ?? 0.0) { best = j; } }
+      steep = ground[i]!.gr_steep;
+      if best == ways[i] || (hs[i] ?? 0.0) - (hs[best] ?? 0.0) <= steep || (hs[best] ?? 0.0) > (hs[ways[i] ?? 0] ?? 0.0) - steep / 3.0 { continue; }
+      j = best;                                // never into water of its own
+      for _ in 0..n { if j < 0 || j == i { break; } j = ways[j] ?? -1; }
+      if j != i { ways[i] = best; }
+    }
+  }
+}
+
+// Lakes among hills and mountains, where rivers combine.  Most fill one cell; about one in six runs far
+// up its valleys.  A lake's cells come down to its outlet, which stays, so all water still runs down.
+// On flat land a lake would drain, and the same places are moors.
+fn th_lakes(t: Terrain, p: TerrainParams, parts: const vector<ThPart>, part: const vector<integer>) {
+  n = t.tr_nx * t.tr_ny;
+  into = [for _ in 0..n { 0 }];                // rivers that run into a cell
+  goes = [for _ in 0..n { -1 }];
+  for i in 0..n {
+    if (t.tr_flow[i] ?? -1) < 0 || (t.tr_h[i] ?? 0.0) <= p.tp_sea { continue; }
+    c = (i % t.tr_nx) ?? 0;
+    (nc, nr) = hex_neighbor(c, ((i - c) / t.tr_nx) ?? 0, t.tr_flow[i] ?? 0);
+    if nc < 0 || nc >= t.tr_nx || nr < 0 || nr >= t.tr_ny { continue; }
+    j = nr * t.tr_nx + nc;
+    goes[i] = j;
+    if (t.tr_acc[i] ?? 0.0) >= 3.0 { into[j] = (into[j] ?? 0) + 1; }
+  }
+  wet = [for _ in 0..n { false }];
+  for i in 0..n {
+    if (into[i] ?? 0) < 2 || (goes[i] ?? -1) < 0 || (wet[i] ?? true) || (wet[goes[i]?] ?? true) { continue; }
+    low = t.tr_h[i] ?? 0.0;
+    round_it = th_beside(t.tr_nx, t.tr_ny, i);
+    over = low;
+    by_lake = false;
+    for j in round_it {
+      over = max(over, t.tr_h[j] ?? 0.0);
+      if wet[j] ?? false { by_lake = true; }
+    }
+    shape = parts[part[i] ?? 0]!.pa_shape;
+    some = terrain_draw(p.tp_seed, 9000 + 2 * i, 0.0, 1.0);
+    size = terrain_draw(p.tp_seed, 9001 + 2 * i, 0.0, 1.0);
+    if over < low + TH_FLAT && some < shape.sh_moors && t.tr_mat[i] != TH_A_LAKE {
+      t.tr_mat[i] = TH_A_MOOR;
+      left = round(5.0 * size) as integer;
+      for j in round_it {
+        if left <= 0 { break; }
+        if goes[j] == i && t.tr_mat[j] != TH_A_LAKE { t.tr_mat[j] = TH_A_MOOR; left -= 1; }
+      }
+    }
+    if by_lake || over < low + TH_HILLY || some >= shape.sh_lakes { continue; }
+    (most, rise) = if size < 0.83 { (1, 0.0) } else { (4 + round((size - 0.83) * 60.0) as integer, 120.0 + 900.0 * (size - 0.83)) };
+    body = [i];
+    wet[i] = true;
+    for at in 0..most {
+      b = body[at] ?? break;
+      for j in th_beside(t.tr_nx, t.tr_ny, b) {
+        if len(body) >= most { break; }
+        if goes[j] != b || (wet[j] ?? true) || (t.tr_h[j] ?? 0.0) > low + rise { continue; }
+        wet[j] = true;
+        t.tr_h[j] = min(t.tr_h[j] ?? 0.0, (t.tr_h[b] ?? low) + 0.01);
+        body += [j];
+      }
+    }
+    for b in body { t.tr_mat[b] = TH_A_LAKE; }
+  }
+}
+
+// Inland seas.  Only a huge river lays down enough soil for the low land this takes.  The flood that comes up its mouth and the storms
+// behind it may have taken the land there: shallow sea, behind the dunes that kept the old line of the
+// coast.  Broken here and there by inlets, what is left of that line are islands.  There is no other way to a large water in low land; people make the rest.
+// None near a border, or it could cut the way over it.
+fn th_inland_seas(t: Terrain, p: TerrainParams, parts: const vector<ThPart>, part: const vector<integer>, b: const ThBorders) {
+  n = t.tr_nx * t.tr_ny;
+  coast = [for i in 0..n { th_by_sea(t, p, i) }];
+  km2 = 0.8660254 * p.tp_tile * p.tp_tile / 1000000.0;
+  for i in 0..n {
+    if (t.tr_h[i] ?? 0.0) <= p.tp_sea || (t.tr_acc[i] ?? 0.0) * km2 < parts[part[i] ?? 0]!.pa_shape.sh_inland || !(coast[i] ?? false) { continue; }
+    most = 5 + round(terrain_draw(p.tp_seed, 9001 + 2 * i, 0.0, 12.0)) as integer;
+    body = [i];
+    for at in 0..most {
+      from = body[at] ?? break;
+      for j in th_beside(t.tr_nx, t.tr_ny, from) {
+        if len(body) >= most { break; }
+        if (coast[j] ?? true) || body.contains(j) || len(b.bo_near[j]!) > 0 { continue; }
+        if (t.tr_h[j] ?? 0.0) > p.tp_sea + TH_LOW { continue; }
+        body += [j];
+      }
+    }
+    if len(body) < 4 || len(b.bo_near[i]!) > 0 { continue; }
+    for j in body {
+      t.tr_h[j] = p.tp_sea - 3.0;
+      t.tr_flow[j] = -1;
+      t.tr_mat[j] = 0;
+    }
+    line: vector<integer> = [];
+    for j in body { for k in th_beside(t.tr_nx, t.tr_ny, j) {
+      if (coast[k] ?? false) && (t.tr_h[k] ?? 0.0) > p.tp_sea && len(b.bo_near[k]!) == 0 && !line.contains(k) { line += [k]; }
+    } }
+    gone: vector<integer> = [i];
+    for k in line {
+      by_gap = false;
+      for l in th_beside(t.tr_nx, t.tr_ny, k) { if gone.contains(l) { by_gap = true; } }
+      if !by_gap && (t.tr_h[k] ?? 0.0) < p.tp_sea + TH_LOW && terrain_draw(p.tp_seed, 9000 + 2 * k, 0.0, 1.0) < 0.5 {
+        gone += [k];
+        t.tr_h[k] = p.tp_sea - 3.0;
+        t.tr_flow[k] = -1;
+        t.tr_mat[k] = 0;
+      }
+    }
+  }
+}
+
+// Whether a cell has sea beside it, or the edge of the map.
+fn th_by_sea(t: const Terrain, p: TerrainParams, i: integer) -> boolean {
+  round_it = th_beside(t.tr_nx, t.tr_ny, i);
+  if len(round_it) < 6 { return true; }
+  for j in round_it { if (t.tr_h[j] ?? 0.0) <= p.tp_sea { return true; } }
+  false
+}
+
+const TH_LOW   = 60.0;     // metres over the sea up to which land can be lost to it
+const TH_FLAT  = 40.0;     // metres the land beside a moor stands over it at most
+const TH_HILLY = 150.0;    // metres the land beside a lake stands over it, on one side at least
+
+// The largest stretch of land of continent `k`: one of its cells, or -1 without any.
+fn th_largest(t: const Terrain, part: const vector<integer>, hs: const vector<float>, k: integer) -> integer {
+  seen = [for _ in hs { false }];
+  best = -1;
+  most = 0;
+  for i in 0..len(hs) {
+    if (seen[i] ?? true) || part[i] != k || (hs[i] ?? 0.0) <= 0.0 { continue; }
+    seen[i] = true;
+    todo = [i];
+    for at in 0..len(hs) {
+      if at >= len(todo) { break; }
+      for j in th_beside(t.tr_nx, t.tr_ny, todo[at] ?? 0) {
+        if (seen[j] ?? true) || part[j] != k || (hs[j] ?? 0.0) <= 0.0 { continue; }
+        seen[j] = true;
+        todo += [j];
+      }
+    }
+    if len(todo) > most { most = len(todo); best = i; }
+  }
+  best
+}
+
+// Low land raised from the sea where it is needed to walk from the main land of `a` to that of
+// `b`: the way that needs the least of it, over open border only.
+fn th_bridge(t: const Terrain, seed: integer, part: const vector<integer>, b: const ThBorders, from: integer, to: integer, hs: &vector<float>) {
+  start = th_largest(t, part, hs, from);
+  end = th_largest(t, part, hs, to);
+  if start < 0 || end < 0 { return; }
+  cost = [for _ in hs { 1.0e18 }];
+  back = [for _ in hs { -1 }];
+  wait = ThHeap { hp_n: 0, hp_key: [], hp_at: [] };
+  cost[start] = 0.0;
+  th_push(wait, 0.0, start);
+  for _ in 0..7 * len(hs) {
+    i = th_pop(wait);
+    if i < 0 || i == end { break; }
+    for j in th_beside(t.tr_nx, t.tr_ny, i) {
+      if (part[j] != from && part[j] != to) || (b.bo_shut[j] ?? true) { continue; }
+      if part[j] != part[i] && !((b.bo_open[i] ?? false) && (b.bo_open[j] ?? false)) { continue; }
+      now = (cost[i] ?? 0.0) + if (hs[j] ?? 0.0) > 0.0 { 0.0001 } else { 0.4 + terrain_hash01(seed, j, 0, 19) };
+      if now < (cost[j] ?? 0.0) { cost[j] = now; back[j] = i; th_push(wait, now, j); }
+    }
+  }
+  if (cost[end] ?? 1.0e18) > 1.0e17 { return; }
+  i = end;
+  for _ in 0..len(hs) {
+    if i < 0 { break; }
+    if (hs[i] ?? 0.0) <= 0.0 {
+      hs[i] = 10.0;
+      // broader than one cell, here and there
+      for j in th_beside(t.tr_nx, t.tr_ny, i) {
+        if (hs[j] ?? 0.0) <= 0.0 && !(b.bo_shut[j] ?? true) && part[j] == part[i] && terrain_hash01(seed, j, 1, 19) < 0.6 { hs[j] = 6.0; }
+      }
+    }
+    i = back[i] ?? -1;
+  }
+}
+
+// A continent, as `th_cell` names it.
+struct ThWhose { wh_part: integer, wh_kind: integer, wh_seed: integer }
+
+// What a program is told of cell `i` as the map stands.
+fn th_cell(t: const Terrain, p: TerrainParams, parts: const vector<ThPart>, k: integer, near: const vector<ThNear>, shore: integer, i: integer) -> TerrainCell {
+  land = parts[k]!.pa_whose;
+  fold = parts[k]!.pa_shape.sh_fold;
+  other = land.wh_kind;
+  much = 0.0;
+  for l in near { if l.ne_much > much { much = l.ne_much; other = parts[l.ne_part]!.pa_whose.wh_kind; } }
+  c = (i % t.tr_nx) ?? 0;
+  r = ((i - c) / t.tr_nx) ?? 0;
+  h = t.tr_h[i] ?? 0.0;
+  (x, y) = terrain_center(p, c, r);
+  drop = 0.0;
+  side: vector<float> = [];                   // the six neighbours' heights over this one, by direction
+  for d in 0..6 {
+    (nc, nr) = hex_neighbor(c, r, d);
+    off = nc < 0 || nc >= t.tr_nx || nr < 0 || nr >= t.tr_ny;
+    over = if off { 0.0 } else { (t.tr_h[terrain_idx(t, nc, nr)] ?? h) - h };
+    side += [over];
+    drop = max(drop, abs(over));
+  }
+  place = TERRAIN_SLOPE;
+  for d in 0..3 {
+    a = side[d] ?? 0.0;
+    b = side[d + 3] ?? 0.0;
+    if min(a, b) > fold { place = TERRAIN_VALLEY; }
+    if max(a, b) < 0.0 - fold && place != TERRAIN_VALLEY { place = TERRAIN_RIDGE; }
+  }
+  TerrainCell { ce_seed: land.wh_seed, ce_part: land.wh_part, ce_kind: land.wh_kind, ce_c: c, ce_r: r, ce_x: x, ce_y: y, ce_h: h - p.tp_sea,
+                ce_acc: t.tr_acc[i] ?? 1.0, ce_place: place, ce_drop: drop,
+                ce_other: other, ce_mix: 0.5 * much, ce_shore: shore, ce_moor: t.tr_mat[i] == TH_A_MOOR }
+}
+
+// Steps from every cell to the sea as the map stands.
+fn th_shore(t: const Terrain, p: TerrainParams) -> vector<integer> {
+  th_steps([for h in t.tr_h { h <= p.tp_sea }], t.tr_nx, t.tr_ny)
+}
+
+// The world of `p`'s seed: `nx` by `ny` cells, with its heights, water, grounds and relief, ready
+// for `terrain_rivers` and `terrain_sample`.  `types` are the program's; what
+// `ru_ground` and `ru_lake` answer is an index into them.
+//
+// The sea lies at `tp_sea`.  Two continents have sea between them, or are joined and then there is a
+// way by land from one to the other.  Near a join the numbers of both count, so there `sh_top` may
+// be passed by the taller neighbour's.  The first continent has the world's own seed and every other
+// one a seed drawn from it by its place in the list, so adding one at the end leaves the numbers of
+// the rest alone.  Where land runs off the map water leaves over the rim, and mountains sink towards it.
+//
+// Example: @HXT-014
+// Example: @HXT-013
+pub fn terrain_world(nx: integer, ny: integer, p: TerrainParams, types: vector<TerrainType>,
+                     plan: const TerrainPlan, rules: const TerrainRules) -> TerrainWorld {
+  t = terrain_new(nx, ny);
+  n = nx * ny;
+  many = len(plan.pl_continents);
+  part = th_parts(t, p, plan.pl_continents);
+  borders = th_borders(t, p, plan, part);
+  edge = th_steps(borders.bo_shut, nx, ny);
+  parts: vector<ThPart> = [];
+  for k in 0..many {
+    land = plan.pl_continents[k]!;
+    cells = [for i in 0..n if (part[i] ?? 0) == k { i }];
+    seed = if k == 0 { p.tp_seed } else { th_hash(p.tp_seed, k, 7919, 17) };
+    parts += [ThPart { pa_whose: ThWhose { wh_part: k, wh_kind: land.co_kind, wh_seed: seed },
+                       pa_shape: rules.ru_shape(land.co_kind, seed, p.tp_tile * (sqrt(len(cells) as float) ?? 0.0)),
+                       pa_shore: land.co_shore, pa_cells: cells, pa_room: 1, pa_field: [], pa_rank: [], pa_from: [], pa_to: [] }];
+  }
+  heights = th_coast(t, p, rules, parts, borders, edge);
+  for join in plan.pl_joins { if join.jo_land > 0.0 { th_bridge(t, p.tp_seed, part, borders, join.jo_a, join.jo_b, heights); } }
+  ways = th_ways(t, p, heights);
+  th_raise(t, borders, many, th_ground(t, p, rules, parts, borders, part, th_clash(t, p, plan, part)), ways, heights);
+  for i in 0..n { t.tr_h[i] = p.tp_sea + (heights[i] ?? 0.0); }
+  // every cell is told of the land as it was before any of them was touched
+  shore = th_shore(t, p);
+  touched: vector<float> = [];
+  for i in 0..n {
+    k = part[i] ?? 0;
+    touched += [p.tp_sea + rules.ru_touch(th_cell(t, p, parts, k, borders.bo_near[i]!, shore[i] ?? 0, i))];
+  }
+  for i in 0..n { t.tr_h[i] = touched[i] ?? 0.0; }
+  th_hydrology(t, p, TH_A_LAKE, ways);
+  th_lakes(t, p, parts, part);
+  th_inland_seas(t, p, parts, part, borders);
+  terrain_coast(t, p);
+  shore = th_shore(t, p);
+  for i in 0..n {
+    k = part[i] ?? 0;
+    if t.tr_mat[i] == TH_A_LAKE { t.tr_mat[i] = rules.ru_lake(parts[k]!.pa_whose.wh_kind); continue; }
+    t.tr_mat[i] = rules.ru_ground(th_cell(t, p, parts, k, borders.bo_near[i]!, shore[i] ?? 0, i));
+  }
+  terrain_relief_pass(t, types, p);
+  lands = [for k in 0..many { th_land(t, p, plan.pl_continents[k]!.co_name, parts[k]!.pa_whose, parts[k]!.pa_shape, parts[k]!.pa_cells, len(types)) }];
+  TerrainWorld { tw_map: t, tw_part: part, tw_lands: lands }
+}
+
+// What a continent turned out to be.
+fn th_land(t: const Terrain, p: TerrainParams, name: text, who: ThWhose, s: const TerrainShape,
+           cells: const vector<integer>, types: integer) -> TerrainLand {
+  l = TerrainLand { la_name: name, la_kind: who.wh_kind, la_seed: who.wh_seed, la_shape: s, la_cells: 0, la_x: 0.0, la_y: 0.0,
+                    la_top: 0.0, la_top_c: -1, la_top_r: -1, la_grounds: [for _ in 0..types { 0 }] };
+  for i in cells {
+    g = t.tr_mat[i] ?? -1;
+    if g >= 0 && g < types { l.la_grounds[g] = (l.la_grounds[g] ?? 0) + 1; }
+    h = (t.tr_h[i] ?? 0.0) - p.tp_sea;
+    if h <= 0.0 { continue; }
+    c = (i % t.tr_nx) ?? 0;
+    r = ((i - c) / t.tr_nx) ?? 0;
+    (x, y) = terrain_center(p, c, r);
+    l.la_cells += 1;
+    l.la_x += x;
+    l.la_y += y;
+    if h > l.la_top { l.la_top = h; l.la_top_c = c; l.la_top_r = r; }
+  }
+  l.la_x = (l.la_x / (l.la_cells as float)) ?? 0.0;
+  l.la_y = (l.la_y / (l.la_cells as float)) ?? 0.0;
+  l
+}
+
+// The continent a point in metres belongs to, as an index into `tw_lands`: the sea round one
+// counts as its own.  Null off the map.
+//
+// Example: @HXT-013
+pub fn terrain_land_at(w: const TerrainWorld, p: TerrainParams, x: float, y: float) -> integer? {
+  s = p.tp_tile / SQRT3;
+  (c, r) = px_to_hex((x / s) ?? 0.0, (y / s) ?? 0.0);
+  if c < 0 || c >= w.tw_map.tr_nx || r < 0 || r >= w.tw_map.tr_ny { return null; }
+  w.tw_part[terrain_idx(w.tw_map, c, r)]
+}
+
+// ── Cliffs and loose stone ─────────────────────────────────────────────────
+
+// How steep ground breaks up into crags.  Metres, and metres climbed a metre for slopes.
+pub struct TerrainCliffs {
+  pub cl_steep:  float,   // slope above which ground breaks up; below it nothing changes
+  pub cl_bare:   float,   // -1 .. 1: how much of the steep ground is crag, not loose stone
+  pub cl_patch:  float,   // how broad a crag is
+  pub cl_layer:  float,   // height between two ledges, as a rule
+  pub cl_uneven: float,   // 0 .. 0.45: how much those heights differ
+  pub cl_ledge:  float,   // slope of a ledge
+  pub cl_rest:   float,   // slope loose stone rests at
+  pub cl_dip:    float,   // slope the layers of rock lie at
+  pub cl_fold:   float,   // how far they are bent up and down
+  pub cl_chute:  float,   // half the width of a chute between crags
+}
+
+pub fn terrain_cliffs() -> TerrainCliffs {
+  TerrainCliffs { cl_steep: 0.4, cl_bare: 0.42, cl_patch: 390.0, cl_layer: 127.0, cl_uneven: 0.42, cl_ledge: 0.1,
+                  cl_rest: 0.68, cl_dip: 0.15, cl_fold: 58.0, cl_chute: 18.0 }
+}
+
+// How the ground lies about a point: how much it climbs a metre along x and y, and how far it
+// stands out above what is round it (a spur is over 0, a hollow under it), a metre as well.
+pub struct TerrainLie {
+  pub li_dx:   float,
+  pub li_dy:   float,
+  pub li_spur: float,
+}
+
+// The lie at a place of height `h`, from the heights round it: six at `near` metres and six at
+// `far`, both from +x on, a sixth of a turn further each towards +y.
+pub fn terrain_lie(h: float, ring: const vector<float>, near: float, wide: const vector<float>, far: float) -> TerrainLie {
+  dx = (ring[0]? - ring[3]?) + 0.5 * (ring[1]? - ring[2]? - ring[4]? + ring[5]?);
+  dy = 0.8660254 * (ring[1]? + ring[2]? - ring[4]? - ring[5]?);
+  out = 0.0;
+  for w in wide { out += (h - w) / 6.0; }
+  TerrainLie { li_dx: (dx / (3.0 * near)) ?? 0.0, li_dy: (dy / (3.0 * near)) ?? 0.0, li_spur: (out / far) ?? 0.0 }
+}
+
+// Ground after it broke up.
+pub struct TerrainCrag {
+  pub cr_h:     float,
+  pub cr_stone: boolean,  // loose stone lies here
+  pub cr_much:  float,    // 0 .. 1: how much of a crag it is
+}
+
+fn th_smooth(a: float, b: float, x: float) -> float {
+  t = min(max(((x - a) / (b - a)) ?? 0.0, 0.0), 1.0);
+  t * t * (3.0 - 2.0 * t)
+}
+
+// The height layer `k` begins at, over the plane the layers lie along.
+fn th_layer(c: const TerrainCliffs, k: float) -> float { (k + c.cl_uneven * sin(k * 2.4)) * c.cl_layer }
+
+// 0 .. 1: whether a chute runs down here.  One follows a line of noise wherever that runs downhill.
+fn th_chute(c: const TerrainCliffs, seed: integer, lie: const TerrainLie, slope: float, x: float, y: float) -> float {
+  wl = c.cl_patch * 0.9;
+  n = terrain_fbm(seed, x, y, wl, 3, 121);
+  nx = (terrain_fbm(seed, x + 15.0, y, wl, 3, 121) - n) / 15.0;
+  ny = (terrain_fbm(seed, x, y + 15.0, wl, 3, 121) - n) / 15.0;
+  g = max(sqrt(nx * nx + ny * ny) ?? 0.0, 0.0000001);
+  down = (abs(nx * lie.li_dy - ny * lie.li_dx) / (g * slope)) ?? 0.0;
+  (1.0 - th_smooth(c.cl_chute, 2.2 * c.cl_chute, (abs(n) / g) ?? 0.0)) * th_smooth(0.6, 0.85, down)
+}
+
+// What steep ground of height `h` really looks like: crags of ledges and upright faces, with
+// loose stone under the faces and in chutes and hollows between the crags.
+//
+// Spurs and the steepest ground are bare; hollows gather stone; noise as broad as `cl_patch`
+// makes each crag begin and end, so no face runs all the way round a mountain.  Between two
+// ledges the ground still climbs what it did, so nothing moves by more than about a layer.
+// `much` under 1 keeps the ground as it was: near a river, or where a program wants no cliffs.
+//
+// The height of ONE point: a face is between two points on either side of it, and how sharp it
+// stands is how close together a program asks.
+//
+// Example: @HXT-016
+pub fn terrain_crag_at(c: const TerrainCliffs, seed: integer, h: float, lie: const TerrainLie,
+                       x: float, y: float, much: float = 1.0) -> TerrainCrag {
+  slope = sqrt(lie.li_dx * lie.li_dx + lie.li_dy * lie.li_dy) ?? 0.0;
+  if slope <= c.cl_steep || much <= 0.0 { return TerrainCrag { cr_h: h, cr_stone: false, cr_much: 0.0 }; }
+  loose = slope > c.cl_steep + 0.08 + 0.12 * terrain_fbm(seed, x, y, c.cl_patch * 0.4, 2, 124);
+  bare = c.cl_bare + 2.5 * lie.li_spur + 1.5 * terrain_fbm(seed, x, y, c.cl_patch, 3, 122) + 0.5 * (slope - 0.8);
+  part = th_smooth(0.35, 0.6, bare) * th_smooth(c.cl_steep, c.cl_steep + 0.2, slope) * min(much, 1.0);
+  if part > 0.0 { part *= 1.0 - th_chute(c, seed, lie, slope, x, y); }
+  if part <= 0.0 { return TerrainCrag { cr_h: h, cr_stone: loose, cr_much: 0.0 }; }
+
+  // Which layer, and how far up it.
+  z = h - c.cl_dip * (0.8 * x + 0.6 * y) - c.cl_fold * terrain_fbm(seed, x, y, c.cl_patch * 0.77, 3, 123);
+  k = floor((z / c.cl_layer) ?? 0.0);
+  if z < th_layer(c, k) { k -= 1.0; } else if z >= th_layer(c, k + 1.0) { k += 1.0; }
+  low = th_layer(c, k);
+  tall = th_layer(c, k + 1.0) - low;
+  f = ((z - low) / tall) ?? 0.0;
+
+  // From one face to the next: a ledge, then stone up to the foot of the face, whose height is
+  // what those two do not climb.
+  stone = 0.45 * min(max(((slope - c.cl_ledge) / (c.cl_rest - c.cl_ledge)) ?? 0.0, 0.0), 1.0);
+  long = (tall / slope) ?? 0.0;
+  foot = long * ((1.0 - stone) * c.cl_ledge + stone * c.cl_rest);
+  up = long * (min(f, 1.0 - stone) * c.cl_ledge + max(0.0, f - 1.0 + stone) * c.cl_rest);
+  TerrainCrag { cr_h: h + part * (up + 0.5 * max(0.0, tall - foot) - f * tall),
+                cr_stone: if part < 0.5 { loose } else { f >= 1.0 - stone }, cr_much: part }
+}
+
+// ── Ways: roads and railways over the map ──────────────────────────────────
+//
+// A way crosses the triangles between three cells' middles.  What crosses a SIDE of one is
+// settled by the side: one spot, one height and one direction for all the lines of a rule, so
+// lines that share it run into one another without a bend or a step, whichever triangle is asked.
+//
+// The program names the places and which of them to join.  A line already there costs only a
+// share of a new one, so lines run together; where going round by them would cost more than
+// building, a new one is laid.  So joining enough pairs makes a network with ways round, not a
+// tree.
+
+// What one kind of way costs to lay; metres unless it says otherwise.
+pub struct TerrainWayRule {
+  pub wr_grade:  float,          // the steepest it may climb: metres a metre
+  pub wr_climb:  float = 0.0,    // price of a metre climbed, in metres of level line
+  pub wr_lean:   float = 0.0,    // price of sloping ground: at a slope of 1, times this the length again
+  pub wr_soft:   float = 1.0,    // price of wet ground, times the length: the types `wr_wet` names
+  pub wr_wet:    integer = -1,
+  pub wr_river:  float = 0.0,    // price of crossing a river
+  pub wr_cut:    float = 40.0,   // land may lie this far above or below it: a cutting or a bank
+  pub wr_under:  float = 0.0,    // price of a tunnel, times the length; 0 when there are none
+  pub wr_deep:   float = 0.0,    // how far under the land one may go
+  pub wr_over:   float = 0.0,    // price of a high bridge, and how high; likewise
+  pub wr_high:   float = 0.0,
+  pub wr_shared: float = 0.4,    // share of the price where a line lies already
+  pub wr_spot:   float = 0.5,    // about where along a side it crosses, 0 to 1: apart for two rules
+}
+
+// The ways of one rule over one map.
+pub struct TerrainWays {
+  pub ws_rule: TerrainWayRule,
+  ws_nx: integer, ws_ny: integer, ws_tile: float,
+  ws_side: vector<integer>,     // each triangle's three sides
+  ws_tri:  vector<integer>,     // each side's two triangles
+  ws_x: vector<float>, ws_y: vector<float>, ws_g: vector<float>,   // each side's spot and the land there
+  ws_z: vector<float>,          // the height settled for it
+  ws_mid: vector<float>,        // each pass (two sides of one triangle): the land half way
+  ws_dear: vector<float>,       // and what its ground costs, times its length, with a river added
+  ws_wide: vector<boolean>,     // whether it crosses a river
+  ws_laid: vector<boolean>,
+  ws_ends: vector<TerrainWayEnd>,
+  ws_far: vector<float>, ws_back: vector<integer>, ws_by: vector<integer>, ws_seen: vector<integer>, ws_turn: integer,
+}
+
+// Where a line leaves a place.
+struct TerrainWayEnd { we_x: float, we_y: float, we_z: float, we_side: integer, we_tri: integer }
+
+// A stretch of way: points about 30 m apart.
+pub struct TerrainLine {
+  pub tl_x: vector<float>, pub tl_y: vector<float>,
+  pub tl_z: vector<float>,      // the line's own height
+  pub tl_on: vector<integer>,   // 0 on the ground, 1 in a tunnel, 2 on a bridge
+  pub tl_x0: float, pub tl_y0: float, pub tl_x1: float, pub tl_y1: float,
+}
+
+// The nearest place on a way: how far off, how high it lies and what it lies on there.
+pub struct TerrainLineAt { pub la_off: float, pub la_z: float, pub la_on: integer, pub la_line: integer }
+
+const TH_NONE: float = -1.0e9;
+const TH_WAY_STEP: float = 30.0;
+
+// The other cell of side `s`: `s` is a cell's index times three, and the way round to that cell.
+fn th_side_to(nx: integer, s: integer) -> (integer, integer) {
+  d = (s % 3)?;
+  i = ((s - d) / 3)?;
+  c = (i % nx)?;
+  hex_neighbor(c, ((i - c) / nx)?, d)
+}
+
+// The three sides of triangle `k` (a cell's index times two, and which of the two above it); -1 off the map.
+fn th_tri_side(nx: integer, ny: integer, k: integer, j: integer) -> integer {
+  up = (k % 2)?;
+  i = ((k - up) / 2)?;
+  c = (i % nx)?;
+  r = ((i - c) / nx)?;
+  if j < 2 && up == 0 { return 3 * i + j; }
+  if j < 2 { return 3 * i + j + 1; }
+  (oc, ow) = hex_neighbor(c, r, if up == 0 { 0 } else { 2 });
+  if oc < 0 || oc >= nx || ow < 0 || ow >= ny { return -1; }
+  3 * (ow * nx + oc) + if up == 0 { 2 } else { 0 }
+}
+
+// The two triangles at a side, the first of them the one its direction points into; -1 off the map.
+fn th_side_tris(nx: integer, ny: integer, s: integer) -> (integer, integer) {
+  d = (s % 3)?;
+  i = ((s - d) / 3)?;
+  if d == 1 { return (2 * i, 2 * i + 1); }
+  c = (i % nx)?;
+  r = ((i - c) / nx)?;
+  (oc, ow) = hex_neighbor(c, r, if d == 0 { 5 } else { 3 });
+  other = if oc < 0 || oc >= nx || ow < 0 || ow >= ny { -1 } else { 2 * (ow * nx + oc) + if d == 0 { 1 } else { 0 } };
+  if d == 0 { (2 * i, other) } else { (2 * i + 1, other) }
+}
+
+// The map as one rule sees it: where each side can be crossed, and what every pass costs.
+//
+// Example: @HXT-022
+pub fn terrain_ways(t: Terrain, types: vector<TerrainType>, p: TerrainParams, rivers: const vector<TerrainRiver>,
+                    rule: const TerrainWayRule) -> TerrainWays {
+  nx = t.tr_nx;
+  ny = t.tr_ny;
+  n = nx * ny;
+  w = TerrainWays { ws_rule: rule, ws_nx: nx, ws_ny: ny, ws_tile: p.tp_tile,
+    ws_side: [for i in 0..6 * n { th_tri_side(nx, ny, ((i - i % 3) / 3)?, (i % 3)?) }],
+    ws_tri: [for i in 0..6 * n { if i % 2 == 0 { th_side_tris(nx, ny, (i / 2)?).0 } else { th_side_tris(nx, ny, ((i - 1) / 2)?).1 } }],
+    ws_x: [for _ in 0..3 * n { 0.0 }], ws_y: [for _ in 0..3 * n { 0.0 }], ws_g: [for _ in 0..3 * n { TH_NONE }],
+    ws_z: [for _ in 0..3 * n { TH_NONE }], ws_mid: [for _ in 0..6 * n { TH_NONE }], ws_dear: [for _ in 0..6 * n { 0.0 }],
+    ws_wide: [for _ in 0..6 * n { false }], ws_laid: [for _ in 0..6 * n { false }], ws_ends: [],
+    ws_far: [], ws_back: [], ws_by: [], ws_seen: [], ws_turn: 0 };
+  th_all_spots(w, t, types, p, rivers);
+  th_all_crossings(w, t, types, p, rivers);
+  w
+}
+
+fn th_all_spots(w: TerrainWays, t: Terrain, types: vector<TerrainType>, p: TerrainParams, rivers: const vector<TerrainRiver>) {
+  // Every cell stands by itself, here and below: work for `par` once the loft in use has loft#3048
+  // cured, which stops the interpreter after some ten thousand rounds of it.
+  rule = w.ws_rule;
+  for i in 0..w.ws_nx * w.ws_ny {
+    for s in th_spots(i, t, types, p, rivers, rule) {
+      w.ws_x[3 * i + s#index] = s.sp_x;
+      w.ws_y[3 * i + s#index] = s.sp_y;
+      w.ws_g[3 * i + s#index] = s.sp_g;
+    }
+  }
+}
+
+fn th_all_crossings(w: TerrainWays, t: Terrain, types: vector<TerrainType>, p: TerrainParams, rivers: const vector<TerrainRiver>) {
+  for i in 0..w.ws_nx * w.ws_ny {
+    for c in th_crossings(i, w, t, types, p, rivers) {
+      w.ws_mid[6 * i + c#index] = c.cr_mid;
+      w.ws_dear[6 * i + c#index] = c.cr_dear;
+      w.ws_wide[6 * i + c#index] = c.cr_river;
+    }
+  }
+}
+
+// Where a side can be crossed, and how the land between two sides of a triangle is.
+struct ThSpot { sp_x: float, sp_y: float, sp_g: float }
+struct ThCrossing { cr_mid: float, cr_dear: float, cr_river: boolean }
+
+// The spots on a cell's own three sides.
+fn th_spots(i: integer, t: Terrain, types: vector<TerrainType>, p: TerrainParams,
+            rivers: const vector<TerrainRiver>, rule: const TerrainWayRule) -> vector<ThSpot> {
+  out = [for _ in 0..3 { ThSpot { sp_x: 0.0, sp_y: 0.0, sp_g: TH_NONE } }];
+  (cx, cy) = th_center(t, p, i);
+  near: vector<TerrainRiver>? = null;
+  for d in 0..3 {
+    (oc, ow) = th_side_to(t.tr_nx, 3 * i + d);
+    if oc < 0 || oc >= t.tr_nx || ow < 0 || ow >= t.tr_ny { continue; }
+    if (t.tr_h[i] ?? 0.0) <= p.tp_sea && (t.tr_h[ow * t.tr_nx + oc] ?? 0.0) <= p.tp_sea { continue; }
+    if near == null { near = terrain_rivers_near(rivers, p, cx - p.tp_tile, cy, cx + p.tp_tile, cy + p.tp_tile); }
+    (ox, oy) = terrain_center(p, oc, ow);
+    best = 1.0e18;
+    // Dry, off a river's bank, and where the land is lowest: that is how a line finds the pass.
+    for j in -2..=2 {
+      u = min(0.86, max(0.14, rule.wr_spot + 0.07 * (j as float)));
+      x = cx + u * (ox - cx);
+      y = cy + u * (oy - cy);
+      s = terrain_sample(t, types, p, near!, x, y);
+      if s.ts_water >= 2 || s.ts_h <= p.tp_sea + 1.0 { continue; }
+      worth = s.ts_h + 12.0 * abs(j as float) + if s.ts_water == 1 { 200.0 } else if s.ts_rdist < 120.0 { 60.0 } else { 0.0 };
+      if worth < best { best = worth; out[d] = ThSpot { sp_x: x, sp_y: y, sp_g: s.ts_h }; }
+    }
+  }
+  out
+}
+
+// The three passes of a cell's first triangle, then those of its second.
+fn th_crossings(i: integer, w: const TerrainWays, t: Terrain, types: vector<TerrainType>, p: TerrainParams,
+                rivers: const vector<TerrainRiver>) -> vector<ThCrossing> {
+  out: vector<ThCrossing> = [];
+  near: vector<TerrainRiver>? = null;
+  for v in 0..6 {
+    out += [ThCrossing { cr_mid: TH_NONE, cr_dear: 0.0, cr_river: false }];
+    j = (v % 3)?;
+    k = 2 * i + ((v - j) / 3)?;
+    a = w.ws_side[3 * k + (j + 1) % 3 ?? 0] ?? -1;
+    b = w.ws_side[3 * k + (j + 2) % 3 ?? 0] ?? -1;
+    if a < 0 || b < 0 { continue; }
+    ga = w.ws_g[a]?;
+    gb = w.ws_g[b]?;
+    if ga == TH_NONE || gb == TH_NONE { continue; }
+    if near == null {
+      (kx, ky) = th_center(t, p, i);
+      near = terrain_rivers_near(rivers, p, kx - p.tp_tile, ky, kx + p.tp_tile, ky + p.tp_tile);
+    }
+    wet = false; river = false; soft = 0.0; mid = 0.0; lean = 0.0; last = ga;
+    for q in 1..6 {
+      f = (q as float) / 6.0;
+      s = terrain_sample(t, types, p, near!, (w.ws_x[a]? * (1.0 - f) + w.ws_x[b]? * f)?, (w.ws_y[a]? * (1.0 - f) + w.ws_y[b]? * f)?);
+      if s.ts_water >= 2 || s.ts_h <= p.tp_sea { wet = true; break; }
+      if s.ts_water == 1 { river = true; }
+      if s.ts_mat == w.ws_rule.wr_wet { soft += 0.2; }
+      if q == 3 { mid = s.ts_h; }
+      lean += abs(s.ts_h - last);
+      last = s.ts_h;
+    }
+    if wet { continue; }
+    lean = ((lean + abs(gb - last)) / th_apart(w, a, b))?;
+    out[v] = ThCrossing { cr_mid: mid, cr_dear: 1.0 + soft * (w.ws_rule.wr_soft - 1.0) + w.ws_rule.wr_lean * lean, cr_river: river };
+  }
+  out
+}
+
+fn th_apart(w: const TerrainWays, a: integer, b: integer) -> float {
+  dx = w.ws_x[a]? - w.ws_x[b]?;
+  dy = w.ws_y[a]? - w.ws_y[b]?;
+  sqrt(dx * dx + dy * dy)?
+}
+
+// The triangle a point lies in, or -1.
+fn th_tri_at(w: const TerrainWays, x: float, y: float) -> integer {
+  row = (y / (w.ws_tile * 0.5 * SQRT3))?;
+  r = floor(row) as integer;
+  v = row - floor(row);
+  // Along the row, less what a side leans: which cell's two triangles.
+  at = (x / w.ws_tile)? - 0.5 * ((r & 1) as float) - 0.5 * v;
+  c = floor(at) as integer;
+  u = at - floor(at);
+  if u + v < 1.0 { return if c < 0 || r < 0 || c >= w.ws_nx || r >= w.ws_ny { -1 } else { 2 * (r * w.ws_nx + c) }; }
+  // The upper half is the second triangle of the cell to the east.
+  if c + 1 < 0 || r < 0 || c + 1 >= w.ws_nx || r >= w.ws_ny { -1 } else { 2 * (r * w.ws_nx + c + 1) + 1 }
+}
+
+// What land `d` metres above the line does to its price; 0 when it cannot be built.
+fn th_depth_price(rule: const TerrainWayRule, d: float) -> float {
+  if abs(d) <= rule.wr_cut { 1.0 }
+  else if d > 0.0 { if d > rule.wr_deep { 0.0 } else { rule.wr_under } }
+  else if 0.0 - d > rule.wr_high { 0.0 } else { rule.wr_over }
+}
+
+// Lay the cheapest way between two places that lie `ha` and `hb` high, and answer its price in
+// metres of level line; null when there is none, or none under `most`.
+//
+// Example: @HXT-022, @HXT-024
+pub fn terrain_way_join(w: TerrainWays, ax: float, ay: float, ha: float, bx: float, by: float, hb: float, most: float = 1.0e12) -> float? {
+  ta = th_tri_at(w, ax, ay);
+  tb = th_tri_at(w, bx, by);
+  if ta < 0 || tb < 0 || ta == tb { return null; }
+  rule = &w.ws_rule;
+  step = 0.25 * rule.wr_grade * w.ws_tile;
+  low = ceil((max(rule.wr_high, rule.wr_cut) / step)?) as integer;
+  band = low + ceil((max(rule.wr_deep, rule.wr_cut) / step)?) as integer + 1;
+  n = 3 * w.ws_nx * w.ws_ny;
+  if len(w.ws_far) == 0 {
+    w.ws_far = [for _ in 0..2 * n * band { 0.0 }];
+    w.ws_back = [for _ in 0..2 * n * band { -1 }];
+    w.ws_by = [for _ in 0..2 * n * band { -1 }];
+    w.ws_seen = [for _ in 0..2 * n * band { 0 }];
+  }
+  w.ws_turn += 1;
+  goal = 2 * n * band;
+  heap = ThHeap { hp_n: 0, hp_key: [], hp_at: [] };
+  // A state is a side, a height, and which of the side's two triangles it goes on into: nothing
+  // turns back in a point.  Heights are levels of `step`, down to `wr_deep` under the land.
+  for j in 0..3 {
+    s = (w.ws_side[3 * ta + j] ?? -1);
+    if s < 0 || w.ws_g[s]? == TH_NONE { continue; }
+    off = th_off(w, s, ax, ay);
+    for b in 0..band {
+      z = th_level(w, s, b, step, band - low);
+      if abs(z - ha) > rule.wr_grade * off || !th_settled(w, s, z) { continue; }
+      d = th_depth_price(rule, w.ws_g[s]? - z);
+      if d > 0.0 { th_reach(w, heap, 2 * (s * band + b) + th_onward(w, s, ta), off * d + rule.wr_climb * abs(z - ha), -1, -1, TH_AIM * th_off(w, s, bx, by)); }
+    }
+  }
+  end = -1;
+  price = 1.0e18;
+#ends "every state is taken out of the heap once at its lowest price"
+  while true {
+    at = th_pop(heap);
+    if at < 0 { return null; }
+    if at == goal { break; }
+    if (w.ws_seen[at] ?? 0) == 0 - w.ws_turn { continue; }
+    w.ws_seen[at] = 0 - w.ws_turn;
+    d0 = w.ws_far[at]?;
+    if d0 > most { return null; }
+    into = (at % 2)?;
+    b0 = (((at - into) / 2)? % band)?;
+    s0 = ((((at - into) / 2)? - b0) / band)?;
+    z0 = th_level(w, s0, b0, step, band - low);
+    k = w.ws_tri[2 * s0 + into] ?? -1;
+    if k >= 0 {
+      if k == tb {
+        o2 = th_off(w, s0, bx, by);
+        whole = d0 + o2 + rule.wr_climb * abs(z0 - hb);
+        if abs(z0 - hb) <= rule.wr_grade * o2 && whole < price { price = whole; end = at; th_push(heap, whole, goal); }
+      }
+      for j2 in 0..3 {
+        if (w.ws_side[3 * k + j2] ?? -1) != s0 { continue; }
+        for o in 1..3 {
+          pass = 3 * k + (j2 + o) % 3 ?? 0;
+          s1 = (w.ws_side[3 * k + (j2 + 3 - o) % 3] ?? -1);
+          if s1 < 0 || (w.ws_mid[pass]?) == TH_NONE { continue; }
+          long = th_apart(w, s0, s1);
+          rise = rule.wr_grade * long;
+          foot = th_level(w, s1, 0, step, band - low);
+          for b1 in max(0, ceil(((z0 - rise - foot) / step)? - 0.001) as integer)..min(band, floor(((z0 + rise - foot) / step)? + 0.001) as integer + 1) {
+            z1 = foot + (b1 as float) * step;
+            if !th_settled(w, s1, z1) { continue; }
+            half = th_depth_price(rule, w.ws_mid[pass]? - 0.5 * (z0 + z1));
+            full = th_depth_price(rule, w.ws_g[s1]? - z1);
+            if half <= 0.0 || full <= 0.0 { continue; }
+            // Under the ground its slope and its wet do not matter.
+            cost = long * (0.5 * (half + full) + if half > 1.5 { 0.0 } else { w.ws_dear[pass]? - 1.0 })
+                   + rule.wr_climb * abs(z1 - z0) + if w.ws_wide[pass]? && half < 1.5 { rule.wr_river } else { 0.0 };
+            if w.ws_laid[pass]? { cost = cost * rule.wr_shared; }
+            th_reach(w, heap, 2 * (s1 * band + b1) + th_onward(w, s1, k), d0 + cost, at, pass, TH_AIM * th_off(w, s1, bx, by));
+          }
+        }
+      }
+    }
+  }
+  // Laid from its end back to where it began.
+  th_way_end(w, bx, by, hb, (((end - end % (2 * band)) / 2)? / band)?, tb);
+  for _ in 0..n {
+    b2 = (((end - end % 2) / 2)? % band)?;
+    s2 = ((((end - end % 2) / 2)? - b2) / band)?;
+    w.ws_z[s2] = th_level(w, s2, b2, step, band - low);
+    if (w.ws_by[end] ?? -1) < 0 { th_way_end(w, ax, ay, ha, s2, ta); break; }
+    w.ws_laid[w.ws_by[end]?] = true;
+    end = w.ws_back[end]?;
+  }
+  price
+}
+
+// Which of a side's two triangles is not `k`: 0 the first, 1 the second.
+fn th_onward(w: const TerrainWays, s: integer, k: integer) -> integer {
+  if (w.ws_tri[2 * s] ?? -1) == k { 1 } else { 0 }
+}
+
+fn th_off(w: const TerrainWays, s: integer, x: float, y: float) -> float {
+  dx = w.ws_x[s]? - x;
+  dy = w.ws_y[s]? - y;
+  sqrt(dx * dx + dy * dy)?
+}
+
+fn th_level(w: const TerrainWays, s: integer, b: integer, step: float, deep: integer) -> float {
+  ((round((w.ws_g[s]? / step)?) as integer + b + 1 - deep) as float) * step
+}
+
+// A side that is crossed already is crossed at that height.
+fn th_settled(w: const TerrainWays, s: integer, z: float) -> boolean {
+  was = w.ws_z[s]?;
+  was == TH_NONE || abs(was - z) < 0.01
+}
+
+// `aim` is the least the rest can cost, so the search heads for where it is going.
+fn th_reach(w: TerrainWays, heap: ThHeap, at: integer, cost: float, back: integer, by: integer, aim: float) {
+  seen = w.ws_seen[at] ?? 0;
+  if seen == 0 - w.ws_turn || (seen == w.ws_turn && (w.ws_far[at] ?? 0.0) <= cost) { return; }
+  w.ws_seen[at] = w.ws_turn;
+  w.ws_far[at] = cost;
+  w.ws_back[at] = back;
+  w.ws_by[at] = by;
+  th_push(heap, cost + aim, at);
+}
+
+fn th_way_end(w: TerrainWays, x: float, y: float, z: float, s: integer, k: integer) {
+  for e in w.ws_ends { if e.we_side == s && e.we_x == x && e.we_y == y { return; } }
+  w.ws_ends += [TerrainWayEnd { we_x: x, we_y: y, we_z: z, we_side: s, we_tri: k }];
+}
+
+// Draw the ways out straight, as far as the land lets them: each side's spot goes to where the
+// straight way between its neighbours crosses the side, while that is dry and no further off the
+// line's height than it was.  The heights a join steps by go to the land's own, as far as the
+// grade lets them, or level land would carry a bank.  `beside` is another rule's ways, eased already: where both cross a
+// side they keep apart.  Call it when everything is joined.
+//
+// Example: @HXT-022
+pub fn terrain_ways_ease(w: TerrainWays, t: Terrain, types: vector<TerrainType>, p: TerrainParams,
+                         rivers: const vector<TerrainRiver>, beside: const TerrainWays?) {
+  n = len(w.ws_g);
+  // The spots a side's line goes on to: the middle of those on its first triangle, and on its second.
+  on: vector<vector<integer>> = [for _ in 0..n { [] as vector<integer> }];
+  for q in 0..len(w.ws_laid) {
+    if !(w.ws_laid[q]?) { continue; }
+    (a, b, k) = th_pass(w, q);
+    for g in [(a, b), (b, a)] {
+      v = &on[g.0]!;
+      v += [if (w.ws_tri[2 * g.0] ?? -1) == k { g.1 } else { 0 - 1 - g.1 }];
+    }
+  }
+  for _ in 0..TH_EASES {
+    for s in 0..n {
+      if len(on[s]!) < 2 { continue; }
+      x1 = 0.0; y1 = 0.0; n1 = 0.0; x2 = 0.0; y2 = 0.0; n2 = 0.0;
+      for o in on[s]! {
+        if o >= 0 { x1 += w.ws_x[o]?; y1 += w.ws_y[o]?; n1 += 1.0; }
+        else { x2 += w.ws_x[0 - 1 - o]?; y2 += w.ws_y[0 - 1 - o]?; n2 += 1.0; }
+      }
+      if n1 == 0.0 || n2 == 0.0 { continue; }
+      x1 = (x1 / n1)?; y1 = (y1 / n1)?; x2 = (x2 / n2)?; y2 = (y2 / n2)?;
+      i = ((s - s % 3) / 3)?;
+      (cx, cy) = th_center(t, p, i);
+      (oc, ow) = th_side_to(w.ws_nx, s);
+      (ox, oy) = terrain_center(p, oc, ow);
+      ox -= cx;
+      oy -= cy;
+      down = (x2 - x1) * oy - (y2 - y1) * ox;
+      if abs(down) < 1.0 { continue; }
+      u = min(0.84, max(0.16, (((x2 - x1) * (y1 - cy) - (y2 - y1) * (x1 - cx)) / down)?));
+      if beside != null && beside!.ws_z[s]? != TH_NONE {
+        their = ((beside!.ws_x[s]? - cx) * ox + (beside!.ws_y[s]? - cy) * oy)? / (ox * ox + oy * oy) ?? 0.5;
+        mine = ((w.ws_x[s]? - cx) * ox + (w.ws_y[s]? - cy) * oy)? / (ox * ox + oy * oy) ?? 0.5;
+        if abs(u - their) < TH_BESIDE { u = if (mine >= their && their < 0.84 - TH_BESIDE) || their < 0.16 + TH_BESIDE { their + TH_BESIDE } else { their - TH_BESIDE }; }
+      }
+      x = cx + u * ox;
+      y = cy + u * oy;
+      if abs(x - w.ws_x[s]?) + abs(y - w.ws_y[s]?) < 5.0 { continue; }
+      // The last rounds look closely; the first only pull.
+      off = max(w.ws_rule.wr_cut, abs(w.ws_g[s]? - w.ws_z[s]?));
+      near = terrain_rivers_near(rivers, p, min(x, min(x1, x2)), min(y, min(y1, y2)), max(x, max(x1, x2)), max(y, max(y1, y2)));
+      good = true;
+      g2 = 0.0;
+      for e in [(x, y), (0.5 * (x + x1), 0.5 * (y + y1)), (0.5 * (x + x2), 0.5 * (y + y2)),
+                (0.75 * x + 0.25 * x1, 0.75 * y + 0.25 * y1), (0.75 * x + 0.25 * x2, 0.75 * y + 0.25 * y2)] {
+        if !good { break; }
+        m = terrain_sample(t, types, p, near, e.0, e.1);
+        if m.ts_water >= 2 || m.ts_h <= p.tp_sea + 1.0 || abs(m.ts_h - w.ws_z[s]?) > off + 30.0 { good = false; }
+        if e#index == 0 { g2 = m.ts_h; if m.ts_water == 1 || abs(g2 - w.ws_z[s]?) > off { good = false; } }
+      }
+      if good { w.ws_x[s] = x; w.ws_y[s] = y; w.ws_g[s] = g2; }
+    }
+    for s2 in 0..n {
+      g3 = w.ws_g[s2]?;
+      if len(on[s2]!) == 0 || abs(g3 - w.ws_z[s2]?) > w.ws_rule.wr_cut { continue; }
+      least = -1.0e18;
+      most = 1.0e18;
+      mean = 0.0;
+      for o2 in on[s2]! {
+        s3 = if o2 >= 0 { o2 } else { 0 - 1 - o2 };
+        d = w.ws_rule.wr_grade * th_apart(w, s2, s3);
+        least = max(least, w.ws_z[s3]? - d);
+        most = min(most, w.ws_z[s3]? + d);
+        mean += (w.ws_z[s3]? / (len(on[s2]!) as float))?;
+      }
+      for e2 in w.ws_ends { if e2.we_side == s2 {
+        d2 = w.ws_rule.wr_grade * th_off(w, s2, e2.we_x, e2.we_y);
+        least = max(least, e2.we_z - d2);
+        most = min(most, e2.we_z + d2);
+      } }
+      // Between the land and its neighbours, so that it does not follow every rise.
+      if least <= most { w.ws_z[s2] = min(most, max(least, max(g3 - w.ws_rule.wr_cut, min(g3 + w.ws_rule.wr_cut, 0.7 * g3 + 0.3 * mean)))); }
+    }
+  }
+}
+
+// How much a search trusts the straight way to where it goes.  Over `wr_shared` it may miss a course
+// that keeps to what is laid: on two worlds that made 3 to 4% more railway, in under half the time.
+const TH_AIM: float = 0.75;
+const TH_EASES: integer = 6;
+const TH_BESIDE: float = 0.13;     // of a side, between the ways of two rules
+
+// All that was laid, as lines.  A side's direction is that of the lines on both its sides
+// together, so each leaves a triangle the way the next goes on.
+//
+// Example: @HXT-022
+pub fn terrain_way_lines(w: const TerrainWays, t: Terrain, types: vector<TerrainType>, p: TerrainParams,
+                         rivers: const vector<TerrainRiver>) -> vector<TerrainLine> {
+  n = len(w.ws_g);
+  dx = [for _ in 0..n { 0.0 }];
+  dy = [for _ in 0..n { 0.0 }];
+  dz = [for _ in 0..n { 0.0 }];
+  many = [for _ in 0..n { 0.0 }];
+  for q in 0..len(w.ws_laid) {
+    if !(w.ws_laid[q]?) { continue; }
+    (a, b, k) = th_pass(w, q);
+    long = max(1.0, th_apart(w, a, b));
+    for g in [(a, b), (b, a)] {
+      sg = if (w.ws_tri[2 * g.0] ?? -1) == k { 1.0 } else { -1.0 };
+      dx[g.0] = dx[g.0]? + sg * ((w.ws_x[g.1]? - w.ws_x[g.0]?) / long)?;
+      dy[g.0] = dy[g.0]? + sg * ((w.ws_y[g.1]? - w.ws_y[g.0]?) / long)?;
+      dz[g.0] = dz[g.0]? + sg * ((w.ws_z[g.1]? - w.ws_z[g.0]?) / long)?;
+      many[g.0] = many[g.0]? + 1.0;
+    }
+  }
+  for e in w.ws_ends {
+    off = max(1.0, th_off(w, e.we_side, e.we_x, e.we_y));
+    se = if (w.ws_tri[2 * e.we_side] ?? -1) == e.we_tri { 1.0 } else { -1.0 };
+    dx[e.we_side] = dx[e.we_side]? + se * ((e.we_x - w.ws_x[e.we_side]?) / off)?;
+    dy[e.we_side] = dy[e.we_side]? + se * ((e.we_y - w.ws_y[e.we_side]?) / off)?;
+    dz[e.we_side] = dz[e.we_side]? + se * ((e.we_z - w.ws_z[e.we_side]?) / off)?;
+    many[e.we_side] = many[e.we_side]? + 1.0;
+  }
+  for s in 0..n {
+    if many[s]? == 0.0 { continue; }
+    l = max(1.0e-6, sqrt(dx[s]? * dx[s]? + dy[s]? * dy[s]?)?);
+    dx[s] = (dx[s]? / l)?;
+    dy[s] = (dy[s]? / l)?;
+    dz[s] = (dz[s]? / many[s])?;
+  }
+  out: vector<TerrainLine> = [];
+  for q2 in 0..len(w.ws_laid) {
+    if !(w.ws_laid[q2]?) { continue; }
+    (a2, b2, k2) = th_pass(w, q2);
+    sa = if (w.ws_tri[2 * a2] ?? -1) == k2 { 1.0 } else { -1.0 };
+    sb = if (w.ws_tri[2 * b2] ?? -1) == k2 { 1.0 } else { -1.0 };
+    out += [th_line(w, t, types, p, rivers,
+                    [w.ws_x[a2]?, w.ws_y[a2]?, w.ws_z[a2]?, sa * dx[a2]?, sa * dy[a2]?, sa * dz[a2]?],
+                    [w.ws_x[b2]?, w.ws_y[b2]?, w.ws_z[b2]?, sb * dx[b2]?, sb * dy[b2]?, sb * dz[b2]?])];
+  }
+  for e2 in w.ws_ends {
+    s3 = e2.we_side;
+    s4 = if (w.ws_tri[2 * s3] ?? -1) == e2.we_tri { 1.0 } else { -1.0 };
+    out += [th_line(w, t, types, p, rivers, [e2.we_x, e2.we_y, e2.we_z, 0.0, 0.0, 0.0],
+                    [w.ws_x[s3]?, w.ws_y[s3]?, w.ws_z[s3]?, s4 * dx[s3]?, s4 * dy[s3]?, s4 * dz[s3]?])];
+  }
+  out
+}
+
+// A pass by its number: its two sides and its triangle.
+fn th_pass(w: const TerrainWays, q: integer) -> (integer, integer, integer) {
+  j = (q % 3)?;
+  k = ((q - j) / 3)?;
+  ((w.ws_side[3 * k + (j + 1) % 3] ?? -1), (w.ws_side[3 * k + (j + 2) % 3] ?? -1), k)
+}
+
+// A curve between two ends, each a place, a height, and the way and slope it goes INTO the curve.
+fn th_line(w: const TerrainWays, t: Terrain, types: vector<TerrainType>, p: TerrainParams, rivers: const vector<TerrainRiver>,
+           a: const vector<float>, b: const vector<float>) -> TerrainLine {
+  ex = b[0]? - a[0]?;
+  ey = b[1]? - a[1]?;
+  long = max(1.0, sqrt(ex * ex + ey * ey)?);
+  m = 0.38 * long;
+  steps = max(2, ceil((long / TH_WAY_STEP)?) as integer);
+  l = TerrainLine { tl_x: [], tl_y: [], tl_z: [], tl_on: [], tl_x0: 1.0e18, tl_y0: 1.0e18, tl_x1: -1.0e18, tl_y1: -1.0e18 };
+  for i in 0..=steps {
+    f = ((i as float) / (steps as float))?;
+    g = 1.0 - f;
+    // A cubic with its inner points along the two directions; its height the same, by slope.
+    c0 = g * g * g; c1 = 3.0 * g * g * f; c2 = 3.0 * g * f * f; c3 = f * f * f;
+    x = c0 * a[0]? + c1 * (a[0]? + m * a[3]?) + c2 * (b[0]? + m * b[3]?) + c3 * b[0]?;
+    y = c0 * a[1]? + c1 * (a[1]? + m * a[4]?) + c2 * (b[1]? + m * b[4]?) + c3 * b[1]?;
+    z = c0 * a[2]? + c1 * (a[2]? + long / 3.0 * a[5]?) + c2 * (b[2]? + long / 3.0 * b[5]?) + c3 * b[2]?;
+    l.tl_x += [x]; l.tl_y += [y]; l.tl_z += [z];
+    l.tl_x0 = min(l.tl_x0, x); l.tl_x1 = max(l.tl_x1, x);
+    l.tl_y0 = min(l.tl_y0, y); l.tl_y1 = max(l.tl_y1, y);
+  }
+  near = terrain_rivers_near(rivers, p, l.tl_x0, l.tl_y0, l.tl_x1, l.tl_y1);
+  for i2 in 0..=steps {
+    s = terrain_sample(t, types, p, near, l.tl_x[i2]?, l.tl_y[i2]?);
+    d = s.ts_h - l.tl_z[i2]?;
+    l.tl_on += [if d > w.ws_rule.wr_cut && w.ws_rule.wr_under > 0.0 { 1 }
+                else if s.ts_water != 0 || s.ts_h <= p.tp_sea || d < 0.0 - w.ws_rule.wr_cut { 2 } else { 0 }];
+  }
+  // One point in the open between two tunnels, or one under, is not worth its two mouths.
+  for i3 in 1..steps {
+    if (l.tl_on[i3 - 1]?) == (l.tl_on[i3 + 1]?) && ((l.tl_on[i3]?) == 1 || (l.tl_on[i3 - 1]?) == 1) { l.tl_on[i3] = l.tl_on[i3 - 1]?; }
+  }
+  l
+}
+
+// One place where two lines cross, how much higher the other lies there, and how far that is felt.
+struct ThMeet { me_x: float, me_y: float, me_up: float, me_wide: float }
+
+// Where lines cross `others` on the ground they take their height: a level crossing.  The height
+// lies level for `reach` about it, and eases off from there no steeper than `grade` more than the
+// line had; it goes by the distance to the crossing, so lines that join each other stay joined.
+// For the lines of a second rule, once the first's are known.
+// More than `clear` apart in height they do not meet: one passes over the other.  0 is no such limit.
+//
+// Example: @HXT-023
+pub fn terrain_lines_meet(lines: vector<TerrainLine>, others: const vector<TerrainLine>, reach: float, grade: float, clear: float = 0.0) {
+  meets: vector<ThMeet> = [];
+  for l in lines {
+    for o in others {
+      if o.tl_x1 < l.tl_x0 || o.tl_x0 > l.tl_x1 || o.tl_y1 < l.tl_y0 || o.tl_y0 > l.tl_y1 { continue; }
+      for i in 0..len(l.tl_x) - 1 {
+        ax = l.tl_x[i]?; ay = l.tl_y[i]?;
+        ux = l.tl_x[i + 1]? - ax; uy = l.tl_y[i + 1]? - ay;
+        for k in 0..len(o.tl_x) - 1 {
+          if (l.tl_on[i]?) == 1 || (o.tl_on[k]?) == 1 { continue; }
+          vx = o.tl_x[k + 1]? - o.tl_x[k]?; vy = o.tl_y[k + 1]? - o.tl_y[k]?;
+          turn = ux * vy - uy * vx;
+          if abs(turn) < 1.0e-9 { continue; }
+          px = o.tl_x[k]? - ax; py = o.tl_y[k]? - ay;
+          f = ((px * vy - py * vx) / turn)?;
+          g = ((px * uy - py * ux) / turn)?;
+          if f < 0.0 || f > 1.0 || g < 0.0 || g > 1.0 { continue; }
+          up = o.tl_z[k]? + g * (o.tl_z[k + 1]? - o.tl_z[k]?) - l.tl_z[i]? - f * (l.tl_z[i + 1]? - l.tl_z[i]?);
+          if clear > 0.0 && abs(up) > clear { continue; }
+          // The steepest of the easing is one and a half times its mean.
+          meets += [ThMeet { me_x: ax + f * ux, me_y: ay + f * uy, me_up: up, me_wide: reach + (1.5 * abs(up) / grade)? }];
+        }
+      }
+    }
+  }
+  for l2 in lines { for i2 in 0..len(l2.tl_x) {
+    sum = 0.0;
+    all = 0.0;
+    most = 0.0;
+    for m in meets {
+      dx = m.me_x - l2.tl_x[i2]?;
+      dy = m.me_y - l2.tl_y[i2]?;
+      if abs(dx) > m.me_wide || abs(dy) > m.me_wide { continue; }
+      h = th_unit(((m.me_wide - sqrt(dx * dx + dy * dy)?) / (m.me_wide - 0.4 * reach))?);
+      h = h * h * (3.0 - 2.0 * h);
+      // Between two crossings the nearer one says more.
+      e = h * h * h;
+      sum += e * m.me_up;
+      all += e;
+      most = max(most, h);
+    }
+    if all > 0.0 { l2.tl_z[i2] = l2.tl_z[i2]? + most * (sum / all)?; }
+  } }
+}
+
+// The lines that come within `reach` of a box.  Ask those instead of all of them.
+//
+// Example: @HXT-023
+pub fn terrain_lines_near(lines: const vector<TerrainLine>, x0: float, y0: float, x1: float, y1: float, reach: float) -> vector<TerrainLine> {
+  out: vector<TerrainLine> = [];
+  for l in lines {
+    if l.tl_x1 < x0 - reach || l.tl_x0 > x1 + reach || l.tl_y1 < y0 - reach || l.tl_y0 > y1 + reach { continue; }
+    out += [l];
+  }
+  out
+}
+
+// The nearest place on any of these lines; `la_off` is 1e9 when there are none.
+//
+// Example: @HXT-023
+pub fn terrain_line_at(lines: const vector<TerrainLine>, x: float, y: float) -> TerrainLineAt {
+  out = TerrainLineAt { la_off: 1.0e9, la_z: 0.0, la_on: 0, la_line: -1 };
+  for l in lines {
+    gx = max(0.0, max(l.tl_x0 - x, x - l.tl_x1));
+    gy = max(0.0, max(l.tl_y0 - y, y - l.tl_y1));
+    if gx * gx + gy * gy >= out.la_off * out.la_off { continue; }
+    for i in 0..len(l.tl_x) - 1 {
+      ax = l.tl_x[i]?;
+      ay = l.tl_y[i]?;
+      ex = l.tl_x[i + 1]? - ax;
+      ey = l.tl_y[i + 1]? - ay;
+      f = th_unit((((x - ax) * ex + (y - ay) * ey) / max(1.0e-6, ex * ex + ey * ey))?);
+      px = ax + f * ex - x;
+      py = ay + f * ey - y;
+      off = sqrt(px * px + py * py)?;
+      if off >= out.la_off { continue; }
+      out.la_off = off;
+      out.la_z = l.tl_z[i]? * (1.0 - f) + l.tl_z[i + 1]? * f;
+      out.la_on = l.tl_on[if f < 0.5 { i } else { i + 1 }]?;
+      out.la_line = l#index;
+    }
+  }
+  out
+}
+
+// ---------------------------------------------------------------------------
+// Pieces: what a triangle holds, drawn once, turned onto the map and joined.
+// ---------------------------------------------------------------------------
+//
+// A piece is drawn in a triangle with corners A, B and C.  Its ways run from a side to a side, or end
+// inside, or leave another way of the piece.  Every triangle draws its piece as if it were alone; then
+// each SIDE pairs what reaches it from both, so any piece may lie beside any other.  A pair meets on one
+// spot and both grow towards it from the start.  What is left over ends short of the side or past it,
+// never on it, so the side does not show.
+
+// One way of a piece.
+pub struct TerrainPieceWay {
+  pub pw_from: text,            // "AB", "AC", "BC", or "" when it starts inside
+  pub pw_at:   float,           // how far along that side, from its first letter
+  pub pw_to:   text,
+  pub pw_end:  float,
+  pub pw_via:  vector<float>,   // the points between, two numbers each: the share towards B and towards C
+  pub pw_off:  integer = -1,    // the way of this piece it leaves, one named before it
+  pub pw_t:    float = 0.0,     // and how far along that one
+}
+
+pub struct TerrainPiece { pub pc_name: text, pub pc_weight: float, pub pc_ways: vector<TerrainPieceWay> }
+
+// A way as it lies on the map.  Those it joins or leaves are named by their place in the answer; -1 is none.
+pub struct TerrainStroke {
+  pub so_x: vector<float>, pub so_y: vector<float>,
+  pub so_h: vector<float>,      // the land there
+  pub so_stem: integer,         // the stroke it leaves, which it starts on
+  pub so_root: integer,         // at which of that one's points
+  pub so_a: integer,            // the stroke it goes on into before its first point
+  pub so_b: integer,            // and after its last
+}
+
+pub const TERRAIN_LIMB: float = 0.68;   // how thick a limb is, by the stem it leaves
+const TH_PAIR:  float = 0.45;   // of a side: further apart two ways are no pair
+const TH_ROOM:  float = 0.13;   // the least between two spots on a side, and to its ends
+const TH_LEAST: float = 0.30;   // of a side: a shorter one that joins nothing is not laid
+const TH_CURVE: integer = 40;
+
+struct ThPull {                 // an end of a way while it is laid
+  pl_side: integer, pl_u: float,
+  pl_met: boolean, pl_x: float, pl_y: float, pl_dx: float, pl_dy: float, pl_mate: integer,
+}
+
+struct ThPiece {                // a way while it is laid
+  pi_tri: integer, pi_n: integer,
+  pi_off: integer, pi_t: float,
+  pi_x: vector<float>, pi_y: vector<float>,
+  pi_a: ThPull, pi_b: ThPull,
+}
+
+struct ThPairs { pr_n: integer, pr_sum: float, pr_a: vector<integer>, pr_b: vector<integer> }
+
+// Why these pieces cannot be laid; "" when they can.
+pub fn terrain_pieces_fault(pieces: const vector<TerrainPiece>) -> text {
+  most = 0.0;
+  for c in pieces {
+    if c.pc_weight < 0.0 { return "{c.pc_name}: weighs less than nothing"; }
+    most += c.pc_weight;
+    for w in c.pc_ways {
+      for s in [w.pw_from, w.pw_to] { if s != "" && s != "AB" && s != "AC" && s != "BC" { return "{c.pc_name}: no side is called '{s}'"; } }
+      if w.pw_off >= w#index { return "{c.pc_name}: a way leaves one that is not named before it"; }
+      if w.pw_off >= 0 && w.pw_from != "" { return "{c.pc_name}: a way leaves another and a side too"; }
+      if len(w.pw_via) < 2 || len(w.pw_via) % 2 != 0 { return "{c.pc_name}: a way needs a point inside, of two numbers"; }
+      for i in 0..(len(w.pw_via) / 2)? {
+        b = w.pw_via[2 * i]?;
+        t = w.pw_via[2 * i + 1]?;
+        if b < 0.0 || t < 0.0 || b + t > 1.0 { return "{c.pc_name}: ({b}, {t}) lies outside the triangle"; }
+      }
+    }
+  }
+  if most <= 0.0 { "no piece weighs anything" } else { "" }
+}
+
+fn th_pull_none() -> ThPull { ThPull { pl_side: -1, pl_u: 0.0, pl_met: false, pl_x: 0.0, pl_y: 0.0, pl_dx: 0.0, pl_dy: 0.0, pl_mate: -1 } }
+
+// The end of a way at a side of its piece; `turn` says which corner of the triangle each letter is.
+fn th_pull(nx: integer, ny: integer, k: integer, turn: const vector<integer>, name: text, u: float) -> ThPull {
+  out = th_pull_none();
+  if name == "" { return out; }
+  a = turn[if name == "BC" { 1 } else { 0 }]?;
+  b = turn[if name == "AB" { 1 } else { 2 }]?;
+  j = if a + b == 1 { 0 } else if a + b == 2 { 1 } else { 2 };
+  out.pl_side = th_tri_side(nx, ny, k, j);
+  // The corner the side is told from: a triangle's third side starts at the corner to its left or its right.
+  first = if j < 2 { 0 } else if k % 2 == 0 { 1 } else { 2 };
+  out.pl_u = if a == first { u } else { 1.0 - u };
+  out
+}
+
+fn th_corner(t: Terrain, p: TerrainParams, k: integer, j: integer) -> (float, float) {
+  up = (k % 2)?;
+  i = ((k - up) / 2)?;
+  if j == 0 { return th_center(t, p, i); }
+  c = (i % t.tr_nx)?;
+  (oc, ow) = hex_neighbor(c, ((i - c) / t.tr_nx)?, up + j - 1);
+  terrain_center(p, oc, ow)
+}
+
+fn th_side_at(t: Terrain, p: TerrainParams, s: integer, u: float) -> (float, float) {
+  (oc, ow) = th_side_to(t.tr_nx, s);
+  (ax, ay) = th_center(t, p, ((s - s % 3) / 3)?);
+  (bx, by) = terrain_center(p, oc, ow);
+  (ax + u * (bx - ax), ay + u * (by - ay))
+}
+
+// The most pairs that keep their order along the side, and of those the closest.
+fn th_pairs(us: const vector<float>, vs: const vector<float>, i: integer, j: integer) -> ThPairs {
+  if i >= len(us) || j >= len(vs) { return ThPairs { pr_n: 0, pr_sum: 0.0, pr_a: [], pr_b: [] }; }
+  best = th_pairs(us, vs, i + 1, j);
+  other = th_pairs(us, vs, i, j + 1);
+  if other.pr_n > best.pr_n || (other.pr_n == best.pr_n && other.pr_sum < best.pr_sum) { best = other; }
+  gap = abs(us[i]? - vs[j]?);
+  if gap <= TH_PAIR {
+    both = th_pairs(us, vs, i + 1, j + 1);
+    if both.pr_n + 1 > best.pr_n || (both.pr_n + 1 == best.pr_n && both.pr_sum + gap < best.pr_sum) {
+      both.pr_n += 1;
+      both.pr_sum += gap;
+      both.pr_a += [i];
+      both.pr_b += [j];
+      best = both;
+    }
+  }
+  best
+}
+
+// A cubic B-spline over these points.  It leaves its first and its last along the line to the next,
+// and stays inside the hull of them all, so inside the triangle.
+fn th_spline(x: const vector<float>, y: const vector<float>) -> (vector<float>, vector<float>) {
+  px = [for v in x { v }];
+  py = [for v in y { v }];
+  if len(px) == 2 { px = [px[0]?, px[0]?, px[1]?, px[1]?]; py = [py[0]?, py[0]?, py[1]?, py[1]?]; }
+  if len(px) == 3 {
+    px = [px[0]?, 0.33 * px[0]? + 0.67 * px[1]?, 0.33 * px[2]? + 0.67 * px[1]?, px[2]?];
+    py = [py[0]?, 0.33 * py[0]? + 0.67 * py[1]?, 0.33 * py[2]? + 0.67 * py[1]?, py[2]?];
+  }
+  n = len(px);
+  ox: vector<float> = [];
+  oy: vector<float> = [];
+  for i in 0..=TH_CURVE {
+    at = ((n - 3) as float) * (i as float) / (TH_CURVE as float) ?? 0.0;
+    k = min(3 + (floor(at) as integer), n - 1);
+    dx = [for j in k - 3..=k { px[j]? }];
+    dy = [for j in k - 3..=k { py[j]? }];
+    for q in 1..4 {
+      for j in rev(q..4) {
+        a = th_knot(n, j + k - 3);
+        f = ((at - a) / (th_knot(n, j + k + 1 - q) - a))?;
+        dx[j] = dx[j - 1]? + f * (dx[j]? - dx[j - 1]?);
+        dy[j] = dy[j - 1]? + f * (dy[j]? - dy[j - 1]?);
+      }
+    }
+    ox += [dx[3]?];
+    oy += [dy[3]?];
+  }
+  (ox, oy)
+}
+
+fn th_knot(n: integer, i: integer) -> float { min((n - 3) as float, max(0.0, (i - 3) as float)) }
+
+fn th_long(x: const vector<float>, y: const vector<float>) -> float {
+  sum = 0.0;
+  for i in 1..len(x) { sum += sqrt((x[i]? - x[i - 1]?) * (x[i]? - x[i - 1]?) + (y[i]? - y[i - 1]?) * (y[i]? - y[i - 1]?))?; }
+  sum
+}
+
+// The same line with its points `step` apart, or a little less; it keeps both its ends.
+fn th_even(x: const vector<float>, y: const vector<float>, step: float) -> (vector<float>, vector<float>) {
+  long = th_long(x, y);
+  n = max(2, ceil((long / step)?) as integer);
+  gap = long / (n as float) ?? 0.0;
+  ox = [x[0]?];
+  oy = [y[0]?];
+  gone = 0.0;
+  for i in 1..len(x) {
+    ex = x[i]? - x[i - 1]?;
+    ey = y[i]? - y[i - 1]?;
+    d = sqrt(ex * ex + ey * ey)?;
+    #ends "the length told grows by a step each round"
+    while len(ox) < n && (len(ox) as float) * gap <= gone + d {
+      f = th_unit((((len(ox) as float) * gap - gone) / max(1.0e-9, d))?);
+      ox += [x[i - 1]? + f * ex];
+      oy += [y[i - 1]? + f * ey];
+    }
+    gone += d;
+  }
+  ox += [x[-1]?];
+  oy += [y[-1]?];
+  (ox, oy)
+}
+
+// How an end that joins nothing is drawn.
+const TH_SPOT:  integer = 0;    // at its spot, or where it wanted to cross
+const TH_INNER: integer = 1;    // at its last point inside
+const TH_TIP:   integer = 2;    // at (te_x, te_y)
+struct ThTip { te_how: integer, te_x: float, te_y: float }
+
+// The points of a way from its end up to its last point inside, (ix, iy), which is not among them.
+fn th_out(t: Terrain, p: TerrainParams, e: const ThPull, tip: const ThTip, ix: float, iy: float) -> (vector<float>, vector<float>) {
+  none: vector<float> = [];
+  if e.pl_met {
+    k = 0.4 * sqrt((ix - e.pl_x) * (ix - e.pl_x) + (iy - e.pl_y) * (iy - e.pl_y))?;
+    return ([e.pl_x, e.pl_x + k * e.pl_dx], [e.pl_y, e.pl_y + k * e.pl_dy]);
+  }
+  if e.pl_side < 0 || tip.te_how == TH_INNER { return (none, none); }
+  if tip.te_how == TH_TIP { return ([tip.te_x], [tip.te_y]); }
+  (x, y) = th_side_at(t, p, e.pl_side, e.pl_u);
+  ([x], [y])
+}
+
+// A way as a curve.  A limb runs with its stem first, from (rx, ry) along (gx, gy), and then bends off.
+fn th_draw(t: Terrain, p: TerrainParams, w: const ThPiece, a: const ThTip, b: const ThTip,
+           root: boolean, rx: float, ry: float, gx: float, gy: float) -> (vector<float>, vector<float>) {
+  // The points inside lean towards the spots, so a way is going there from the start.
+  m = len(w.pi_x);
+  ix = [for v in w.pi_x { v }];
+  iy = [for v in w.pi_y { v }];
+  for e in [(w.pi_a, 0), (w.pi_b, 1)] {
+    if !e.0.pl_met { continue; }
+    (wx, wy) = th_side_at(t, p, e.0.pl_side, e.0.pl_u);
+    for i in 0..m {
+      f = 0.3 * (1.0 - ((if e.1 == 0 { i } else { m - 1 - i }) as float) / (m as float))?;
+      ix[i] = ix[i]? + f * (e.0.pl_x - wx);
+      iy[i] = iy[i]? + f * (e.0.pl_y - wy);
+    }
+  }
+  hx: vector<float> = [];
+  hy: vector<float> = [];
+  if root {
+    k = 0.55 * sqrt((ix[0]? - rx) * (ix[0]? - rx) + (iy[0]? - ry) * (iy[0]? - ry))?;
+    hx += [rx, rx + k * gx];
+    hy += [ry, ry + k * gy];
+  }
+  (ax, ay) = th_out(t, p, w.pi_a, a, ix[0]?, iy[0]?);
+  hx += ax;
+  hy += ay;
+  hx += ix;
+  hy += iy;
+  (bx, by) = th_out(t, p, w.pi_b, b, ix[-1]?, iy[-1]?);
+  for i3 in rev(0..len(bx)) { hx += [bx[i3]?]; hy += [by[i3]?]; }
+  if len(hx) < 2 { return (hx, hy); }
+  th_spline(hx, hy)
+}
+
+// Lay these pieces over a map.  `takes` says of each triangle (`terrain_ways`' order: a cell's place
+// times two, and which of the two above it) whether it holds one.  `half` is how wide half a stroke is at
+// its thickest and `step` how far apart its points lie, in metres.  `land` answers the height of a place,
+// null where none may lie; a stroke ends before such a place and before one it does not belong to.
+//
+// Example: @HXT-025
+pub fn terrain_pieces_lay(t: Terrain, p: TerrainParams, pieces: const vector<TerrainPiece>, takes: const vector<boolean>,
+                          seed: integer, half: float, step: float, land: fn(float, float) -> float?) -> vector<TerrainStroke> {
+  ways: vector<ThPiece> = [];
+  at = [for _ in 0..=len(takes) { 0 }];         // where each triangle's ways begin
+  for k in 0..len(takes) {
+    at[k] = len(ways);
+    if takes[k]? { th_piece(ways, t, p, pieces, seed, k); }
+  }
+  at[len(takes)] = len(ways);
+  th_meet(ways, at, t, p);
+  th_finish(ways, at, t, p, takes, seed, half, step, land)
+}
+
+// The piece of one triangle, turned and as if alone.
+fn th_piece(out: vector<ThPiece>, t: Terrain, p: TerrainParams, pieces: const vector<TerrainPiece>, seed: integer, k: integer) {
+  all = 0.0;
+  for c in pieces { all += c.pc_weight; }
+  left = all * terrain_hash01(seed, k, 1, 51);
+  pick = 0;
+  for c2 in pieces { left -= c2.pc_weight; pick = c2#index; if left < 0.0 { break; } }
+  turn = [[0, 1, 2], [1, 2, 0], [2, 0, 1], [0, 2, 1], [2, 1, 0], [1, 0, 2]][floor(6.0 * terrain_hash01(seed, k, 2, 51)) as integer]?;
+  (ax, ay) = th_corner(t, p, k, turn[0]?);
+  (bx, by) = th_corner(t, p, k, turn[1]?);
+  (cx, cy) = th_corner(t, p, k, turn[2]?);
+  first = len(out);
+  for w in pieces[pick]?.pc_ways {
+    n = w#index;
+    v = ThPiece { pi_tri: k, pi_n: n, pi_off: if w.pw_off < 0 { -1 } else { first + w.pw_off }, pi_t: w.pw_t, pi_x: [], pi_y: [],
+                  pi_a: th_pull(t.tr_nx, t.tr_ny, k, turn, w.pw_from, w.pw_at + 0.10 * (terrain_hash01(seed, k, 3 + 2 * n, 52) - 0.5)),
+                  pi_b: th_pull(t.tr_nx, t.tr_ny, k, turn, w.pw_to, w.pw_end + 0.10 * (terrain_hash01(seed, k, 4 + 2 * n, 52) - 0.5)) };
+    for i in 0..(len(w.pw_via) / 2)? {
+      b = w.pw_via[2 * i]?;
+      c3 = w.pw_via[2 * i + 1]?;
+      v.pi_x += [(1.0 - b - c3) * ax + b * bx + c3 * cx];
+      v.pi_y += [(1.0 - b - c3) * ay + b * by + c3 * cy];
+    }
+    out += [v];
+  }
+}
+
+struct ThReach { rc_u: float, rc_way: integer, rc_end: integer }
+
+// What reaches side `s` from triangle `k`, in order along it.
+fn th_reach(ways: const vector<ThPiece>, at: const vector<integer>, k: integer, s: integer) -> vector<ThReach> {
+  out: vector<ThReach> = [];
+  for i in at[k]?..at[k + 1]? {
+    if (ways[i]?.pi_a.pl_side) == s { out += [ThReach { rc_u: ways[i]?.pi_a.pl_u, rc_way: i, rc_end: 0 }]; }
+    if (ways[i]?.pi_b.pl_side) == s { out += [ThReach { rc_u: ways[i]?.pi_b.pl_u, rc_way: i, rc_end: 1 }]; }
+  }
+  out.sort_by(|r| { r.rc_u });
+  out
+}
+
+// The point inside that comes nearest an end.
+fn th_inner(w: const ThPiece, end: integer) -> (float, float) {
+  if end == 0 { (w.pi_x[0]?, w.pi_y[0]?) } else { (w.pi_x[-1]?, w.pi_y[-1]?) }
+}
+
+fn th_join(w: ThPiece, end: integer, to: const ThPull) { if end == 0 { w.pi_a = to; } else { w.pi_b = to; } }
+
+fn th_top(up: vector<integer>, i: integer) -> integer {
+  k = i;
+  #ends "every step goes to a lower number"
+  while (up[k]?) != k { k = up[k]?; }
+  k
+}
+
+// Every side pairs what reaches it from its two triangles.  A pair that would close a ring is none.
+fn th_meet(ways: vector<ThPiece>, at: const vector<integer>, t: Terrain, p: TerrainParams) {
+  up = [for i in 0..len(ways) { if (ways[i]?.pi_off) >= 0 { th_own(ways, i) } else { i } }];
+  for s in 0..3 * t.tr_nx * t.tr_ny {
+    (k, o) = th_side_tris(t.tr_nx, t.tr_ny, s);
+    if k < 0 || o < 0 || at[k]? == at[k + 1]? || at[o]? == at[o + 1]? { continue; }
+    a = th_reach(ways, at, k, s);
+    b = th_reach(ways, at, o, s);
+    if len(a) == 0 || len(b) == 0 { continue; }
+    m = th_pairs([for r in a { r.rc_u }], [for r in b { r.rc_u }], 0, 0);
+    (px, py) = th_side_at(t, p, s, 0.0);
+    (qx, qy) = th_side_at(t, p, s, 1.0);
+    long = (qx - px) * (qx - px) + (qy - py) * (qy - py);
+    used: vector<float> = [];
+    for i in 0..m.pr_n {
+      ra = a[m.pr_a[i]?]?;
+      rb = b[m.pr_b[i]?]?;
+      na = ra.rc_way;
+      nb = rb.rc_way;
+      (ax, ay) = th_inner(ways[na]!, ra.rc_end);
+      (bx, by) = th_inner(ways[nb]!, rb.rc_end);
+      // The spot is where the straight way between the two crosses the side.
+      da = (ax - px) * (qy - py) - (ay - py) * (qx - px);
+      db = (bx - px) * (qy - py) - (by - py) * (qx - px);
+      f = (da / (da - db))?;
+      u = min(1.0 - TH_ROOM, max(TH_ROOM, (((ax + f * (bx - ax) - px) * (qx - px) + (ay + f * (by - ay) - py) * (qy - py)) / long)?));
+      full = false;
+      for v in used { if abs(v - u) < TH_ROOM { full = true; } }
+      ta = th_top(up, ra.rc_way);
+      tb = th_top(up, rb.rc_way);
+      if full || ta == tb { continue; }
+      used += [u];
+      up[max(ta, tb)] = min(ta, tb);
+      d = max(1.0e-6, sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by))?);
+      sx = px + u * (qx - px);
+      sy = py + u * (qy - py);
+      ux = ((ax - bx) / d)?;
+      uy = ((ay - by) / d)?;
+      th_join(ways[na]!, ra.rc_end, ThPull { pl_side: s, pl_u: ra.rc_u, pl_met: true, pl_x: sx, pl_y: sy, pl_dx: ux, pl_dy: uy, pl_mate: rb.rc_way });
+      th_join(ways[nb]!, rb.rc_end, ThPull { pl_side: s, pl_u: rb.rc_u, pl_met: true, pl_x: sx, pl_y: sy, pl_dx: 0.0 - ux, pl_dy: 0.0 - uy, pl_mate: ra.rc_way });
+    }
+  }
+}
+
+// The way a limb belongs to in the end; itself for a stem.
+fn th_own(ways: const vector<ThPiece>, i: integer) -> integer {
+  k = i;
+  #ends "a limb leaves a way named before it"
+  while (ways[k]?.pi_off) >= 0 { k = ways[k]?.pi_off; }
+  k
+}
+
+struct ThMark { mk_x: float, mk_y: float, mk_own: integer }
+
+// Draw them all: give what is left over its end, and stop each before water and before its neighbours.
+fn th_finish(ways: const vector<ThPiece>, at: const vector<integer>, t: Terrain, p: TerrainParams, takes: const vector<boolean>,
+             seed: integer, half: float, step: float, land: fn(float, float) -> float?) -> vector<TerrainStroke> {
+  plain = ThTip { te_how: TH_SPOT, te_x: 0.0, te_y: 0.0 };
+  // Each as it would lie if it ran to its sides: what the ends that go past a side look at.
+  bx: vector<vector<float>> = [];
+  by: vector<vector<float>> = [];
+  for w in ways {
+    rx = 0.0; ry = 0.0; gx = 0.0; gy = 0.0;
+    if w.pi_off >= 0 { (rx, ry, gx, gy) = th_leave(bx[w.pi_off]?, by[w.pi_off]?, th_root(len(bx[w.pi_off]?), w.pi_t)); }
+    (cx, cy) = th_draw(t, p, w, plain, plain, w.pi_off >= 0, rx, ry, gx, gy);
+    bx += [cx];
+    by += [cy];
+  }
+  nx = t.tr_nx + 2;
+  marks: vector<vector<ThMark>> = [];
+  for _ in 0..nx * (t.tr_ny + 2) { marks += [[] as vector<ThMark>]; }
+  out: vector<TerrainStroke> = [];
+  place = [for _ in 0..len(ways) { -1 }];       // where each is in the answer
+  from = [for _ in 0..len(ways) { 0 }];         // how many of its first points were cut off
+  full = [for _ in 0..len(ways) { 0 }];         // and how many it had
+  heads = [for _ in 0..len(ways) { false }];    // whether it still reaches its first spot, and its last
+  tails = [for _ in 0..len(ways) { false }];
+  for w2 in ways {
+    i = w2#index;
+    root = -1;
+    stem = -1;
+    if w2.pi_off >= 0 && place[w2.pi_off]? >= 0 {
+      root = th_root(full[w2.pi_off]?, w2.pi_t) - from[w2.pi_off]?;
+      stem = place[w2.pi_off]?;
+      if root < 1 || root > len(out[stem]?.so_x) - 2 { root = -1; stem = -1; }
+    }
+    rx2 = 0.0; ry2 = 0.0; gx2 = 0.0; gy2 = 0.0;
+    if root >= 0 { (rx2, ry2, gx2, gy2) = th_leave(out[stem]?.so_x, out[stem]?.so_y, root); }
+    (dx, dy) = th_draw(t, p, w2, th_tip(ways, at, bx, by, t, p, takes, seed, half, i, 0), th_tip(ways, at, bx, by, t, p, takes, seed, half, i, 1),
+                       root >= 0, rx2, ry2, gx2, gy2);
+    if len(dx) < 2 || th_long(dx, dy) < step { continue; }
+    (ex, ey) = th_even(dx, dy, step);
+    kin = th_kin(ways, at, i);
+    // The longest run of points with nothing in the way; a limb's is the one at its stem.
+    h = [for v in 0..len(ex) { if th_near(marks, nx, p, ex[v]?, ey[v]?, 2.0 * half, kin) { TH_NONE } else { land(ex[v]?, ey[v]?) ?? TH_NONE } }];
+    (best, most) = th_run(h, stem >= 0);
+    if most < 2 { continue; }
+    met_a = w2.pi_a.pl_met && best == 0;
+    met_b = w2.pi_b.pl_met && best + most == len(h);
+    bears = false;
+    for j2 in i + 1..at[w2.pi_tri + 1]? { if (ways[j2]?.pi_off) == i { bears = true; } }
+    if !met_a && !met_b && !bears && ((most - 1) as float) * step < p.tp_tile * if stem >= 0 { 0.4 * TH_LEAST } else { TH_LEAST } { continue; }
+    place[i] = len(out);
+    from[i] = best;
+    full[i] = len(h);
+    heads[i] = met_a;
+    tails[i] = met_b;
+    out += [TerrainStroke { so_x: [for a in best..best + most { ex[a]? }], so_y: [for a2 in best..best + most { ey[a2]? }],
+                            so_h: [for a3 in best..best + most { h[a3]? }], so_stem: stem, so_root: root, so_a: -1, so_b: -1 }];
+    for a4 in best..best + most {
+      mk = &marks[th_box(nx, len(marks), p, ex[a4]?, ey[a4]?)]!;
+      mk += [ThMark { mk_x: ex[a4]?, mk_y: ey[a4]?, mk_own: kin[0]? }];
+    }
+  }
+  // A joint holds when both still reach it.
+  for i2 in 0..len(ways) {
+    if place[i2]? < 0 { continue; }
+    if heads[i2]? && th_holds(ways, place, heads, tails, i2, ways[i2]?.pi_a.pl_mate) { out[place[i2]?]!.so_a = place[ways[i2]?.pi_a.pl_mate]?; }
+    if tails[i2]? && th_holds(ways, place, heads, tails, i2, ways[i2]?.pi_b.pl_mate) { out[place[i2]?]!.so_b = place[ways[i2]?.pi_b.pl_mate]?; }
+  }
+  out
+}
+
+// The stem a way belongs to, then those it or one of its limbs goes on into.
+fn th_kin(ways: const vector<ThPiece>, at: const vector<integer>, i: integer) -> vector<integer> {
+  out = [th_own(ways, i)];
+  k = ways[i]?.pi_tri;
+  for j in at[k]?..at[k + 1]? {
+    if th_own(ways, j) != out[0]? { continue; }
+    for e in [ways[j]?.pi_a.pl_mate, ways[j]?.pi_b.pl_mate] { if e >= 0 { out += [th_own(ways, e)]; } }
+  }
+  out
+}
+
+// The longest run of heights without a gap, where it starts and how long; the first one when it is `held`.
+fn th_run(h: const vector<float>, held: boolean) -> (integer, integer) {
+  best = 0; most = 0; run = 0;
+  for i in 0..len(h) {
+    if h[i]? == TH_NONE { if held { break; } run = 0; continue; }
+    run += 1;
+    if run > most { most = run; best = i + 1 - run; }
+  }
+  (best, most)
+}
+
+fn th_holds(ways: const vector<ThPiece>, place: const vector<integer>, heads: const vector<boolean>, tails: const vector<boolean>, i: integer, mate: integer) -> boolean {
+  mate >= 0 && place[mate]? >= 0
+    && ((heads[mate]? && ways[mate]?.pi_a.pl_mate == i) || (tails[mate]? && ways[mate]?.pi_b.pl_mate == i))
+}
+
+fn th_root(n: integer, t: float) -> integer { max(1, min(n - 2, floor(t * ((n - 1) as float)) as integer)) }
+
+// Where a limb leaves point `i` of a line, and which way that line goes there.
+fn th_leave(x: const vector<float>, y: const vector<float>, i: integer) -> (float, float, float, float) {
+  dx = x[i + 1]? - x[i - 1]?;
+  dy = y[i + 1]? - y[i - 1]?;
+  d = max(1.0e-6, sqrt(dx * dx + dy * dy)?);
+  (x[i]?, y[i]?, (dx / d)?, (dy / d)?)
+}
+
+fn th_box(nx: integer, n: integer, p: TerrainParams, x: float, y: float) -> integer {
+  max(0, min(n - 1, (1 + floor(y / p.tp_tile ?? 0.0) as integer) * nx + max(0, min(nx - 1, 1 + floor(x / p.tp_tile ?? 0.0) as integer))))
+}
+
+// Whether something of another kin was laid within `reach` of a place.
+fn th_near(marks: const vector<vector<ThMark>>, nx: integer, p: TerrainParams, x: float, y: float, reach: float, kin: const vector<integer>) -> boolean {
+  last = -1;
+  for ox in [0.0 - reach, reach] { for oy in [0.0 - reach, reach] {
+    b = th_box(nx, len(marks), p, x + ox, y + oy);
+    if b == last { continue; }
+    last = b;
+    for m in marks[b]! {
+      if abs(m.mk_x - x) < reach && abs(m.mk_y - y) < reach && (m.mk_x - x) * (m.mk_x - x) + (m.mk_y - y) * (m.mk_y - y) < reach * reach && !kin.contains(m.mk_own) { return true; }
+    }
+  } }
+  false
+}
+
+// How end `e` of a way that joins nothing is to end: short of its side, or past it where the
+// neighbour holds pieces too and has room.
+fn th_tip(ways: const vector<ThPiece>, at: const vector<integer>, bx: const vector<vector<float>>, by: const vector<vector<float>>,
+          t: Terrain, p: TerrainParams, takes: const vector<boolean>, seed: integer, half: float, i: integer, e: integer) -> ThTip {
+  w = &ways[i]!;
+  x = if e == 0 { w.pi_a } else { w.pi_b };
+  if x.pl_side < 0 || x.pl_met { return ThTip { te_how: TH_SPOT, te_x: 0.0, te_y: 0.0 }; }
+  m = len(w.pi_x);
+  (zx, zy) = th_side_at(t, p, x.pl_side, x.pl_u);
+  ix = w.pi_x[if e == 0 { 0 } else { m - 1 }]?;
+  iy = w.pi_y[if e == 0 { 0 } else { m - 1 }]?;
+  d = max(1.0e-6, sqrt((zx - ix) * (zx - ix) + (zy - iy) * (zy - iy))?);
+  gx = ((zx - ix) / d)?;
+  gy = ((zy - iy) / d)?;
+  (px, py) = th_side_at(t, p, x.pl_side, 0.0);
+  (qx, qy) = th_side_at(t, p, x.pl_side, 1.0);
+  long = max(1.0e-6, sqrt((qx - px) * (qx - px) + (qy - py) * (qy - py))?);
+  over = (abs(gx * (qy - py) - gy * (qx - px)) / long)?;
+  far = p.tp_tile * (0.12 + 0.10 * terrain_hash01(seed, w.pi_tri, 2 * w.pi_n + e, 53));
+  (k, o) = th_side_tris(t.tr_nx, t.tr_ny, x.pl_side);
+  other = if k == w.pi_tri { o } else { k };
+  if other >= 0 && takes[other]? && terrain_hash01(seed, w.pi_tri, 2 * w.pi_n + e, 54) < 0.5 {
+    tx = zx + gx * far / max(over, 0.5) ?? 0.0;
+    ty = zy + gy * far / max(over, 0.5) ?? 0.0;
+    room = true;
+    for c in [other, w.pi_tri] { for j in at[c]?..at[c + 1]? {
+      if j == i { continue; }
+      for v in 0..len(bx[j]?) {
+        if abs(bx[j]?[v]? - tx) < 4.0 * half && abs(by[j]?[v]? - ty) < 4.0 * half { room = false; }
+      }
+    } }
+    if room { return ThTip { te_how: TH_TIP, te_x: tx, te_y: ty }; }
+  }
+  // Short of it; but one that would turn sharply for so little stops where it is.
+  if m > 1 {
+    lx = ix - w.pi_x[if e == 0 { 1 } else { m - 2 }]?;
+    ly = iy - w.pi_y[if e == 0 { 1 } else { m - 2 }]?;
+    if lx * gx + ly * gy < 0.5 * (sqrt(lx * lx + ly * ly)?) { return ThTip { te_how: TH_INNER, te_x: 0.0, te_y: 0.0 }; }
+  }
+  off = max(1.0e-6, over * d);
+  f = (min(far, 0.6 * off) / off)?;
+  ThTip { te_how: TH_TIP, te_x: zx + f * (ix - zx), te_y: zy + f * (iy - zy) }
+}
+
+// Take stroke `i` out: it keeps its place in the list, with no points, and what joined or left it ends there.
+pub fn terrain_stroke_drop(all: vector<TerrainStroke>, i: integer) {
+  for s in all {
+    if s.so_a == i { s.so_a = -1; }
+    if s.so_b == i { s.so_b = -1; }
+    if s.so_stem == i { s.so_stem = -1; s.so_root = -1; }
+  }
+  all[i] = TerrainStroke { so_x: [], so_y: [], so_h: [], so_stem: -1, so_root: -1, so_a: -1, so_b: -1 };
+}
+
+// How thick stroke `i` is at its point `j`, 0 to 1: thin at a tip, as thick as what it leaves lets it be,
+// and the same on both sides of a joint.
+//
+// Example: @HXT-025
+pub fn terrain_stroke_thick(all: const vector<TerrainStroke>, i: integer, j: integer) -> float {
+  s = &all[i]!;
+  own = if s.so_stem >= 0 { TERRAIN_LIMB } else { 1.0 };
+  a = th_thick_end(all, own, s.so_a, s.so_stem >= 0);
+  b = th_thick_end(all, own, s.so_b, false);
+  f = 2.0 * (j as float) / ((len(s.so_x) - 1) as float) ?? 0.0;
+  min(a + (own - a) * min(1.0, f), b + (own - b) * min(1.0, 2.0 - f))
+}
+
+fn th_thick_end(all: const vector<TerrainStroke>, own: float, mate: integer, root: boolean) -> float {
+  if root { return own; }
+  if mate < 0 { return 0.4 * own; }
+  if (all[mate]?.so_stem) >= 0 { min(own, TERRAIN_LIMB) } else { own }
 }

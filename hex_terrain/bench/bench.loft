@@ -20,8 +20,9 @@
 // `terrain_surface_at` is the game-facing sample: per point a weight vector ALLOCATED, a
 // 3 x 4 kernel-tap loop over the overland cells and some thirty value-noise evaluations
 // (domain-warped detail, the ridge field, the boundary contest).  `terrain_hydrology` is
-// the generation-time pass: a SELECTION-scan priority flood and a selection-ordered flow
-// accumulation, each O(n^2) over seven parallel vectors.  `terrain_relief_pass` reads each
+// the generation-time pass: a priority flood from a heap of waiting cells and a flow
+// accumulation from the highest cell down.  (The Rust twin still scans for the next cell: the
+// answer is the same, the time is not.)  `terrain_relief_pass` reads each
 // cell's type through a NULLABLE record, then its six neighbours' heights.  Each op reads
 // an input chosen by `r & 1`: the sample points half a metre over, the terrain a quarter
 // metre higher, the neighbour multiplier another value — never another amount of work.
@@ -183,7 +184,7 @@ fn bench_surface(n: integer) -> Row {
         hash: fnv(FNV_OFFSET, surface_op(t, types, p, 0)), sink: sink }
 }
 
-// ── Hydrology: the selection flood ──────────────────────────────────
+// ── Hydrology: the flood ──────────────────────────────────
 
 /// A fresh HYD_NX-square map at `lift`, flooded, drained and accumulated; the filled
 /// surface, the lakes, the flow directions and the accumulation, summed.

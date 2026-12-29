@@ -515,3 +515,866 @@ fn test_a_map_that_is_only_read_can_be_asked_for_its_flow() {
   assert(outlet(t, 2, 2) == terrain_idx(t, 1, 2) || outlet(t, 2, 2) == terrain_idx(t, 1, 1), "the ramp drains west: {outlet(t, 2, 2)}");
   assert(outlet(t, 0, 2) == terrain_idx(t, 0, 2), "and the sea drains nowhere");
 }
+
+// @HXT-011 — A WORLD FROM A SEED.  `terrain_mainland()` with `terrain_rules()` is one land over the whole
+// map, its numbers drawn from the seed.  The same seed gives the same world, another seed one
+// with other seas and other hills.  Nothing clashed here, so all it has is what is left of old ranges.
+#test
+fn test_a_seed_gives_a_world_of_its_own() {
+  p = terrain_world_params(5, 1500.0);
+  a = terrain_world(30, 30, p, terrain_world_types(), terrain_mainland(), terrain_rules());
+  b = terrain_world(30, 30, p, terrain_world_types(), terrain_mainland(), terrain_rules());
+  assert(a.tw_map.tr_h == b.tw_map.tr_h && a.tw_map.tr_mat == b.tw_map.tr_mat, "one seed, one world");
+  seas: vector<float> = [];
+  tops: vector<float> = [];
+  for seed in 1..=6 {
+    w = terrain_world(30, 30, terrain_world_params(seed, 1500.0), terrain_world_types(), terrain_mainland(), terrain_rules());
+    l = w.tw_lands[0]!;
+    old = l.la_top / (l.la_shape.sh_top * l.la_shape.sh_old);
+    // an old range may be worn away, or run past a small land: then only its low country is left
+    least = 0.7 * l.la_shape.sh_low / l.la_shape.sh_old;
+    assert((old ?? 0.0) > (least ?? 9.9) && (old ?? 9.9) < 1.3, "seed {seed}: highest {l.la_top}, {l.la_shape.sh_old} left of {l.la_shape.sh_top}");
+    assert(abs((l.la_grounds[0] as float) / 900.0 - l.la_shape.sh_sea) < 0.002,
+           "seed {seed}: sea {l.la_grounds[0]} of 900 cells, asked for {l.la_shape.sh_sea}");
+    seas += [l.la_shape.sh_sea];
+    tops += [l.la_top];
+  }
+  assert((max_of(seas) ?? 0.0) - (min_of(seas) ?? 0.0) > 0.1, "some worlds hold more sea: {seas}");
+  assert((max_of(tops) ?? 0.0) - (min_of(tops) ?? 0.0) > 500.0, "and some stand higher: {tops}");
+}
+
+// The way water takes from every cell of land: how many of them reach the sea or the rim, and in how
+// many a cell's water goes to one that is not lower.
+fn drained(t: const Terrain) -> (integer, integer, integer) {
+  out = 0;
+  up = 0;
+  land = 0;
+  for r in 0..t.tr_ny { for c in 0..t.tr_nx {
+    i = terrain_idx(t, c, r);
+    if (t.tr_h[i] ?? 0.0) <= 0.0 { continue; }
+    land += 1;
+    (nc, nr) = (c, r);
+    for _ in 0..t.tr_nx * t.tr_ny {
+      (mc, mr) = terrain_flow_to(t, nc, nr);
+      if mc < 0 || mr < 0 || mc >= t.tr_nx || mr >= t.tr_ny || (mc == nc && mr == nr) { out += 1; break; }
+      if (t.tr_h[terrain_idx(t, mc, mr)] ?? 0.0) >= (t.tr_h[terrain_idx(t, nc, nr)] ?? 0.0) { up += 1; }
+      (nc, nr) = (mc, mr);
+    }
+  } }
+  (land, out, up)
+}
+
+// How the streams of high land run against the way the country slopes for some 9 km round, per cent
+// of them: straight down it, askew, and along it.
+fn against_the_slope(t: const Terrain, p: TerrainParams, over: float) -> (float, float, float) {
+  n = [0, 0, 0];
+  for r in 6..t.tr_ny - 6 { for c in 6..t.tr_nx - 6 {
+    i = terrain_idx(t, c, r);
+    if (t.tr_h[i] ?? 0.0) < over || (t.tr_acc[i] ?? 0.0) < 4.0 { continue; }
+    (x, y) = terrain_center(p, c, r);
+    gx = 0.0;
+    gy = 0.0;
+    for dr in -6..=6 { for dc in -6..=6 {
+      (ax, ay) = terrain_center(p, c + dc, r + dr);
+      h = max(0.0, t.tr_h[terrain_idx(t, c + dc, r + dr)] ?? 0.0) * exp(0.0 - ((ax - x) * (ax - x) + (ay - y) * (ay - y)) / 7.2e7);
+      gx += h * (ax - x);
+      gy += h * (ay - y);
+    } }
+    (ec, er) = (c, r);
+    for _ in 0..4 { (mc, mr) = terrain_flow_to(t, ec, er); if mc >= 0 && mr >= 0 { (ec, er) = (mc, mr); } }
+    (ex, ey) = terrain_center(p, ec, er);
+    cosine = (0.0 - (gx * (ex - x) + gy * (ey - y)) / (sqrt((gx * gx + gy * gy) * ((ex - x) * (ex - x) + (ey - y) * (ey - y))) ?? 1.0)) ?? 0.0;
+    k = if cosine > 0.866 { 0 } else if cosine > 0.5 { 1 } else { 2 };
+    n[k] = (n[k] ?? 0) + 1;
+  } }
+  all = ((n[0] ?? 0) + (n[1] ?? 0) + (n[2] ?? 0)) as float;
+  (((100 * (n[0] ?? 0)) as float / all) ?? 0.0, ((100 * (n[1] ?? 0)) as float / all) ?? 0.0, ((100 * (n[2] ?? 0)) as float / all) ?? 0.0)
+}
+
+// @HXT-017 — WATER FIRST, THEN THE MOUNTAINS.  Two lands that clashed: their mountains stand along the
+// border, higher than what is left of the old ranges elsewhere.  All water gets out and none runs
+// up.  Much of it runs along the mountains and not straight out of them, as it does round the real
+// Ortler: there 51 of 100 rivers over 700 m run straight out and 19 along.
+#test
+fn test_water_runs_along_the_mountains_and_out_through_them() {
+  straight = 0.0;
+  along = 0.0;
+  for seed in 1..=4 {
+    w = two_lands(seed, [TerrainJoin { jo_a: 0, jo_b: 1, jo_land: 1.0, jo_rise: 1.0, jo_wide: 15000.0 }]);
+    (land, out, up) = drained(w.tw_map);
+    assert(land > 800 && out == land && up == 0, "seed {seed}: of {land} cells the water of {out} gets out, {up} steps go up");
+    a = against_the_slope(w.tw_map, terrain_world_params(seed, 1500.0), 700.0);
+    straight += a.0 / 4.0;
+    along += a.2 / 4.0;
+  }
+  println("straight out {straight:.0}%, along {along:.0}%");
+  assert(straight > 35.0 && straight < 65.0 && along > 10.0 && along < 35.0, "straight out {straight}, along {along}");
+}
+
+// A field of mountains is a border that kept on pushing: as high for `jo_field` metres into `jo_b`.
+#test
+fn test_ground_pushed_for_long_is_a_field_of_mountains() {
+  high = [0, 0];
+  for k in 0..2 { for seed in 1..=3 {
+    w = two_lands(seed, [TerrainJoin { jo_a: 1, jo_b: 0, jo_land: 1.0, jo_rise: 1.0, jo_wide: 8000.0, jo_field: k as float * 25000.0 }]);
+    for h in w.tw_map.tr_h { if h > 1200.0 { high[k] = (high[k] ?? 0) + 1; } }
+  } }
+  assert((high[1] ?? 0) * 2 > (high[0] ?? 0) * 3, "{high[0]} cells over 1200 m along a border, {high[1]} with a field behind it");
+}
+
+// Every cell of a cut world has a way down, never uphill, to the sea or off the map.
+#test
+fn test_water_runs_down_from_everywhere() {
+  for seed in 1..=4 {
+    t = terrain_world(30, 30, terrain_world_params(seed, 1500.0), terrain_world_types(), terrain_mainland(), terrain_rules()).tw_map;
+    for r in 0..30 { for c in 0..30 {
+      at = (c, r);
+      down = false;
+      for _ in 0..900 {
+        h = t.tr_h[terrain_idx(t, at.0, at.1)]?;
+        rim = at.0 == 0 || at.1 == 0 || at.0 == 29 || at.1 == 29;
+        if h <= 0.0 || rim { down = true; break; }
+        to = terrain_flow_to(t, at.0, at.1);
+        if to == at { break; }
+        below = t.tr_h[terrain_idx(t, to.0, to.1)]?;
+        assert(below <= h, "seed {seed}: water climbs from {h} to {below}");
+        at = to;
+      }
+      assert(down, "seed {seed}: the water of cell {c},{r} stops at {at.0},{at.1}");
+    } }
+  }
+}
+
+// @HXT-012 — A PROGRAM'S OWN ROUTINES.  Take `terrain_rules()` and replace what you care about.
+// A routine may be a closure, so it reads the program's own tables; here where there is land, how
+// hard it was pushed up, a level place to build on, and what each cell is.
+#test
+fn test_a_program_puts_its_own_routines_in() {
+  bands = [0.0, 500.0, 1500.0];                       // the program's table: a type from each height up
+  rules = terrain_rules();
+  rules.ru_shape = fn(_kind: integer, seed: integer, across: float) -> TerrainShape {
+    TerrainShape { sh_sea: 0.25, sh_top: 2000.0, sh_rough: 0.0, ..terrain_shape(seed, across) }
+  };
+  rules.ru_lift = fn(_kind: integer, _s: const TerrainShape, _seed: integer, x: float, _y: float) -> float { x };     // land in the east
+  rules.ru_push = fn(_kind: integer, _s: const TerrainShape, _seed: integer, x: float, _y: float, _clash: float) -> float { if x > 12000.0 { 1.0 } else { 0.02 } };
+  rules.ru_touch = fn(c: const TerrainCell) -> float { if c.ce_c == 10 && c.ce_r == 5 { 777.0 } else { c.ce_h } };
+  rules.ru_ground = fn(c: const TerrainCell) -> integer {
+    kind = 0;
+    for b in bands { if c.ce_h > b { kind += 1; } }
+    kind
+  };
+  w = terrain_world(20, 10, terrain_world_params(1, 1000.0), types4(), terrain_mainland(), rules);
+  t = &w.tw_map;
+  assert((t.tr_h[terrain_idx(t, 0, 5)] ?? 0.0) < 0.0 && t.tr_mat[terrain_idx(t, 0, 5)] == 0, "the west is sea");
+  assert(w.tw_lands[0].la_top > 1000.0 && w.tw_lands[0].la_top_c > 12, "the east is high: {w.tw_lands[0].la_top} m at {w.tw_lands[0].la_top_c}");
+  assert(close_to(t.tr_h[terrain_idx(t, 10, 5)] ?? 0.0, 777.0, 0.0), "the level place is where it was put");
+  assert(t.tr_mat[terrain_idx(t, 10, 5)] == 2, "and is asked for its ground at that height");
+}
+
+// @HXT-013 — CONTINENTS, EACH OF A KIND.  A world is made from a list of them, plain records; the
+// routines are told the kind and answer for it, falling back on the library's.  There is always sea between two, `tw_lands` says what each turned out to be before anybody lands, and
+// `terrain_land_at` says whose a place is.  The south here is ice from shore to shore, lakes too.
+TEMPERATE = 0;
+FROZEN    = 1;
+
+fn temperate_and_ice(more: boolean) -> TerrainWorld {
+  rules = terrain_rules();
+  rules.ru_shape = fn(kind: integer, seed: integer, across: float) -> TerrainShape {
+    base = terrain_shape(seed, across);
+    if kind == FROZEN { TerrainShape { sh_sea: 0.3, sh_top: 4000.0, sh_old: 1.0, ..base } } else { base }
+  };
+  rules.ru_ground = fn(c: const TerrainCell) -> integer { if c.ce_kind == FROZEN && c.ce_h > 0.0 { 6 } else { terrain_ground(c) } };
+  rules.ru_lake = fn(kind: integer) -> integer { if kind == FROZEN { 6 } else { 1 } };
+  types = terrain_world_types();
+  types += [TerrainType { tt_key: "ice", tt_rise: 10.0, tt_steep: 6.0, tt_wet: false }];
+  lands = [terrain_continent("north", TEMPERATE, 0.5, 0.25, 1.0), terrain_continent("south", FROZEN, 0.5, 0.85, 1.0)];
+  if more { lands += [terrain_continent("east", TEMPERATE, 0.95, 0.5, 0.6)]; }
+  terrain_world(44, 50, terrain_world_params(8, 1500.0), types, TerrainPlan { pl_continents: lands, pl_joins: [] }, rules)
+}
+
+#test
+fn test_continents_differ_by_their_kind() {
+  w = temperate_and_ice(false);
+  t = &w.tw_map;
+  p = terrain_world_params(8, 1500.0);
+  north = w.tw_lands[0]!;
+  south = w.tw_lands[1]!;
+  assert(north.la_name == "north" && south.la_kind == FROZEN && north.la_cells > 200 && south.la_cells > 200, "{north.la_cells} and {south.la_cells} cells of land");
+  assert(north.la_grounds[6] == 0 && north.la_top > 0.0, "no ice in the north: {north.la_grounds}");
+  assert(south.la_grounds[6] == south.la_cells, "nothing but ice in the south: {south.la_grounds}");
+  assert(south.la_top > 1.5 * north.la_top && t.tr_h[terrain_idx(t, south.la_top_c, south.la_top_r)] == south.la_top, "its highest cell");
+  touching = 0;
+  for r in 0..50 { for c in 0..44 { for d in 0..6 {
+    (nc, nr) = hex_neighbor(c, r, d);
+    if nc < 0 || nc >= 44 || nr < 0 || nr >= 50 { continue; }
+    i = terrain_idx(t, c, r);
+    j = terrain_idx(t, nc, nr);
+    if w.tw_part[i] != w.tw_part[j] && ((t.tr_h[i] ?? 0.0) > 0.0 || (t.tr_h[j] ?? 0.0) > 0.0) { touching += 1; }
+  } } }
+  assert(touching == 0, "sea lies between them: {touching} places where it does not");
+  for i in 0..44 { assert((t.tr_h[i] ?? 1.0) <= 0.0, "and round them, at the rim of the map"); }
+  (x, y) = terrain_center(p, south.la_top_c, south.la_top_r);
+  assert(terrain_land_at(w, p, x + 100.0, y - 100.0) == 1, "a place near that top is the south's");
+  assert(terrain_land_at(w, p, 0.0 - 5000.0, y) == null, "and off the map is nobody's");
+}
+
+#test
+fn test_a_continent_more_leaves_the_numbers_of_the_others() {
+  two = temperate_and_ice(false);
+  three = temperate_and_ice(true);
+  assert(len(three.tw_lands) == 3, "three");
+  for k in 0..2 {
+    assert(two.tw_lands[k].la_seed == three.tw_lands[k].la_seed, "continent {k} keeps its seed");
+  }
+  assert(three.tw_lands[0].la_seed != three.tw_lands[2].la_seed && three.tw_lands[0].la_shape.sh_top != three.tw_lands[2].la_shape.sh_top,
+         "and the third is not the first again");
+}
+
+// @HXT-014 — CONTINENTS THAT ARE JOINED.  A `TerrainJoin` says how two meet: how much of their
+// border is land and how hard they pushed into one another.  Two lands that pushed have their
+// highest mountains along the border, two with a neck have sea and a way across it, and neither
+// shows its border as a cliff.
+fn two_lands(seed: integer, joins: const vector<TerrainJoin>) -> TerrainWorld {
+  two_of(seed, 0.4, 0.2, 1500.0, 0.4, joins)
+}
+
+// Two lands side by side, the first with a top of 4000 m; the numbers are their share of sea and how
+// much is left of their old ranges, and the other's top and how much deeper its great streams cut.
+fn two_of(seed: integer, sea: float, old: float, top: float, gather: float, joins: const vector<TerrainJoin>) -> TerrainWorld {
+  rules = terrain_rules();
+  rules.ru_shape = fn(kind: integer, seed: integer, across: float) -> TerrainShape {
+    base = TerrainShape { sh_sea: sea, sh_old: old, sh_top: 4000.0, ..terrain_shape(seed, across) };
+    if kind == 0 { base } else { TerrainShape { sh_top: top, sh_gather: gather, ..base } }
+  };
+  terrain_world(60, 40, terrain_world_params(seed, 1500.0), terrain_world_types(),
+                TerrainPlan { pl_continents: [terrain_continent("high", 0, 0.25, 0.5, 1.0), terrain_continent("low", 1, 0.75, 0.5, 1.0)],
+                              pl_joins: [for j in joins { j }] }, rules)
+}
+
+// Whether one can walk over land from one continent to the other, highest cell to highest cell.
+fn walks(w: const TerrainWorld) -> boolean {
+  t = &w.tw_map;
+  n = t.tr_nx * t.tr_ny;
+  seen = [for _ in 0..n { false }];
+  todo = [terrain_idx(t, w.tw_lands[0]!.la_top_c, w.tw_lands[0]!.la_top_r)];
+  goal = terrain_idx(t, w.tw_lands[1]!.la_top_c, w.tw_lands[1]!.la_top_r);
+  for at in 0..n {
+    if at >= len(todo) { break; }
+    i = todo[at] ?? 0;
+    if i == goal { return true; }
+    c = (i % t.tr_nx) ?? 0;
+    for d in 0..6 {
+      (nc, nr) = hex_neighbor(c, ((i - c) / t.tr_nx) ?? 0, d);
+      if nc < 0 || nc >= t.tr_nx || nr < 0 || nr >= t.tr_ny { continue; }
+      j = terrain_idx(t, nc, nr);
+      if (seen[j] ?? true) || (t.tr_h[j] ?? 0.0) <= 0.0 { continue; }
+      seen[j] = true;
+      todo += [j];
+    }
+  }
+  false
+}
+
+// Pairs of cells over the border: how many are land on both sides, their mean height, the mean
+// step over it, and the mean step inside either continent, both for land over 700 m.
+fn border(w: const TerrainWorld) -> (integer, float, float, float) {
+  t = &w.tw_map;
+  land = 0;
+  height = 0.0;
+  step = [0.0, 0.0];
+  many = [0, 0];
+  for r in 0..t.tr_ny { for c in 0..t.tr_nx { for d in 0..3 {
+    (nc, nr) = hex_neighbor(c, r, d);
+    if nc < 0 || nc >= t.tr_nx || nr < 0 || nr >= t.tr_ny { continue; }
+    i = terrain_idx(t, c, r);
+    j = terrain_idx(t, nc, nr);
+    a = t.tr_h[i] ?? 0.0;
+    b = t.tr_h[j] ?? 0.0;
+    if a <= 0.0 || b <= 0.0 { continue; }
+    over = if w.tw_part[i] == w.tw_part[j] { 1 } else { 0 };
+    if a > 700.0 || b > 700.0 { step[over] = (step[over] ?? 0.0) + abs(a - b); many[over] = (many[over] ?? 0) + 1; }
+    if over == 1 { continue; }
+    land += 1;
+    height += a + b;
+  } } }
+  (land, (height / (2.0 * (land as float))) ?? 0.0, ((step[0] ?? 0.0) / ((many[0] ?? 0) as float)) ?? 0.0, ((step[1] ?? 0.0) / ((many[1] ?? 0) as float)) ?? 0.0)
+}
+
+#test
+fn test_joined_continents_meet_by_land() {
+  for seed in 1..=4 {
+    apart = two_lands(seed, []);
+    assert(border(apart).0 == 0 && !walks(apart), "seed {seed}: not joined, so sea between them");
+    level = two_lands(seed, [TerrainJoin { jo_a: 0, jo_b: 1, jo_land: 1.0, jo_rise: 0.0, jo_wide: 15000.0 }]);
+    pushed = two_lands(seed, [TerrainJoin { jo_a: 0, jo_b: 1, jo_land: 1.0, jo_rise: 1.0, jo_wide: 15000.0 }]);
+    neck = two_lands(seed, [TerrainJoin { jo_a: 1, jo_b: 0, jo_land: 0.1, jo_rise: 0.0, jo_wide: 9000.0 }]);
+    assert(walks(level) && walks(pushed) && walks(neck), "seed {seed}: a way by land over each");
+    l = border(level);
+    u = border(pushed);
+    k = border(neck);
+    assert(k.0 > 0 && k.0 * 3 < u.0, "seed {seed}: a neck is narrow, {k.0} pairs of cells against {u.0}");
+    assert(u.1 > 1000.0 && u.1 > 3.0 * l.1, "seed {seed}: mountains where they pushed, {u.1} m against {l.1}");
+  }
+}
+
+// Mountains of 4000 m run on into a land of 1200, cut as deep by its rivers and less: a step over the
+// border is on average hardly greater than one inside either, though the mountains stand there.
+#test
+fn test_a_border_is_no_cliff() {
+  for gather in [0.4, 0.2] {
+    over = 0.0;
+    inside = 0.0;
+    for seed in 1..=4 {
+      b = border(two_of(seed, 0.2, 0.7, 1200.0, gather, [TerrainJoin { jo_a: 0, jo_b: 1, jo_land: 1.0, jo_rise: 0.3, jo_wide: 15000.0 }]));
+      over += b.2;
+      inside += b.3;
+    }
+    assert(over > 0.0 && over < 1.2 * inside, "gather {gather}: {over / 4.0} m a cell over the border, {inside / 4.0} inside");
+  }
+}
+
+// Near a border a cell says how much of the other land it is, so a ground can thin out over it.
+#test
+fn test_a_cell_near_a_join_knows_the_other_side() {
+  halves = [0, 0];
+  rules = terrain_rules();
+  rules.ru_touch = fn(c: const TerrainCell) -> float {
+    if c.ce_mix > 0.4 { halves[0] = (halves[0] ?? 0) + 1; if c.ce_other == c.ce_kind { halves[1] = (halves[1] ?? 0) + 1; } }
+    if c.ce_mix == 0.0 && c.ce_other != c.ce_kind { halves[1] = (halves[1] ?? 0) + 1; }
+    if c.ce_mix > 0.5 { halves[1] = (halves[1] ?? 0) + 1; }
+    c.ce_h
+  };
+  _ = terrain_world(30, 24, terrain_world_params(2, 1500.0), terrain_world_types(),
+    TerrainPlan { pl_continents: [terrain_continent("a", 7, 0.25, 0.5, 1.0), terrain_continent("b", 8, 0.75, 0.5, 1.0)],
+                  pl_joins: [TerrainJoin { jo_a: 0, jo_b: 1, jo_land: 1.0, jo_rise: 0.0, jo_wide: 9000.0 }] }, rules);
+  assert((halves[0] ?? 0) >= 40 && halves[1] == 0, "{halves[0]} cells on the border, {halves[1]} of them wrong about it");
+}
+
+// @HXT-015 — THE RIVERS NEAR A PLACE.  A game asks about one square at a time and need not walk
+// along every river of the world for it.
+#test
+fn test_the_rivers_near_a_box_answer_as_all_of_them() {
+  p = terrain_world_params(5, 1500.0);
+  types = terrain_world_types();
+  t = terrain_world(24, 20, p, types, terrain_mainland(), terrain_rules()).tw_map;
+  all = terrain_rivers(t, types, p);
+  far = 520.0;                           // as far as `ts_rdist` is exact
+  wet = 0;
+  points = 0;
+  kept = 0;
+  boxes = 0;
+  whole = 0;
+  for rv in all {
+    whole += len(rv.rv_x);
+    for v in 0..len(rv.rv_x) {
+      if v % 60 != 30 { continue; }
+      // a box beside the river, which leaves it through a side
+      x0 = (rv.rv_x[v] ?? 0.0) - 300.0;
+      y0 = (rv.rv_y[v] ?? 0.0) - 1100.0;
+      near = terrain_rivers_near(all, p, x0, y0, x0 + 1500.0, y0 + 1500.0);
+      boxes += 1;
+      for nv in near { kept += len(nv.rv_x); }
+      for k in 0..25 {
+        x = x0 + ((k % 5) ?? 0) as float * 375.0;
+        y = y0 + ((k / 5) ?? 0) as float * 375.0;
+        a = terrain_sample(t, types, p, all, x, y);
+        b = terrain_sample(t, types, p, near, x, y);
+        points += 1;
+        if a.ts_rdist < 130.0 { wet += 1; }
+        assert(a.ts_h == b.ts_h && a.ts_water == b.ts_water && a.ts_mat == b.ts_mat, "{x},{y}: {b} where all rivers say {a}");
+        assert(a.ts_rdist == b.ts_rdist || a.ts_rdist > far, "{x},{y}: the river at {b.ts_rdist}, really {a.ts_rdist}");
+      }
+    }
+  }
+  assert(boxes > 10 && wet * 10 > points && kept * 2 < boxes * whole, "{boxes} boxes: {wet} of {points} points by a river, {kept} river points kept where all are {boxes * whole}");
+}
+
+// A mountainside: level ground, then a slope `steep` metres a metre with spurs and hollows in it.
+fn side_h(x: float, y: float, steep: float) -> float {
+  300.0 + max(0.0, x) * steep + if x > 0.0 { 40.0 * sin(y / 200.0) * min(1.0, x / 400.0) } else { 0.0 }
+}
+
+fn side_crag(c: const TerrainCliffs, x: float, y: float, steep: float) -> (TerrainCrag, TerrainLie) {
+  ring: vector<float> = [];
+  wide: vector<float> = [];
+  for k in 0..6 {
+    a = k as float * PI / 3.0;
+    ring += [side_h(x + 30.0 * cos(a), y + 30.0 * sin(a), steep)];
+    wide += [side_h(x + 90.0 * cos(a), y + 90.0 * sin(a), steep)];
+  }
+  l = terrain_lie(side_h(x, y, steep), ring, 30.0, wide, 90.0);
+  (terrain_crag_at(c, 11, side_h(x, y, steep), l, x, y), l)
+}
+
+// @HXT-016 — CLIFFS AND LOOSE STONE.  A mountainside of 45 degrees is not a tilted plane: it is
+// crags with ledges and faces, stone at their feet, and stone running down between them.
+#test
+fn test_steep_ground_breaks_into_crags_with_stone_under_and_between_them() {
+  c = terrain_cliffs();
+  step = 15.0;
+  most = 0.5 * c.cl_layer * (1.0 + 2.0 * c.cl_uneven);
+  n = 0; bare = 0; stone = 0; faces = 0; footed = 0; low = 1.0e9; tall = 0.0;
+  spur = 0.0; hollow = 0.0;
+  rows = 0; whole = 0;
+  for r in 0..160 {
+    was = side_crag(c, 100.0, r as float * step, 1.0).0;
+    broken = 0;
+    for q in 1..60 {
+      x = 100.0 + q as float * step;
+      y = r as float * step;
+      (g, l) = side_crag(c, x, y, 1.0);
+      n += 1;
+      assert(abs(g.cr_h - side_h(x, y, 1.0)) <= most, "{x},{y}: moved {g.cr_h - side_h(x, y, 1.0)} m, over {most}");
+      if g.cr_much > 0.5 { bare += 1; }
+      if g.cr_stone { stone += 1; }
+      // the same place, standing out and lying in
+      spur += terrain_crag_at(c, 11, side_h(x, y, 1.0), TerrainLie { li_spur: 0.08, ..l }, x, y).cr_much;
+      hollow += terrain_crag_at(c, 11, side_h(x, y, 1.0), TerrainLie { li_spur: -0.08, ..l }, x, y).cr_much;
+      if g.cr_h - was.cr_h > 45.0 {
+        faces += 1; broken += 1;
+        tall = max(tall, g.cr_h - was.cr_h);
+        low = min(low, g.cr_h - was.cr_h);
+        if was.cr_stone { footed += 1; }
+      }
+      was = g;
+    }
+    rows += 1;
+    if broken == 0 { whole += 1; }
+  }
+  assert(bare * 10 > n * 2 && stone * 10 > n * 3, "{n} places: {bare} crag, {stone} stone");
+  assert(faces > 100 && tall > 1.8 * low, "{faces} faces, {low} to {tall} m");
+  assert(footed * 10 >= faces * 9, "{footed} of {faces} faces stand in loose stone");
+  assert(whole * 20 > rows, "a way up between the crags in {whole} of {rows} rows");
+  assert(spur > 1.5 * hollow, "crag on spurs {spur}, in hollows {hollow}");
+  // Rock everywhere, lying level: straight up it the ledges come at heights of their own, and
+  // chutes are all that breaks it.
+  rock = TerrainCliffs { cl_bare: 9.0, cl_dip: 0.0, cl_fold: 0.0, ..c };
+  chutes = 0; asked = 0; near = 1.0e9; wide = 0.0;
+  for r in 0..60 {
+    from = 0.0; was_h = 0.0;
+    for q in 0..200 {
+      x = 500.0 + q as float * 5.0;
+      l = TerrainLie { li_dx: 1.0, li_dy: 0.0, li_spur: 0.0 };
+      g = terrain_crag_at(rock, 11, 300.0 + x, l, x, r as float * 40.0);
+      asked += 1;
+      if g.cr_much < 0.5 { chutes += 1; }
+      if g.cr_much < 1.0 { from = 0.0; }
+      if q > 0 && g.cr_much == 1.0 && g.cr_h - was_h > 25.0 {
+        if from > 0.0 { near = min(near, x - from); wide = max(wide, x - from); }
+        from = x;
+      }
+      was_h = g.cr_h;
+    }
+  }
+  assert(chutes * 50 > asked && chutes * 3 < asked, "{chutes} of {asked} places in a chute");
+  assert(wide > 1.6 * near, "ledges {near} to {wide} m apart");
+  // gentle ground stays exactly as it was
+  for r in 0..40 { for q in 0..40 {
+    x = 200.0 + q as float * 20.0;
+    y = r as float * 20.0;
+    g = side_crag(c, x, y, 0.1).0;
+    assert(g.cr_h == side_h(x, y, 0.1) && !g.cr_stone, "{x},{y}: gentle ground moved to {g}");
+  } }
+}
+
+
+// How far the coast is from straight, 0 to 8: of sixteen places 750 m round each point of it on a
+// square of `side` steps of 250 m, how many more lie on the one side than on the other.
+fn shore_bends(t: Terrain, p: TerrainParams, side: integer) -> float {
+  types = terrain_world_types();
+  dry: vector<boolean> = [];
+  for r in 0..side { for c in 0..side {
+    dry += [terrain_surface_at(t, types, p, 3000.0 + 250.0 * (c as float), 3000.0 + 250.0 * (r as float)).sf_h > p.tp_sea];
+  } }
+  sum = 0.0;
+  many = 0.0;
+  for r in 3..side - 3 { for c in 3..side - 3 {
+    here = dry[r * side + c] ?? false;
+    if here == (dry[r * side + c + 1] ?? here) && here == (dry[(r + 1) * side + c] ?? here) { continue; }
+    land = 0;
+    for (x, y) in [(3, 0), (3, 1), (2, 2), (1, 3), (0, 3), (-1, 3), (-2, 2), (-3, 1), (-3, 0), (-3, -1), (-2, -2), (-1, -3), (0, -3), (1, -3), (2, -2), (3, -1)] {
+      if dry[(r + y) * side + c + x] ?? false { land += 1; }
+    }
+    sum += abs((land - 8) as float);
+    many += 1.0;
+  } }
+  (sum / max(many, 1.0))?
+}
+
+// @HXT-018: a coast runs smoothly past the cells it is made of, and land stays land; dunes stand behind a beach, never in the sea.
+#test
+fn test_a_coast_is_smooth_and_has_dunes() {
+  p = terrain_world_params(4, 1500.0);
+  types = terrain_world_types();
+  t = terrain_world(30, 30, p, types, terrain_mainland(), terrain_rules()).tw_map;
+  dunes = 0;
+  for r in 2..28 { for c in 2..28 {
+    i = terrain_idx(t, c, r);
+    x = 1500.0 * (c as float + 0.5 * ((r & 1) as float));
+    y = 1500.0 * 0.8660254 * (r as float);
+    sf = terrain_surface_at(t, types, p, x, y);
+    if (t.tr_mud[i] ?? 0.0) == 0.0 {
+      assert(sf.sf_h > 0.0 || (t.tr_h[i] ?? 0.0) <= 0.0, "cell {c},{r} was {t.tr_h[i]} and is {sf.sf_h}");
+    }
+    for k in 0..6 {
+      near = terrain_surface_at(t, types, p, x + 120.0 * (k as float), y);
+      if near.sf_dune > 0.3 { dunes += 1; assert(near.sf_h > 0.0 && near.sf_shore > 45.0, "a dune at {near.sf_h}, {near.sf_shore} m inland"); }
+    }
+  } }
+  assert(dunes > 3, "{dunes} places with dunes");
+  smooth = shore_bends(t, p, 150);
+  hexes = shore_bends(Terrain { tr_coast: [], tr_mud: [], ..t }, p, 150);
+  println("coast bends {smooth:.2}, as cells {hexes:.2}");
+  assert(smooth < 0.9 * hexes, "the coast bends {smooth}, and {hexes} as cells");
+}
+
+// One river through level country to the sea on the east side, draining `acc` cells at its mouth.
+fn one_river(acc: float, seed: integer) -> (Terrain, TerrainParams) {
+  p = terrain_world_params(seed, 1500.0);
+  t = terrain_new(24, 13);
+  for r in 0..13 { for c in 0..24 {
+    i = terrain_idx(t, c, r);
+    t.tr_h[i] = if c >= 16 { -40.0 } else { 20.0 + 3.0 * ((16 - c) as float) + 4.0 * abs((r - 6) as float) };
+    t.tr_mat[i] = if c >= 16 { 0 } else { 2 };
+  } }
+  terrain_hydrology(t, p, 1);
+  for c in 4..16 { t.tr_acc[terrain_idx(t, c, 6)] = acc * ((c - 3) as float) / 12.0; }
+  terrain_coast(t, p);
+  (t, p)
+}
+
+// @HXT-019: water widens nearly as fast as it gathers, and where the tide pushes in the mouth is a
+// funnel; only great rivers build land out into the sea, and not all: a strong tide leaves a firth.
+#test
+fn test_great_rivers_are_wide_and_bring_land() {
+  types = terrain_world_types();
+  wide: vector<float> = [];
+  for acc in [20.0, 300.0] {
+    (t, p) = one_river(acc, 3);
+    main = -1;
+    rivers = terrain_rivers(t, types, p);
+    for k in 0..len(rivers) { if main < 0 || len(rivers[k]?.rv_x) > len(rivers[main]?.rv_x) { main = k; } }
+    rv = rivers[main]!;
+    last = len(rv.rv_x) - 1;
+    up = last;
+    for k in rev(0..last) { if (rv.rv_x[last] ?? 0.0) - (rv.rv_x[k] ?? 0.0) < 6000.0 { up = k; } }
+    assert(terrain_river_wide(rv, last) > 2.0 * terrain_river_wide(rv, up), "at {acc}: {terrain_river_wide(rv, last):.0} wide at the sea, {terrain_river_wide(rv, up):.0} up the river");
+    wide += [terrain_river_wide(rv, up)];
+  }
+  assert((wide[1] ?? 0.0) > 5.0 * (wide[0] ?? 1.0e9), "15 times the water is {wide} wide");
+  for acc in [20.0, 300.0] {
+    deltas = 0;
+    for seed in 1..=8 {
+      (t, p) = one_river(acc, seed);
+      out = 0;
+      for r in 0..13 { if terrain_surface_at(t, types, p, 1500.0 * (16.0 + 0.5 * ((r & 1) as float)), 1299.0 * (r as float)).sf_h > 0.0 { out += 1; } }
+      if out > 0 { deltas += 1; }
+    }
+    assert(if acc < 100.0 { deltas == 0 } else { deltas > 0 && deltas < 8 }, "at {acc} cells {deltas} of 8 rivers built land");
+  }
+}
+
+// @HXT-020: lakes lie among hills where rivers combine, most of them small and few large; on flat
+// land such places are moors.  A lake is level, and all water still runs down to the sea.
+#test
+fn test_lakes_lie_where_rivers_combine() {
+  types = terrain_world_types();
+  sizes: vector<integer> = [];
+  moors = 0;
+  for seed in 1..=4 {
+    p = terrain_world_params(seed, 1500.0);
+    rules = terrain_rules();
+    rules.ru_shape = fn(_kind: integer, own: integer, across: float) -> TerrainShape {
+      TerrainShape { sh_sea: 0.3, sh_top: 4000.0, sh_old: 0.9, sh_lakes: 0.6, ..terrain_shape(own, across) }
+    };
+    t = terrain_world(40, 40, p, types, terrain_mainland(), rules).tw_map;
+    levels = terrain_lakes(t, types, p);
+    seen: vector<float> = [];
+    for r in 1..39 { for c in 1..39 {
+      if t.tr_mat[r * 40 + c] != 5 { continue; }
+      moors += 1;
+      beside = [for d in 0..6 { t.tr_h[terrain_idx(t, hex_neighbor(c, r, d).0, hex_neighbor(c, r, d).1)] ?? 0.0 }];
+      assert((max_of(beside) ?? 0.0) < (t.tr_h[r * 40 + c] ?? 0.0) + 150.0, "seed {seed}: a moor under a mountain, {beside}");
+    } }
+    for i in 0..1600 {
+      l = levels[i] ?? continue;
+      assert((t.tr_h[i] ?? 0.0) - l < 0.5, "seed {seed}: a lake at {l} has a cell at {t.tr_h[i]}");
+      k = -1;
+      for q in 0..len(seen) { if seen[q] == l { k = q; } }
+      if k < 0 { seen += [l]; sizes += [1]; } else { sizes[len(sizes) - len(seen) + k] = (sizes[len(sizes) - len(seen) + k] ?? 0) + 1; }
+    }
+    (_land, _out, up) = drained(t);
+    assert(up == 0, "seed {seed}: {up} cells drain upward");
+  }
+  small = len(sizes.filter(|k| { k <= 2 }));
+  println("lakes {sizes}");
+  assert(moors >= 8, "{moors} cells of moor in four worlds");
+  assert(len(sizes) >= 8, "{len(sizes)} lakes in four worlds");
+  assert(small * 10 >= len(sizes) * 6 && small < len(sizes), "{small} small of {sizes}");
+}
+
+// @HXT-021: behind the mouth of some huge rivers lies an inland sea: shallow water that reaches the
+// sea, in land that was low.  It takes a river of Earth's size, so by itself no world this small has one.
+#test
+fn test_storms_open_inland_seas_in_low_land() {
+  types = terrain_world_types();
+  opened = 0;
+  kept = 0;
+  for seed in 1..=4 {
+    p = terrain_world_params(seed, 1500.0);
+    rules = terrain_rules();
+    rules.ru_shape = fn(_kind: integer, own: integer, across: float) -> TerrainShape {
+      TerrainShape { sh_sea: 0.3, ..terrain_shape(own, across) }
+    };
+    before = terrain_world(60, 60, p, types, terrain_mainland(), rules).tw_map;
+    rules.ru_shape = fn(_kind: integer, own: integer, across: float) -> TerrainShape {
+      TerrainShape { sh_sea: 0.3, sh_inland: 390.0, ..terrain_shape(own, across) }
+    };
+    after = terrain_world(60, 60, p, types, terrain_mainland(), rules).tw_map;
+    for i in 0..3600 {
+      if (before.tr_h[i] ?? 0.0) <= 0.0 || (after.tr_h[i] ?? 0.0) > 0.0 { continue; }
+      opened += 1;
+      assert((before.tr_h[i] ?? 0.0) <= 60.0 || (before.tr_acc[i] ?? 0.0) >= 200.0, "seed {seed}: land of {before.tr_h[i]} m was lost");
+      assert((after.tr_h[i] ?? 0.0) > -10.0, "seed {seed}: an inland sea {after.tr_h[i]} deep");
+    }
+    (_land, _out, up) = drained(after);
+    assert(up == 0, "seed {seed}: {up} cells drain upward");
+    // what the dunes kept: land with the open sea on one side and the new water on another
+    for r in 1..59 { for c in 1..59 {
+      if (after.tr_h[terrain_idx(after, c, r)] ?? 0.0) <= 0.0 { continue; }
+      old = false;
+      new = false;
+      for d in 0..6 {
+        j = terrain_idx(after, hex_neighbor(c, r, d).0, hex_neighbor(c, r, d).1);
+        if (before.tr_h[j] ?? 0.0) <= 0.0 { old = true; } else if (after.tr_h[j] ?? 0.0) <= 0.0 { new = true; }
+      }
+      if old && new { kept += 1; }
+    } }
+  }
+  assert(kept >= 8, "{kept} cells of the old coast stand before the inland seas");
+  println("inland sea {opened} cells");
+  assert(opened >= 8, "{opened} cells of inland sea in four worlds");
+}
+
+// Level land 50 m high, 20 x 14 cells of 1500 m, with a ridge up the middle, 700 m high, that stops short
+// of the top four rows.
+fn ridge_map(types: vector<TerrainType>, p: TerrainParams) -> Terrain {
+  t = terrain_new(20, 14);
+  for r in 0..14 { for c in 0..20 {
+    i = terrain_idx(t, c, r);
+    t.tr_mat[i] = 2;
+    t.tr_h[i] = if (c == 10 || c == 9) && r < 10 { 700.0 } else { 50.0 };
+  } }
+  terrain_relief_pass(t, types, p);
+  t
+}
+
+fn way_rule() -> TerrainWayRule { TerrainWayRule { wr_grade: 0.12, wr_climb: 4.0, wr_cut: 40.0 } }
+
+// Length of all lines, and of what lies in tunnels.
+fn way_length(lines: const vector<TerrainLine>) -> (float, float) {
+  long = 0.0;
+  under = 0.0;
+  for l in lines { for i in 0..len(l.tl_x) - 1 {
+    dx = l.tl_x[i + 1]? - l.tl_x[i]?;
+    dy = l.tl_y[i + 1]? - l.tl_y[i]?;
+    d = sqrt(dx * dx + dy * dy)?;
+    long += d;
+    if (l.tl_on[i]?) == 1 { under += d; }
+  } }
+  (long, under)
+}
+
+// @HXT-022: a way goes round a ridge, or under it where digging is worth the price; it never climbs
+// steeper than its rule, every stretch runs on into the next, and a second way uses the first.
+#test
+fn test_a_way_goes_round_a_ridge_or_under_it() {
+  types = terrain_world_types();
+  p = terrain_world_params(3, 1500.0);
+  t = ridge_map(types, p);
+  none: vector<TerrainRiver> = [];
+  (ax, ay) = terrain_center(p, 5, 3);
+  (bx, by) = terrain_center(p, 14, 3);
+  round_it = terrain_ways(t, types, p, none, way_rule());
+  far = terrain_way_join(round_it, ax + 300.0, ay + 300.0, 50.0, bx + 300.0, by + 300.0, 50.0) ?? -1.0;
+  dug = terrain_ways(t, types, p, none, TerrainWayRule { wr_under: 3.0, wr_deep: 900.0, ..way_rule() });
+  near = terrain_way_join(dug, ax + 300.0, ay + 300.0, 50.0, bx + 300.0, by + 300.0, 50.0) ?? -1.0;
+  dear = terrain_ways(t, types, p, none, TerrainWayRule { wr_under: 30.0, wr_deep: 900.0, ..way_rule() });
+  _ = terrain_way_join(dear, ax + 300.0, ay + 300.0, 50.0, bx + 300.0, by + 300.0, 50.0);
+  over = way_length(terrain_way_lines(round_it, t, types, p, none));
+  under = way_length(terrain_way_lines(dug, t, types, p, none));
+  asked = way_length(terrain_way_lines(dear, t, types, p, none));
+  println("round {over.0:.0} m at {far:.0}, under {under.0:.0} m of which {under.1:.0} dug at {near:.0}");
+  assert(over.0 > 20000.0 && over.1 == 0.0, "round it: {over.0} m, {over.1} of them dug");
+  assert(under.0 < 17000.0 && under.1 > 1500.0, "under it: {under.0} m, {under.1} of them dug");
+  assert(asked.1 == 0.0, "too dear to dig, and {asked.1} m were");
+
+  // The second way: beside the first, so most of it is there already.
+  again = terrain_way_join(round_it, ax + 300.0, ay + 300.0, 50.0, bx - 1200.0, by + 300.0, 50.0) ?? -1.0;
+  assert(again > 0.0 && again < 0.6 * far, "{again} beside a way of {far}");
+  lines = terrain_way_lines(round_it, t, types, p, none);
+  worst = 1.0;
+  steep = 0.0;
+  loose = 0;
+  for l in lines {
+    m = len(l.tl_x);
+    for i in 0..m - 1 {
+      dx = l.tl_x[i + 1]? - l.tl_x[i]?;
+      dy = l.tl_y[i + 1]? - l.tl_y[i]?;
+      steep = max(steep, (abs(l.tl_z[i + 1]? - l.tl_z[i]?) / sqrt(dx * dx + dy * dy))?);
+    }
+    for e in [0, m - 1] {
+      e1 = if e == 0 { 1 } else { m - 2 };
+      met = false;
+      best = -1.0;
+      for o in lines {
+        if o#index == l#index { continue; }
+        n = len(o.tl_x);
+        for f in [0, n - 1] {
+          if abs(o.tl_x[f]? - l.tl_x[e]?) + abs(o.tl_y[f]? - l.tl_y[e]?) > 0.5 { continue; }
+          assert(abs(o.tl_z[f]? - l.tl_z[e]?) < 0.5, "a step of {o.tl_z[f]? - l.tl_z[e]?} m where two meet");
+          met = true;
+          f1 = if f == 0 { 1 } else { n - 2 };
+          ux = l.tl_x[e]? - l.tl_x[e1]?; uy = l.tl_y[e]? - l.tl_y[e1]?;
+          vx = o.tl_x[f1]? - o.tl_x[f]?; vy = o.tl_y[f1]? - o.tl_y[f]?;
+          best = max(best, ((ux * vx + uy * vy) / sqrt((ux * ux + uy * uy) * (vx * vx + vy * vy)))?);
+        }
+      }
+      if met { worst = min(worst, best); } else { loose += 1; }
+    }
+  }
+  println("{len(lines)} stretches, straightest-on {worst:.3}, steepest {steep:.3}, {loose} ends");
+  assert(steep < 0.16, "a grade of {steep}");
+  assert(loose <= 3, "{loose} ends that lead nowhere, for three places");
+  assert(worst > 0.94, "lines meet at a bend whose cosine is {worst}");
+}
+
+// How high dunes stand is the program's to say: `tp_dune` lifts them, widens their belt, and at 0 there are none.
+fn dune_top(tall: float) -> (float, integer) {
+  p = terrain_world_params(4, 1500.0);
+  types = terrain_world_types();
+  t = terrain_world(30, 30, p, types, terrain_mainland(), terrain_rules()).tw_map;
+  bare = TerrainParams { tp_dune: 0.0, ..p };
+  high = TerrainParams { tp_dune: tall, ..p };
+  top = 0.0;
+  many = 0;
+  for r in 2..28 { for k in 0..260 {
+    x = 3000.0 + 150.0 * (k as float);
+    y = 1500.0 * 0.8660254 * (r as float);
+    with = terrain_surface_at(t, types, high, x, y);
+    if with.sf_dune <= 0.0 { continue; }
+    flat = terrain_surface_at(t, types, bare, x, y);
+    many += 1;
+    top = max(top, with.sf_h - flat.sf_h);
+  } }
+  (top, many)
+}
+
+#test
+fn test_dunes_stand_as_high_as_the_program_says() {
+  (none, no_places) = dune_top(0.0);
+  (low, few) = dune_top(16.0);
+  (tall, more) = dune_top(50.0);
+  println("dunes of 16 m: {low:.1} at {few} places; of 50 m: {tall:.1} at {more}");
+  assert(none == 0.0 && no_places == 0, "no dunes were asked for, {no_places} came, up to {none} m");
+  assert(low > 6.0 && low < 20.0, "dunes of 16 m came out {low} m high");
+  assert(tall > 2.0 * low && tall < 62.5, "dunes of 50 m came out {tall} m, those of 16 m {low}");
+  assert(more > few, "and their belt is wider: {more} places against {few}");
+}
+
+// @HXT-023: which line is nearest, and how high; and a road that crosses a railway takes its height.
+#test
+fn test_the_nearest_line_and_a_level_crossing() {
+  types = terrain_world_types();
+  p = terrain_world_params(3, 1500.0);
+  t = terrain_new(12, 12);
+  for i in 0..144 { t.tr_mat[i] = 2; t.tr_h[i] = 50.0; }
+  terrain_relief_pass(t, types, p);
+  none: vector<TerrainRiver> = [];
+  rail = terrain_ways(t, types, p, none, TerrainWayRule { wr_spot: 0.3, ..way_rule() });
+  road = terrain_ways(t, types, p, none, TerrainWayRule { wr_spot: 0.7, ..way_rule() });
+  assert(terrain_way_join(rail, 3000.0, 7400.0, 50.0, 14500.0, 7400.0, 50.0) != null, "a railway east");
+  assert(terrain_way_join(road, 8600.0, 2600.0, 50.0, 8600.0, 12000.0, 50.0) != null, "a road south");
+  tracks = terrain_way_lines(rail, t, types, p, none);
+  roads = terrain_way_lines(road, t, types, p, none);
+  for l in tracks { for i in 0..len(l.tl_z) { l.tl_z[i] = 90.0; } }
+  terrain_lines_meet(roads, tracks, 100.0, 0.2, 30.0);
+  for l0 in roads { for z0 in l0.tl_z { assert(z0 < 60.0, "40 m apart they pass, one over the other: {z0}"); } }
+  terrain_lines_meet(roads, tracks, 100.0, 0.2);
+  crossed = 0;
+  for l2 in roads { for i2 in 0..len(l2.tl_x) {
+    at = terrain_line_at(terrain_lines_near(tracks, l2.tl_x[i2]?, l2.tl_y[i2]?, l2.tl_x[i2]?, l2.tl_y[i2]?, 300.0), l2.tl_x[i2]?, l2.tl_y[i2]?);
+    if at.la_off < 40.0 { crossed += 1; assert(abs(l2.tl_z[i2]? - 90.0) < 0.5, "crossed at {l2.tl_z[i2]}"); }
+    if at.la_off > 420.0 { assert(l2.tl_z[i2]? < 89.0, "{at.la_off} m off and at {l2.tl_z[i2]}"); }
+  } }
+  assert(crossed >= 1, "the road crosses the railway");
+  assert(terrain_line_at([], 0.0, 0.0).la_off > 1.0e8, "no lines, nothing near");
+}
+
+// @HXT-024: where two ways join into one, a train cannot turn back in a point: joining the two
+// places behind them lays the third side of the triangle, though using both ways again is cheaper.
+#test
+fn test_no_way_turns_back_in_a_point() {
+  types = terrain_world_types();
+  p = terrain_world_params(3, 1500.0);
+  t = terrain_new(16, 12);
+  for i in 0..192 { t.tr_mat[i] = 2; t.tr_h[i] = 50.0; }
+  terrain_relief_pass(t, types, p);
+  none: vector<TerrainRiver> = [];
+  w = terrain_ways(t, types, p, none, TerrainWayRule { wr_shared: 0.05, ..way_rule() });
+  assert(terrain_way_join(w, 5000.0, 3500.0, 50.0, 20000.0, 7400.0, 50.0) != null, "one from the north west");
+  assert(terrain_way_join(w, 5000.0, 11500.0, 50.0, 20000.0, 7400.0, 50.0) != null, "one from the south west");
+  two = len(terrain_way_lines(w, t, types, p, none));
+  assert(terrain_way_join(w, 5000.0, 3500.0, 50.0, 5000.0, 11500.0, 50.0) != null, "and those two");
+  three = len(terrain_way_lines(w, t, types, p, none));
+  println("{two} stretches, then {three}");
+  assert(three > two, "nothing was laid between them");
+}
+
+// @HXT-025: a piece is drawn once and laid on many triangles.  Where two meet, both cross the side at one
+// spot and are equally thick there; a limb starts on its stem; what is left over never ends on a side; and
+// nothing lies where the land takes none.
+#test
+fn test_pieces_join_at_the_sides_and_split() {
+  p = terrain_params(3, 1000.0);
+  t = terrain_new(12, 10);
+  pieces = [
+    TerrainPiece { pc_name: "splits", pc_weight: 1.0, pc_ways: [
+      TerrainPieceWay { pw_from: "AB", pw_at: 0.5, pw_to: "AC", pw_end: 0.6, pw_via: [0.40, 0.16, 0.26, 0.36, 0.14, 0.50] },
+      TerrainPieceWay { pw_from: "", pw_at: 0.0, pw_to: "BC", pw_end: 0.4, pw_via: [0.46, 0.26, 0.50, 0.36], pw_off: 0, pw_t: 0.14 }] },
+    TerrainPiece { pc_name: "two", pc_weight: 1.0, pc_ways: [
+      TerrainPieceWay { pw_from: "AB", pw_at: 0.3, pw_to: "AC", pw_end: 0.3, pw_via: [0.16, 0.15] },
+      TerrainPieceWay { pw_from: "AB", pw_at: 0.7, pw_to: "BC", pw_end: 0.4, pw_via: [0.56, 0.22] }] },
+  ];
+  assert(terrain_pieces_fault(pieces) == "", terrain_pieces_fault(pieces));
+  bad = [TerrainPiece { pc_name: "out", pc_weight: 1.0, pc_ways: [TerrainPieceWay { pw_from: "AB", pw_at: 0.5, pw_to: "", pw_end: 0.0, pw_via: [0.8, 0.4] }] }];
+  assert(terrain_pieces_fault(bad).contains("outside"), "a point outside the triangle: '{terrain_pieces_fault(bad)}'");
+
+  all = terrain_pieces_lay(t, p, pieces, [for _ in 0..240 { true }], 7, 50.0, 50.0, fn(x: float, _y: float) -> float? { if x > 8000.0 { null } else { 10.0 } });
+  joined = 0;
+  limbs = 0;
+  for s in all {
+    i = s#index;
+    for x in s.so_x { assert(x <= 8000.0, "stroke {i} lies where there is no land, at {x}"); }
+    if s.so_stem >= 0 {
+      limbs += 1;
+      m = all[s.so_stem]?;
+      assert(abs(m.so_x[s.so_root]? - s.so_x[0]?) + abs(m.so_y[s.so_root]? - s.so_y[0]?) < 0.001, "limb {i} starts beside its stem");
+    }
+    if s.so_b < 0 { continue; }
+    joined += 1;
+    o = all[s.so_b]?;
+    j = if o.so_a == i { 0 } else { len(o.so_x) - 1 };
+    assert(o.so_a == i || o.so_b == i, "{i} goes on into {s.so_b}, which knows nothing of it");
+    assert(abs(o.so_x[j]? - s.so_x[-1]?) + abs(o.so_y[j]? - s.so_y[-1]?) < 0.001, "{i} and {s.so_b} do not meet");
+    assert(abs(terrain_stroke_thick(all, i, len(s.so_x) - 1) - terrain_stroke_thick(all, s.so_b, j)) < 0.0001, "{i} is not as thick as {s.so_b} where they meet");
+    // Both go through the spot in one direction.
+    k = if j == 0 { 1 } else { j - 1 };
+    ax = s.so_x[-1]? - s.so_x[-2]?; ay = s.so_y[-1]? - s.so_y[-2]?;
+    bx = o.so_x[k]? - o.so_x[j]?; by = o.so_y[k]? - o.so_y[j]?;
+    bend = (ax * bx + ay * by) / (sqrt(ax * ax + ay * ay)? * sqrt(bx * bx + by * by)?) ?? 0.0;
+    assert(bend > 0.97, "a kink where {i} and {s.so_b} meet: {bend}");
+  }
+  println("{len(all)} strokes, {limbs} limbs, {joined} joined at their end");
+  assert(joined > 20 && limbs > 20, "{joined} joined and {limbs} limbs of {len(all)}");
+}

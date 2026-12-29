@@ -80,6 +80,7 @@ fn build_world(seed: integer) -> (hex_terrain::Terrain, hex_terrain::TerrainPara
   (t, p)
 }
 
+#long "one world is built once and every pass is checked on it in turn"
 fn main() {
   println("=== hex_terrain package test ===");
   (t, p) = build_world(1337);
