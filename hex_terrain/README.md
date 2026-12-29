@@ -132,7 +132,8 @@ have a beach with rows of dunes. A river grows nearly as fast as the water it ga
 sea the tide wears its mouth to a funnel, hardly so where it comes down steeply, and a great
 one builds land of mud out into the sea. A sample says how far inland it is (`ts_shore`), how
 much of a dune (`ts_dune`) and how much of the ground is mud (`ts_mud`). Set `tp_river_least`
-to the step you sample at, or the smallest rivers break up.
+to the step you sample at, or the smallest rivers break up. `tp_dune` is how high the dunes
+stand, 16 m unless you say; their rows and their belt grow with it.
 
 On a large map, sample with `terrain_rivers_near(rivers, p, x0, y0, x1, y1)`: the same answers
 inside that box, without walking along every river (`@HXT-015`).
@@ -166,7 +167,8 @@ When all is joined, `terrain_ways_ease` draws the ways out straight and brings t
 land, and `terrain_way_lines` answers them as lines with a height of their own, each point on
 the ground, in a tunnel or on a bridge. `terrain_lines_meet` gives a second kind of way level
 crossings with the first, and `terrain_line_at` says how far a point is from the nearest line
-(`@HXT-023`). What stands under or on a line is the program's.
+(`@HXT-023`). Give it a `clear` height and lines further apart than that pass over each other instead.
+What stands under or on a line is the program's.
 
 ## Pieces on the triangles
 

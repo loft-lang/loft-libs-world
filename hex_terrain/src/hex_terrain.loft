@@ -72,6 +72,7 @@ pub struct TerrainParams {
   pub tp_acc_min:     float,    // accumulation (tiles) before a stream is a river
   tp_meander:     float,    // fractal displacement strength K
   pub tp_river_least: float = 4.0,    // how wide the smallest river is: no less than the steps a game samples at, or it breaks up
+  pub tp_dune:    float = 16.0,   // how high the dunes behind a beach stand; their rows and their belt grow with it
   tp_seg_min:     float,    // stop subdividing below this segment length
   pub tp_nb_base:     float,    // relief multiplier with zero steep neighbors
   pub tp_nb_boost:    float,    // ADDED per steep neighbor (compounding)
@@ -598,13 +599,13 @@ fn th_at_shore(p: TerrainParams, sf: TerrainSurf, round: float, x: float, y: flo
   // dunes stand behind the beach of low land, not everywhere, and never on mud
   flat = 1.0 - th_unit(((up_to - 12.0) / 14.0) ?? 0.0);
   some = th_unit(0.65 + 0.5 * (1.0 - th_unit(((sf.sf_blend - p.tp_sea) / 10.0) ?? 1.0)) + 2.0 * terrain_fbm(p.tp_seed, x, y, 4.0 * p.tp_tile, 2, 62));
-  belt = 380.0 * (1.0 + 0.6 * terrain_fbm(p.tp_seed, x, y, 1.2 * p.tp_tile, 2, 63));
-  sf.sf_dune = flat * some * (1.0 - th_unit(3.0 * sf.sf_mud)) * th_unit(((d - TH_BEACH) / 40.0) ?? 0.0) * th_unit(((TH_BEACH + belt - d) / 90.0) ?? 0.0);
+  belt = 24.0 * p.tp_dune * (1.0 + 0.6 * terrain_fbm(p.tp_seed, x, y, 1.2 * p.tp_tile, 2, 63));
+  sf.sf_dune = flat * some * (1.0 - th_unit(3.0 * sf.sf_mud)) * th_unit(((d - TH_BEACH) / (2.5 * p.tp_dune)) ?? 0.0) * th_unit(((TH_BEACH + belt - d) / (5.6 * p.tp_dune)) ?? 0.0);
   sf.sf_h = p.tp_sea + up_to;
   if sf.sf_dune > 0.0 {
     // rows of them along the shore, broken here and there
-    row = 0.5 + 0.5 * cos(2.0 * PI * (((d - TH_BEACH) / 120.0) ?? 0.0) + 2.5 * terrain_fbm(p.tp_seed, x, y, 500.0, 2, 64));
-    sf.sf_h += 16.0 * sf.sf_dune * (0.25 + 0.75 * row) * (0.75 + 0.5 * terrain_fbm(p.tp_seed, x, y, 220.0, 2, 65));
+    row = 0.5 + 0.5 * cos(2.0 * PI * (((d - TH_BEACH) / (7.5 * p.tp_dune)) ?? 0.0) + 2.5 * terrain_fbm(p.tp_seed, x, y, 31.0 * p.tp_dune, 2, 64));
+    sf.sf_h += p.tp_dune * sf.sf_dune * (0.25 + 0.75 * row) * (0.75 + 0.5 * terrain_fbm(p.tp_seed, x, y, 14.0 * p.tp_dune, 2, 65));
   }
 }
 
@@ -3078,9 +3079,10 @@ struct ThMeet { me_x: float, me_y: float, me_up: float, me_wide: float }
 // lies level for `reach` about it, and eases off from there no steeper than `grade` more than the
 // line had; it goes by the distance to the crossing, so lines that join each other stay joined.
 // For the lines of a second rule, once the first's are known.
+// More than `clear` apart in height they do not meet: one passes over the other.  0 is no such limit.
 //
 // Example: @HXT-023
-pub fn terrain_lines_meet(lines: vector<TerrainLine>, others: const vector<TerrainLine>, reach: float, grade: float) {
+pub fn terrain_lines_meet(lines: vector<TerrainLine>, others: const vector<TerrainLine>, reach: float, grade: float, clear: float = 0.0) {
   meets: vector<ThMeet> = [];
   for l in lines {
     for o in others {
@@ -3098,6 +3100,7 @@ pub fn terrain_lines_meet(lines: vector<TerrainLine>, others: const vector<Terra
           g = ((px * uy - py * ux) / turn)?;
           if f < 0.0 || f > 1.0 || g < 0.0 || g > 1.0 { continue; }
           up = o.tl_z[k]? + g * (o.tl_z[k + 1]? - o.tl_z[k]?) - l.tl_z[i]? - f * (l.tl_z[i + 1]? - l.tl_z[i]?);
+          if clear > 0.0 && abs(up) > clear { continue; }
           // The steepest of the easing is one and a half times its mean.
           meets += [ThMeet { me_x: ax + f * ux, me_y: ay + f * uy, me_up: up, me_wide: reach + (1.5 * abs(up) / grade)? }];
         }
