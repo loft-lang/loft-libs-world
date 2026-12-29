@@ -3008,7 +3008,7 @@ pub fn terrain_way_lines(w: const TerrainWays, t: Terrain, types: vector<Terrain
     l = max(1.0e-6, sqrt(dx[s]? * dx[s]? + dy[s]? * dy[s]?)?);
     dx[s] = (dx[s]? / l)?;
     dy[s] = (dy[s]? / l)?;
-    dz[s] = (dz[s]? / many[s]?)?;
+    dz[s] = (dz[s]? / many[s])?;
   }
   out: vector<TerrainLine> = [];
   for q2 in 0..len(w.ws_laid) {
