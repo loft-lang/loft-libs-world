@@ -69,7 +69,8 @@ cells are not (`@HXT-010`); a seed gives a world of its own (`@HXT-011`), made w
 program's own routines where it has them (`@HXT-012`), of as many continents as it
 names (`@HXT-013`), apart or joined (`@HXT-014`); water runs along mountains as well as
 straight out of them (`@HXT-017`); a coast is smooth and has dunes (`@HXT-018`); great rivers
-are wide, open to the tide and build land (`@HXT-019`).
+are wide, open to the tide and build land (`@HXT-019`); ways join places, cross each other and
+never turn in a point (`@HXT-022..024`); pieces join at the sides (`@HXT-025`).
 
 ## A world from a seed
 
@@ -131,7 +132,8 @@ have a beach with rows of dunes. A river grows nearly as fast as the water it ga
 sea the tide wears its mouth to a funnel, hardly so where it comes down steeply, and a great
 one builds land of mud out into the sea. A sample says how far inland it is (`ts_shore`), how
 much of a dune (`ts_dune`) and how much of the ground is mud (`ts_mud`). Set `tp_river_least`
-to the step you sample at, or the smallest rivers break up.
+to the step you sample at, or the smallest rivers break up. `tp_dune` is how high the dunes
+stand, 16 m unless you say; their rows and their belt grow with it.
 
 On a large map, sample with `terrain_rivers_near(rivers, p, x0, y0, x1, y1)`: the same answers
 inside that box, without walking along every river (`@HXT-015`).
@@ -150,6 +152,33 @@ far up their valleys. On flat land the same places are too well drained for one,
 sea, which storms and the tide broke open behind the mouth of a huge river, in the land its silt made
 (`@HXT-021`). `sh_inland` is how many km² that takes; as on Earth it takes a Rhine or a
 Nile, so a small world has none. The dunes keep the old coast line before it, as a row of islands.
+
+## Roads and railways over a map
+
+`terrain_ways(t, types, p, rivers, rule)` looks at the land once for one kind of way. `rule`
+holds how steep it may be and what climbing, a slope, wet ground, a river, a tunnel and a
+high bridge cost, in metres of open way; a price of 0 for a tunnel or a bridge means it makes
+none. `terrain_way_join` then joins two places by the cheapest course and answers its price,
+or null when it would cost more than you allow. What is laid is cheap to use again, so many
+joins make a network. A way goes round a ridge or under it, whichever is cheaper
+(`@HXT-022`), and never turns back in a point (`@HXT-024`).
+
+When all is joined, `terrain_ways_ease` draws the ways out straight and brings them down to the
+land, and `terrain_way_lines` answers them as lines with a height of their own, each point on
+the ground, in a tunnel or on a bridge. `terrain_lines_meet` gives a second kind of way level
+crossings with the first, and `terrain_line_at` says how far a point is from the nearest line
+(`@HXT-023`). Give it a `clear` height and lines further apart than that pass over each other instead.
+What stands under or on a line is the program's.
+
+## Pieces on the triangles
+
+What fills a triangle can be drawn by hand, once: a `TerrainPiece` holds the ways that cross it, end in
+it or leave one another. `terrain_pieces_lay` turns pieces onto every triangle `takes` names and joins
+them. Each triangle draws its own as if it were alone; then each side pairs what reaches it from both,
+and a pair meets on one spot in one direction. What is left over ends short of the side or past it. So
+any piece may lie beside any other. A stroke ends before a place where `land` answers null and before a
+stroke it does not belong to, and no strokes close a ring. `terrain_stroke_thick` says how thick one is
+along its length (`@HXT-025`). Whether it is a tree, a wall or a river is the program's to say.
 
 ## Use
 
