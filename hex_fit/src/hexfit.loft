@@ -212,7 +212,7 @@ pub fn arc_snap_residual(n24: integer) -> integer { n24 - arc_snap_n(n24) }
 //
 // Example: @HXI-008
 pub fn level_fits(lv: integer) -> integer {
-  if lv == lv { return FIT_OK; }
+  if lv != null { return FIT_OK; }
   FIT_OK
 }
 
